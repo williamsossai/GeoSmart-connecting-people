@@ -1,3 +1,5 @@
+import type { AvatarStyle } from './avatar-presets.ts';
+
 const DATABASE_NAME = 'geosmart-offline-vault';
 const DATABASE_VERSION = 1;
 const KEY_STORE = 'user-keys';
@@ -13,6 +15,8 @@ export interface OfflineProfileValues {
   currentResidenceSummary: string;
   originSummary: string;
   visibility: 'private' | 'shared' | 'public';
+  avatarUrl?: string;
+  avatarStyle?: AvatarStyle;
 }
 
 export interface OfflineProfileDraft {

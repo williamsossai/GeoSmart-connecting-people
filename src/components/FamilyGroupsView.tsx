@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FolderHeart, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
+import { FolderHeart, MessageSquare, Pencil, Plus, Trash2, UserPlus, X } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
 import { getRelationshipLabel } from '../lib/family-relationships.ts';
+import { OverflowMenu } from './OverflowMenu.tsx';
 import { notifyInvitationNotificationsChanged } from './InvitationNotificationsContext.tsx';
 import {
   createUserFamilyGroupFs,
@@ -56,6 +57,7 @@ export const FamilyGroupsView: React.FC = () => {
   const [editName, setEditName] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [inviteModalGroupId, setInviteModalGroupId] = useState<number | null>(null);
   const [changingMemberUserId, setChangingMemberUserId] = useState<number | null>(null);
   const [removeMemberTarget, setRemoveMemberTarget] = useState<{
     group: FamilyGroup;
@@ -91,11 +93,13 @@ export const FamilyGroupsView: React.FC = () => {
   }, [currentUser?.uid]);
 
   const activeGroup = groups.find((group) => group.id === activeGroupId) || null;
+  const inviteModalGroup = groups.find((group) => group.id === inviteModalGroupId) || null;
 
   useEffect(() => {
     if (
       activeGroupId === null &&
       editingGroupId === null &&
+      inviteModalGroupId === null &&
       !showForm &&
       deleteGroupTarget === null &&
       removeMemberTarget === null
@@ -106,6 +110,7 @@ export const FamilyGroupsView: React.FC = () => {
       if (event.key === 'Escape') {
         if (!saving) setShowForm(false);
         if (!savingEdit) setEditingGroupId(null);
+        if (invitingGroupId === null) setInviteModalGroupId(null);
         if (!saving) setActiveGroupId(null);
         if (deletingId === null) setDeleteGroupTarget(null);
         if (changingMemberUserId === null) setRemoveMemberTarget(null);
@@ -121,11 +126,13 @@ export const FamilyGroupsView: React.FC = () => {
   }, [
     activeGroupId,
     editingGroupId,
+    inviteModalGroupId,
     showForm,
     deleteGroupTarget,
     removeMemberTarget,
     saving,
     savingEdit,
+    invitingGroupId,
     deletingId,
     changingMemberUserId,
   ]);
@@ -310,6 +317,7 @@ export const FamilyGroupsView: React.FC = () => {
     try {
       await inviteToFamilyGroupFs(currentUser.uid, group.groupId, personId);
       setInviteSelections((current) => ({ ...current, [group.id]: '' }));
+      setInviteModalGroupId(null);
       setNotice('Invitation sent. They can access the group after they accept.');
       await load();
     } catch (error) {
@@ -354,12 +362,11 @@ export const FamilyGroupsView: React.FC = () => {
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6 sm:py-10">
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-sky-700">Family</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#05224C] sm:text-3xl">Family groups</h1>
-          <p className="mt-2 max-w-2xl text-sm text-slate-600">
+    <div className="mx-auto max-w-6xl space-y-4 sm:space-y-6 px-3 py-3 sm:px-6 sm:py-8">
+      <header className="flex items-start justify-between gap-3 sm:items-end">
+        <div className="min-w-0">
+          <h1 className="text-xl font-bold tracking-tight text-[#05224C] sm:text-3xl">Family groups</h1>
+          <p className="hidden sm:block mt-1.5 max-w-2xl text-sm text-slate-600">
             Organise relatives into smaller circles such as siblings, cousins, or an extended family branch.
           </p>
         </div>
@@ -369,14 +376,15 @@ export const FamilyGroupsView: React.FC = () => {
             setShowForm(true);
             setFormError(null);
           }}
-          className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[#05224C] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#07306b]"
+          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#05224C] px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#07306b]"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
-          Create a group
+          <span className="sm:hidden">New group</span>
+          <span className="hidden sm:inline">Create a group</span>
         </button>
       </header>
 
-      <p className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs leading-relaxed text-sky-950">
+      <p className="hidden sm:block rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs leading-relaxed text-sky-950">
         Groups are invite-only spaces. Relatives can view posts and replies only after accepting an invitation; anyone who declines or has not responded cannot see the discussion.
       </p>
 
@@ -590,185 +598,257 @@ export const FamilyGroupsView: React.FC = () => {
           </button>
         </div>
       ) : (
-        <section aria-label="Your family groups" className="grid gap-5 sm:grid-cols-2">
-          {groups.map((group) => (
-            <article key={group.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h2 className="truncate text-base font-bold text-[#05224C]">{group.name}</h2>
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    Created {new Date(group.createdAt).toLocaleDateString()}
-                  </p>
-                </div>
-                {group.isOwner && (
-                  <button
-                    type="button"
-                    title="Rename group"
-                    aria-label={`Rename ${group.name}`}
-                    onClick={() => beginRename(group)}
-                    className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-[#05224C]"
-                  >
-                    <Pencil className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
+        <section aria-label="Your family groups" className="grid gap-4 sm:gap-5 sm:grid-cols-2">
+          {groups.map((group) => {
+            const acceptedCount = group.members.filter((member) => member.status === 'accepted').length;
+            const pendingInviteCount = group.members.filter((member) => member.status === 'pending').length;
 
-              {group.description && (
-                <p className="mt-3 text-sm leading-relaxed text-slate-600">{group.description}</p>
-              )}
-
-              <div className="mt-4 flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                {group.members.filter((member) => member.status === 'accepted').length} members ·{' '}
-                {group.members.filter((member) => member.status === 'pending').length} invited
-              </div>
-
-              {group.isOwner &&
-                (() => {
-                  const candidates = familyMembers.filter(
-                    (person) => !group.members.some((member) => member.personId === person.personId),
-                  );
-                  const inviteableCandidates = candidates.filter((person) => Boolean(person.userId));
-                  return (
-                    <div className="mt-4 rounded-xl border border-sky-200 bg-sky-50 p-4">
-                      <h3 className="text-sm font-bold text-[#05224C]">Add a member</h3>
-                      {candidates.length > 0 ? (
-                        <>
-                          <label
-                            htmlFor={`invite-member-${group.id}`}
-                            className="mt-2 block text-xs text-slate-700"
-                          >
-                            Choose someone from your family tree
-                          </label>
-                          <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
-                            <select
-                              id={`invite-member-${group.id}`}
-                              value={inviteSelections[group.id] || ''}
-                              onChange={(event) =>
-                                setInviteSelections((current) => ({
-                                  ...current,
-                                  [group.id]: event.target.value,
-                                }))
-                              }
-                              className="min-h-10 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                            >
-                              <option value="">Select a relative</option>
-                              {candidates.map((person) => (
-                                <option key={person.personId} value={person.personId} disabled={!person.userId}>
-                                  {person.firstName} {person.lastName}
-                                  {person.userId ? '' : ' — needs a GeoSmart account'}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              disabled={
-                                !inviteSelections[group.id] ||
-                                !inviteableCandidates.some(
-                                  (person) => person.personId === Number(inviteSelections[group.id]),
-                                ) ||
-                                invitingGroupId === group.id
-                              }
-                              onClick={() =>
-                                void inviteFamilyMember(group, Number(inviteSelections[group.id]))
-                              }
-                              className="min-h-10 shrink-0 rounded-lg bg-[#05224C] px-4 py-2 text-sm font-semibold text-white hover:bg-[#07306b] disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              {invitingGroupId === group.id ? 'Sending invitation…' : 'Send invitation'}
-                            </button>
-                          </div>
-                          <p className="mt-2 text-xs text-slate-600">
-                            Relatives marked “needs a GeoSmart account” are in your tree, but can’t sign in to the group yet. Account holders can see and take part after accepting the invitation.
-                          </p>
-                        </>
-                      ) : (
-                        <p className="mt-1 text-xs leading-relaxed text-slate-600">
-                          Everyone in your family tree is already a group member or has an invitation pending.
-                        </p>
-                      )}
+            return (
+              <article key={group.id} className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs">
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="truncate text-base font-bold text-[#05224C]">{group.name}</h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {acceptedCount} {acceptedCount === 1 ? 'member' : 'members'}
+                        {pendingInviteCount > 0 ? ` · ${pendingInviteCount} invited` : ''}
+                        {' · '}Created {new Date(group.createdAt).toLocaleDateString()}
+                      </p>
                     </div>
-                  );
-                })()}
+                    <OverflowMenu
+                      label={`Options for ${group.name}`}
+                      items={[
+                        {
+                          id: 'open-discussion',
+                          label: 'Open discussion',
+                          icon: <MessageSquare className="h-4 w-4" />,
+                          onClick: () => setActiveGroupId(group.id),
+                        },
+                        ...(group.isOwner
+                          ? [
+                              {
+                                id: 'invite-relative',
+                                label: 'Invite relative',
+                                icon: <UserPlus className="h-4 w-4" />,
+                                onClick: () => {
+                                  setLoadError(null);
+                                  setInviteModalGroupId(group.id);
+                                },
+                              },
+                              {
+                                id: 'rename-group',
+                                label: 'Rename group',
+                                icon: <Pencil className="h-4 w-4" />,
+                                onClick: () => beginRename(group),
+                              },
+                              {
+                                id: 'delete-group',
+                                label: 'Delete group',
+                                icon: <Trash2 className="h-4 w-4" />,
+                                destructive: true,
+                                dividerBefore: true,
+                                disabled: deletingId === group.id,
+                                onClick: () => setDeleteGroupTarget(group),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  </div>
 
-              <div className="mt-3 border-t border-slate-100 pt-3">
-                <h3 className="mb-1 text-sm font-bold text-[#05224C]">Members and invitations</h3>
-                <p className="mb-3 text-xs text-slate-500">
-                  {group.isOwner
-                    ? 'Review member status and manage access below.'
-                    : 'See who is in this group and leave using the action beside your name.'}
-                </p>
-                <ul className="space-y-2">
-                  {group.members.map((person) => (
-                    <li
-                      key={person.userId}
-                      className="flex items-start justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-slate-800">
-                          {person.name}
-                          {person.isOrganizer ? ' · Organiser' : ''}
-                        </p>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          {person.isOrganizer ? 'Group creator' : getRelationshipLabel(person.relationshipType)} ·{' '}
-                          {person.status === 'pending'
-                            ? `Invitation pending · sent ${new Date(person.joinedAt).toLocaleDateString()}`
-                            : person.isOrganizer
-                            ? 'Organiser'
-                            : `Joined ${new Date(person.joinedAt).toLocaleDateString()}`}
-                        </p>
-                      </div>
-                      {((group.isOwner && !person.isOrganizer) ||
-                        (person.isCurrentUser && !group.isOwner)) && (
-                        <button
-                          type="button"
-                          disabled={changingMemberUserId === person.userId}
-                          onClick={() => setRemoveMemberTarget({ group, member: person })}
-                          className="min-h-9 shrink-0 rounded-lg border border-red-300 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
-                        >
-                          {changingMemberUserId === person.userId
-                            ? 'Updating…'
-                            : group.isOwner
-                            ? person.status === 'pending'
-                              ? 'Cancel invitation'
-                              : 'Remove member'
-                            : 'Leave group'}
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                  {group.members.length === 0 && (
-                    <li className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-center text-xs text-slate-500">
-                      No members or invitations to show yet.
-                    </li>
+                  {group.description && (
+                    <p className="mt-2.5 text-sm leading-relaxed text-slate-600">{group.description}</p>
                   )}
-                </ul>
-              </div>
 
-              <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setActiveGroupId(group.id)}
-                  className="rounded-lg bg-[#05224C] px-3 py-2 text-xs font-semibold text-white hover:bg-[#07306b]"
-                >
-                  Open discussion
-                </button>
-                {group.isOwner && (
+                  <div className="mt-3.5 border-t border-slate-100 pt-3">
+                    <h3 className="mb-2 text-xs font-semibold text-slate-500">
+                      Members &amp; invitations
+                    </h3>
+                    <ul className="space-y-1.5">
+                      {group.members.map((person) => {
+                        const canManageMember =
+                          (group.isOwner && !person.isOrganizer) ||
+                          (person.isCurrentUser && !group.isOwner);
+                        return (
+                          <li
+                            key={person.userId}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-slate-50/80 px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-slate-800">
+                                {person.name}
+                                {person.isOrganizer ? ' · Organiser' : ''}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-slate-500 truncate">
+                                {person.isOrganizer ? 'Group creator' : getRelationshipLabel(person.relationshipType)} ·{' '}
+                                {person.status === 'pending'
+                                  ? `Pending · sent ${new Date(person.joinedAt).toLocaleDateString()}`
+                                  : person.isOrganizer
+                                  ? 'Organiser'
+                                  : `Joined ${new Date(person.joinedAt).toLocaleDateString()}`}
+                              </p>
+                            </div>
+                            {canManageMember && (
+                              <OverflowMenu
+                                label={`Actions for ${person.name}`}
+                                buttonClassName="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white hover:text-slate-700"
+                                items={[
+                                  {
+                                    id: 'member-action',
+                                    label: group.isOwner
+                                      ? person.status === 'pending'
+                                        ? 'Cancel invitation'
+                                        : 'Remove member'
+                                      : 'Leave group',
+                                    icon: <Trash2 className="h-4 w-4" />,
+                                    destructive: true,
+                                    disabled: changingMemberUserId === person.userId,
+                                    onClick: () => setRemoveMemberTarget({ group, member: person }),
+                                  },
+                                ]}
+                              />
+                            )}
+                          </li>
+                        );
+                      })}
+                      {group.members.length === 0 && (
+                        <li className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-center text-xs text-slate-500">
+                          No members or invitations to show yet.
+                        </li>
+                      )}
+                    </ul>
+                  </div>
+                </div>
+
+                <div className="mt-4 border-t border-slate-100 pt-3">
                   <button
                     type="button"
-                    aria-label={`Delete ${group.name}`}
-                    title="Delete group"
-                    disabled={deletingId === group.id}
-                    onClick={() => setDeleteGroupTarget(group)}
-                    className="rounded-lg border border-slate-300 p-2 text-slate-500 hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                    onClick={() => setActiveGroupId(group.id)}
+                    className="w-full min-h-10 rounded-xl bg-[#05224C] px-3 py-2 text-xs font-semibold text-white hover:bg-[#07306b] transition"
                   >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    Open discussion
                   </button>
-                )}
-              </div>
-            </article>
-          ))}
+                </div>
+              </article>
+            );
+          })}
         </section>
       )}
+
+      {inviteModalGroup && (() => {
+        const candidates = familyMembers.filter(
+          (person) => !inviteModalGroup.members.some((member) => member.personId === person.personId),
+        );
+        const inviteableCandidates = candidates.filter((person) => Boolean(person.userId));
+        return (
+          <div
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && invitingGroupId === null) {
+                setInviteModalGroupId(null);
+              }
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="invite-family-group-title"
+              className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6"
+            >
+              <header className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 id="invite-family-group-title" className="text-lg font-bold text-[#05224C]">
+                    Invite to {inviteModalGroup.name}
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Choose a relative from your family tree to invite into this group.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close invite dialog"
+                  disabled={invitingGroupId === inviteModalGroup.id}
+                  onClick={() => setInviteModalGroupId(null)}
+                  className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  <X className="h-5 w-5" aria-hidden="true" />
+                </button>
+              </header>
+
+              {candidates.length > 0 ? (
+                <div className="space-y-3">
+                  <label htmlFor={`invite-member-${inviteModalGroup.id}`} className="block text-xs font-semibold text-slate-700">
+                    Relative
+                    <select
+                      id={`invite-member-${inviteModalGroup.id}`}
+                      value={inviteSelections[inviteModalGroup.id] || ''}
+                      onChange={(event) =>
+                        setInviteSelections((current) => ({
+                          ...current,
+                          [inviteModalGroup.id]: event.target.value,
+                        }))
+                      }
+                      className="mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                    >
+                      <option value="">Select a relative</option>
+                      {candidates.map((person) => (
+                        <option key={person.personId} value={person.personId} disabled={!person.userId}>
+                          {person.firstName} {person.lastName}
+                          {person.userId ? '' : ' — needs a GeoSmart account'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="text-xs leading-relaxed text-slate-500">
+                    Relatives marked “needs a GeoSmart account” are in your tree, but can’t sign in to the group yet. Account holders can view and post after accepting.
+                  </p>
+                  <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                    <button
+                      type="button"
+                      disabled={invitingGroupId === inviteModalGroup.id}
+                      onClick={() => setInviteModalGroupId(null)}
+                      className="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        !inviteSelections[inviteModalGroup.id] ||
+                        !inviteableCandidates.some(
+                          (person) => person.personId === Number(inviteSelections[inviteModalGroup.id]),
+                        ) ||
+                        invitingGroupId === inviteModalGroup.id
+                      }
+                      onClick={() =>
+                        void inviteFamilyMember(inviteModalGroup, Number(inviteSelections[inviteModalGroup.id]))
+                      }
+                      className="rounded-lg bg-[#05224C] px-4 py-2 text-sm font-semibold text-white hover:bg-[#07306b] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {invitingGroupId === inviteModalGroup.id ? 'Sending…' : 'Send invitation'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <p className="rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
+                    Everyone in your family tree is already a group member or has an invitation pending.
+                  </p>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setInviteModalGroupId(null)}
+                      className="rounded-lg bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {editingGroupId !== null && (
         <div

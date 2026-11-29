@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from './AuthContext.tsx';
-import { ShieldCheck, Mail, Lock, User, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, Mail, Lock, User, AlertCircle, CheckCircle2, Share2 } from 'lucide-react';
+import { getPendingInviteCode } from '../lib/branch-sharing.ts';
 
 function mapAuthErrorMessage(err: any): string {
   switch (err?.code) {
@@ -31,7 +32,8 @@ function mapAuthErrorMessage(err: any): string {
 
 export const AuthModal: React.FC = () => {
   const { signInWithGoogle, signInWithEmail, signUpWithEmail, resetPassword } = useAuth();
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [pendingInviteCode] = useState<string | null>(() => getPendingInviteCode());
+  const [mode, setMode] = useState<'signin' | 'signup'>(() => (getPendingInviteCode() ? 'signup' : 'signin'));
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -101,6 +103,18 @@ export const AuthModal: React.FC = () => {
 
         {/* Content Body */}
         <div className="p-6 sm:p-8">
+          {pendingInviteCode && (
+            <div className="mb-5 p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-[#05224C] text-xs flex items-start space-x-2.5">
+              <Share2 className="w-4 h-4 text-sky-700 flex-shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold">You have a GeoSmart family branch invitation</p>
+                <p className="text-slate-600 leading-relaxed">
+                  Create your own verified GeoSmart account (or sign in) to review the invited branch and permission level, then accept or decline.
+                </p>
+              </div>
+            </div>
+          )}
+
           {error && (
             <div className="mb-5 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-start space-x-2">
               <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />

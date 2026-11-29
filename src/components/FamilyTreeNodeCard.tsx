@@ -1,7 +1,12 @@
 import React from 'react';
-import { User, CheckCircle, Mail, MapPin, Lock, Eye, Users } from 'lucide-react';
+import { CheckCircle, Mail, MapPin, Lock, Eye, Users, HelpCircle } from 'lucide-react';
 import type { FamilyTreeNode } from '../types.ts';
-import { getRelationshipLabel } from '../lib/family-relationships.ts';
+import {
+  formatParentPairLabel,
+  getAnchorContextPhrase,
+  getDisplayRelationshipLabel,
+} from '../lib/family-relationships.ts';
+import { UserAvatar } from './UserAvatar.tsx';
 
 export interface FamilyTreeNodeCardProps {
   node: FamilyTreeNode;
@@ -19,76 +24,85 @@ export const FamilyTreeNodeCard: React.FC<FamilyTreeNodeCardProps> = ({
   className = '',
 }) => {
   const isSelf = Boolean(node.isSelf);
-  const initials = `${node.firstName?.charAt(0) || ''}${node.lastName?.charAt(0) || ''}`.toUpperCase();
   const isCompact = density === 'compact';
+  const isUnconfirmed = !isSelf && node.relationshipConfidence === 'unconfirmed';
+  const combinedParentLabel = formatParentPairLabel(
+    node.anchorName,
+    node.coAnchorName,
+    node.anchorPersonNumericId,
+  );
 
-  // Base sizing depending on density mode
-  const widthClass = className || (isCompact ? 'w-40 sm:w-48' : 'w-52 sm:w-60');
+  // Fit two compact cards comfortably side-by-side even on small mobile viewports (320px+)
+  const widthClass =
+    className ||
+    (isCompact
+      ? 'w-[calc(50%-0.375rem)] min-w-[134px] max-w-[190px] sm:w-48'
+      : 'w-[min(100%,260px)] sm:w-60');
 
   return (
     <div
       onClick={() => onClick(node)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onClick(node);
+        }
+      }}
       id={`family-node-${node.personId}`}
       role="button"
       tabIndex={0}
-      className={`relative group cursor-pointer transition-all duration-200 text-left rounded-xl border select-none ${widthClass} ${
+      className={`relative group cursor-pointer transition-all duration-200 text-left rounded-xl border select-none active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#05224C] ${widthClass} ${
         isCompact ? 'p-2.5 sm:p-3' : 'p-3.5 sm:p-4'
       } ${
         isSelf
-          ? 'bg-gradient-to-b from-[#05224C] to-[#083068] text-white border-sky-400 shadow-md ring-2 ring-sky-400/40'
+          ? 'bg-gradient-to-b from-[#05224C] to-[#083068] text-white border-sky-400 shadow-md ring-2 ring-sky-400/35'
           : isFocused
           ? 'bg-sky-50/90 border-sky-500 shadow-sm ring-2 ring-sky-300'
+          : isUnconfirmed
+          ? 'bg-white hover:bg-amber-50/30 border-dashed border-amber-400 hover:border-amber-500 shadow-xs'
           : 'bg-white hover:bg-slate-50/80 border-slate-200 hover:border-slate-300 shadow-xs'
       }`}
     >
-      {/* Top Meta Row */}
+      {/* Top Meta Row: unboxed typographic relationship & status */}
       <div className="flex items-center justify-between gap-1.5 mb-2">
         <span
-          className={`font-bold uppercase tracking-wider rounded-md truncate max-w-[120px] ${
-            isCompact ? 'text-[9px] px-1.5 py-0.5' : 'text-[10px] px-2 py-0.5'
-          } ${
-            isSelf
-              ? 'bg-sky-400/20 text-sky-200 border border-sky-300/30'
-              : 'bg-slate-100 text-slate-700 border border-slate-200'
-          }`}
+          className={`font-bold uppercase tracking-wider truncate min-w-0 flex-1 ${
+            isCompact ? 'text-[9px]' : 'text-[10px]'
+          } ${isSelf ? 'text-sky-200' : 'text-slate-500'}`}
         >
-          {isSelf ? 'You (Self)' : getRelationshipLabel(node.relationshipType, node.gender)}
+          {isSelf ? 'You' : getDisplayRelationshipLabel(node)}
         </span>
 
         {/* Verification & Visibility */}
-        <div className="flex items-center space-x-1 flex-shrink-0">
+        <div className="flex items-center space-x-1.5 flex-shrink-0">
           {node.hasAccount ? (
             <span
               title="Verified GeoSmart Member"
-              className={`flex items-center space-x-1 font-medium rounded ${
-                isCompact ? 'text-[9px] px-1 py-0.5' : 'text-[10px] px-1.5 py-0.5'
-              } ${
-                isSelf
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-              }`}
+              className={`flex items-center space-x-1 font-medium ${
+                isCompact ? 'text-[9px]' : 'text-[10px]'
+              } ${isSelf ? 'text-emerald-300' : 'text-emerald-700'}`}
             >
-              <CheckCircle className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+              <CheckCircle className="w-3 h-3" />
               <span className="hidden sm:inline">Member</span>
             </span>
           ) : !node.isLiving ? (
             <span
               title="Remembered Relative (Deceased)"
-              className={`font-medium rounded bg-slate-100 text-slate-700 border border-slate-200 flex items-center space-x-1 ${
-                isCompact ? 'text-[9px] px-1 py-0.5' : 'text-[10px] px-1.5 py-0.5'
+              className={`font-medium flex items-center space-x-1 text-slate-500 ${
+                isCompact ? 'text-[9px]' : 'text-[10px]'
               }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+              <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
               <span className="hidden sm:inline">In Memory</span>
             </span>
           ) : (
             <span
               title="Family profile (Unclaimed account)"
-              className={`font-medium rounded bg-amber-50 text-amber-700 border border-amber-200 flex items-center space-x-1 ${
-                isCompact ? 'text-[9px] px-1 py-0.5' : 'text-[10px] px-1.5 py-0.5'
+              className={`font-medium flex items-center space-x-1 text-amber-700 ${
+                isCompact ? 'text-[9px]' : 'text-[10px]'
               }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
               <span className="hidden sm:inline">Unlinked</span>
             </span>
           )}
@@ -96,7 +110,7 @@ export const FamilyTreeNodeCard: React.FC<FamilyTreeNodeCardProps> = ({
           {!isCompact && (
             <div
               title={`Visibility: ${node.visibility}`}
-              className={`p-0.5 rounded ${isSelf ? 'text-slate-300' : 'text-slate-400'}`}
+              className={isSelf ? 'text-slate-300' : 'text-slate-400'}
             >
               {node.visibility === 'public' ? (
                 <Eye className="w-3 h-3" />
@@ -112,17 +126,22 @@ export const FamilyTreeNodeCard: React.FC<FamilyTreeNodeCardProps> = ({
 
       {/* Main Avatar & Name */}
       <div className="flex items-center space-x-2.5">
-        <div
-          className={`rounded-full flex items-center justify-center font-bold flex-shrink-0 relative ${
-            isCompact ? 'w-8 h-8 text-[11px]' : 'w-10 h-10 text-xs'
-          } ${
-            isSelf
-              ? 'bg-white text-[#05224C] shadow-inner font-extrabold'
-              : 'bg-slate-100 text-[#05224C] border border-slate-200'
-          }`}
-        >
-          {initials || <User className={isCompact ? 'w-4 h-4' : 'w-5 h-5'} />}
-          {node.hasAccount && (
+        <div className="relative flex-shrink-0">
+          <UserAvatar
+            firstName={node.firstName}
+            lastName={node.lastName}
+            avatarUrl={node.avatarUrl}
+            avatarStyle={node.avatarStyle}
+            size={isCompact ? 'sm' : 'md'}
+            showFrame={!isCompact}
+            showFlair={!isCompact}
+            fallbackClassName={
+              isSelf
+                ? 'bg-white text-[#05224C] font-extrabold'
+                : 'bg-slate-100 text-[#05224C] border border-slate-200'
+            }
+          />
+          {node.hasAccount && (!node.avatarStyle?.flair || node.avatarStyle.flair === 'none' || isCompact) && (
             <span
               className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 sm:w-3 sm:h-3 bg-emerald-500 border-2 border-white rounded-full"
               title="Active account"
@@ -145,6 +164,32 @@ export const FamilyTreeNodeCard: React.FC<FamilyTreeNodeCardProps> = ({
             </p>
           )}
 
+          {isUnconfirmed && (
+            <p
+              title="Unconfirmed relationship — open card to confirm"
+              className={`flex items-center gap-1 font-medium text-amber-800 ${
+                isCompact ? 'text-[9px]' : 'text-[10px]'
+              }`}
+            >
+              <HelpCircle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+              <span>Unconfirmed</span>
+            </p>
+          )}
+
+          {!isSelf && combinedParentLabel && (
+            <p className={`truncate ${isCompact ? 'text-[10px]' : 'text-[11px]'} text-sky-700 font-medium`}>
+              {isCompact
+                ? `via ${combinedParentLabel}`
+                : getAnchorContextPhrase(
+                    node.anchorRelationshipType,
+                    node.anchorName,
+                    node.gender,
+                    node.coAnchorName,
+                    node.anchorPersonNumericId,
+                  ) || `via ${combinedParentLabel}`}
+            </p>
+          )}
+
           {!node.isLiving && (node.birthDate || node.deathDate) && (
             <p className={`truncate ${isCompact ? 'text-[10px]' : 'text-[11px]'} text-slate-500`}>
               {[node.birthDate, node.deathDate].filter(Boolean).join(' – ')}
@@ -161,7 +206,7 @@ export const FamilyTreeNodeCard: React.FC<FamilyTreeNodeCardProps> = ({
               <MapPin className="w-2.5 h-2.5 flex-shrink-0 text-sky-500" />
               <span className="truncate">{node.placeOfOrigin}</span>
             </p>
-          ) : !isCompact ? (
+          ) : !isCompact && !combinedParentLabel ? (
             <p className={`text-[10px] mt-0.5 truncate ${isSelf ? 'text-slate-300' : 'text-slate-400'}`}>
               {node.notes || 'Tap for details'}
             </p>

@@ -3,16 +3,13 @@ import { useAuth } from './AuthContext.tsx';
 import {
   Compass,
   Plus,
+  Pencil,
   Trash2,
-  Lock,
-  Share2,
-  Globe,
-  MapPin,
   CheckCircle2,
   AlertCircle,
   Tag,
-  Building2,
 } from 'lucide-react';
+import { OverflowMenu } from './OverflowMenu.tsx';
 import type {
   CommunityConnectionType,
   CommunityType,
@@ -22,6 +19,7 @@ import {
   addCommunityConnectionFs,
   getUserCommunitiesFs,
   removeCommunityConnectionFs,
+  updateCommunityConnectionFs,
 } from '../lib/firestore-repo.ts';
 
 export const CommunityView: React.FC = () => {
@@ -29,6 +27,7 @@ export const CommunityView: React.FC = () => {
   const [communities, setCommunities] = useState<CommunityWithConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingCommunity, setEditingCommunity] = useState<CommunityWithConnection | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -45,6 +44,34 @@ export const CommunityView: React.FC = () => {
   const [description, setDescription] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const resetForm = () => {
+    setEditingCommunity(null);
+    setName('');
+    setCommunityType('hometown');
+    setConnectionType('member');
+    setHumanLabel('');
+    setDescription('');
+    setNotes('');
+    setErrorMsg(null);
+  };
+
+  const openAddModal = () => {
+    resetForm();
+    setShowAddModal(true);
+  };
+
+  const openEditModal = (community: CommunityWithConnection) => {
+    setEditingCommunity(community);
+    setName(community.name || '');
+    setCommunityType(community.communityType || 'hometown');
+    setConnectionType(community.connectionType || 'member');
+    setHumanLabel(community.humanLabel || '');
+    setDescription(community.description || '');
+    setNotes(community.notes || '');
+    setErrorMsg(null);
+    setShowAddModal(true);
+  };
 
   const fetchCommunities = async () => {
     if (!currentUser?.uid) return;
@@ -65,7 +92,7 @@ export const CommunityView: React.FC = () => {
     fetchCommunities();
   }, [currentUser?.uid]);
 
-  const handleAddCommunity = async (e: React.FormEvent) => {
+  const handleSaveCommunity = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser?.uid) return;
     setSubmitting(true);
@@ -73,29 +100,30 @@ export const CommunityView: React.FC = () => {
     setSuccessMsg(null);
 
     try {
-      await addCommunityConnectionFs(currentUser.uid, {
+      const payload = {
         name: name.trim(),
         communityType,
         connectionType,
         humanLabel: humanLabel.trim() || undefined,
         description: description.trim() || undefined,
         notes: notes.trim() || undefined,
-      });
+      };
+
+      if (editingCommunity) {
+        await updateCommunityConnectionFs(currentUser.uid, editingCommunity.connectionId, payload);
+      } else {
+        await addCommunityConnectionFs(currentUser.uid, payload);
+      }
 
       await fetchCommunities();
       await refreshOverview();
       setShowAddModal(false);
-      setName('');
-      setCommunityType('hometown');
-      setConnectionType('member');
-      setDescription('');
-      setNotes('');
-      setHumanLabel('');
-      setSuccessMsg('Community connected successfully.');
+      setSuccessMsg(editingCommunity ? 'Community updated successfully.' : 'Community connected successfully.');
+      resetForm();
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: any) {
-      console.error('Error adding community:', err);
-      setErrorMsg(err?.message || 'Failed to add community connection.');
+      console.error('Error saving community:', err);
+      setErrorMsg(err?.message || `Failed to ${editingCommunity ? 'update' : 'add'} community connection.`);
     } finally {
       setSubmitting(false);
     }
@@ -126,27 +154,25 @@ export const CommunityView: React.FC = () => {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 sm:py-10 space-y-8">
+    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-10 space-y-4 sm:space-y-8">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
+      <div className="flex items-start justify-between gap-3 sm:items-center">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
             My Community
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="hidden sm:block text-sm text-slate-500 mt-1">
             Where do I belong? Associations, diaspora groups, hometown unions, and cultural circles.
           </p>
         </div>
 
         <button
-          onClick={() => {
-            setErrorMsg(null);
-            setShowAddModal(true);
-          }}
-          className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-medium transition shadow-xs"
+          onClick={openAddModal}
+          className="inline-flex min-h-10 shrink-0 items-center space-x-1.5 px-3 sm:px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs sm:text-sm font-medium transition shadow-xs"
         >
           <Plus className="w-4 h-4" />
-          <span>Connect Community</span>
+          <span className="sm:hidden">Connect</span>
+          <span className="hidden sm:inline">Connect Community</span>
         </button>
       </div>
 
@@ -165,16 +191,16 @@ export const CommunityView: React.FC = () => {
       )}
 
       {/* Main List */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 sm:p-8 space-y-6">
-        <div className="flex items-center justify-between">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-5 sm:space-y-6">
+        <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-slate-900">Connected Communities</h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Distinct from geographic places, these represent the human associations and circles you belong to.
             </p>
           </div>
-          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-[#05224C]">
-            {communities.length} {communities.length === 1 ? 'Community' : 'Communities'}
+          <span className="shrink-0 text-xs font-medium text-slate-500">
+            {communities.length} {communities.length === 1 ? 'community' : 'communities'}
           </span>
         </div>
 
@@ -202,7 +228,7 @@ export const CommunityView: React.FC = () => {
               Add your hometown association, diaspora union, or local civic group to establish where you belong.
             </p>
             <button
-              onClick={() => setShowAddModal(true)}
+              onClick={openAddModal}
               className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#05224C] text-xs font-semibold transition"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -222,12 +248,12 @@ export const CommunityView: React.FC = () => {
                   className="p-5 rounded-xl border border-slate-200 bg-white hover:border-slate-300 transition flex flex-col justify-between space-y-4 shadow-2xs"
                 >
                   <div>
-                    <div className="flex items-start justify-between">
-                      <div className="flex items-center space-x-2">
-                        <div className="p-2 rounded-lg bg-sky-50 text-[#05224C]">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center space-x-2 min-w-0">
+                        <div className="p-2 rounded-lg bg-sky-50 text-[#05224C] shrink-0">
                           <Compass className="w-4 h-4 text-sky-700" />
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <h3 className="text-sm font-bold text-slate-900 leading-snug">
                             {commName}
                           </h3>
@@ -236,13 +262,25 @@ export const CommunityView: React.FC = () => {
                           </span>
                         </div>
                       </div>
-                      <button
-                        onClick={() => handleRemove(c.connectionId, commName)}
-                        title="Disconnect community"
-                        className="p-1 text-slate-400 hover:text-red-600 rounded hover:bg-red-50 transition"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <OverflowMenu
+                        label={`Options for ${commName}`}
+                        items={[
+                          {
+                            id: 'edit-community',
+                            label: 'Edit community',
+                            icon: <Pencil className="w-4 h-4" />,
+                            onClick: () => openEditModal(c),
+                          },
+                          {
+                            id: 'delete-community',
+                            label: 'Delete community',
+                            icon: <Trash2 className="w-4 h-4" />,
+                            destructive: true,
+                            dividerBefore: true,
+                            onClick: () => handleRemove(c.connectionId, commName),
+                          },
+                        ]}
+                      />
                     </div>
 
                     {commDesc && (
@@ -274,21 +312,28 @@ export const CommunityView: React.FC = () => {
         )}
       </div>
 
-      {/* Add Community Modal */}
+      {/* Add / Edit Community Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
-            <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between">
-              <h3 className="font-bold text-base">Connect a Community</h3>
+          <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
+            <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between shrink-0">
+              <h3 className="font-bold text-base">
+                {editingCommunity ? 'Edit Community' : 'Connect a Community'}
+              </h3>
               <button
-                onClick={() => setShowAddModal(false)}
-                className="text-slate-300 hover:text-white text-lg font-bold"
+                type="button"
+                aria-label="Close community dialog"
+                onClick={() => {
+                  setShowAddModal(false);
+                  resetForm();
+                }}
+                className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 text-lg font-bold transition"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleAddCommunity} className="p-6 space-y-4">
+            <form onSubmit={handleSaveCommunity} className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
               {errorMsg && (
                 <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -398,7 +443,10 @@ export const CommunityView: React.FC = () => {
               <div className="pt-2 flex items-center justify-end space-x-3">
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={() => {
+                    setShowAddModal(false);
+                    resetForm();
+                  }}
                   className="px-4 py-2 text-sm text-slate-600 hover:text-slate-900 font-medium"
                 >
                   Cancel
@@ -408,7 +456,13 @@ export const CommunityView: React.FC = () => {
                   disabled={submitting}
                   className="px-5 py-2 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-medium transition disabled:opacity-60"
                 >
-                  {submitting ? 'Connecting...' : 'Connect Community'}
+                  {submitting
+                    ? editingCommunity
+                      ? 'Saving...'
+                      : 'Connecting...'
+                    : editingCommunity
+                    ? 'Save Changes'
+                    : 'Connect Community'}
                 </button>
               </div>
             </form>

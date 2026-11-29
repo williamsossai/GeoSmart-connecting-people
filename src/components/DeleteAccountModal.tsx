@@ -10,7 +10,7 @@ interface DeleteAccountModalProps {
 }
 
 export const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({ isOpen, onClose }) => {
-  const { currentUser, signOut } = useAuth();
+  const { currentUser, idToken, signOut } = useAuth();
   const [confirmWord, setConfirmWord] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -23,6 +23,13 @@ export const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({ isOpen, 
     setErrorMsg(null);
 
     try {
+      const token = (await auth.currentUser?.getIdToken().catch(() => null)) || idToken;
+      if (token && navigator.onLine) {
+        await fetch('/api/profile/avatar', {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        }).catch(() => undefined);
+      }
       await deleteUserAccountFs(currentUser.uid);
       if (auth.currentUser) {
         await auth.currentUser.delete().catch(() => undefined);
@@ -38,14 +45,24 @@ export const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({ isOpen, 
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-red-200 overflow-hidden">
-        <div className="bg-red-600 px-6 py-4 text-white flex items-center space-x-2">
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !deleting) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delete-account-modal-title"
+        className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-red-200 bg-white shadow-xl"
+      >
+        <div className="shrink-0 bg-red-600 px-5 sm:px-6 py-4 text-white flex items-center space-x-2">
           <AlertTriangle className="w-5 h-5 flex-shrink-0" />
-          <h3 className="font-bold text-base">Permanently Delete Account</h3>
+          <h3 id="delete-account-modal-title" className="font-bold text-base">Permanently Delete Account</h3>
         </div>
 
-        <div className="p-6 space-y-4">
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
           <p className="text-sm text-slate-700 leading-relaxed">
             This will permanently remove your user profile, personal information, place
             connections, community ties, and family relationships from the database.

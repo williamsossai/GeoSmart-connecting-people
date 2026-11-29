@@ -1,6 +1,7 @@
 import React from 'react';
 import { useAuth } from './AuthContext.tsx';
 import { User, Users, Compass, MapPin, ArrowRight, Shield } from 'lucide-react';
+import { UserAvatar } from './UserAvatar.tsx';
 
 interface HomeOverviewProps {
   onNavigate: (tab: 'profile' | 'family' | 'community' | 'place') => void;
@@ -21,41 +22,56 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate }) => {
     : userOverview?.user?.displayName || 'Friend';
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 sm:py-12 space-y-8">
+    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-10 space-y-5 sm:space-y-8">
       {/* Header section */}
-      <div className="space-y-3">
-        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#05224C]">
-          Welcome, {displayName}
-        </h1>
-        <p className="text-base text-slate-600 max-w-2xl leading-relaxed">
+      <div className="space-y-2 sm:space-y-3">
+        <div className="flex items-center gap-3.5 sm:gap-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('profile')}
+            aria-label="Open your profile and picture settings"
+            className="rounded-full shrink-0 transition hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#05224C] focus-visible:ring-offset-2"
+          >
+            <UserAvatar
+              firstName={userOverview?.person?.firstName}
+              lastName={userOverview?.person?.lastName}
+              displayName={displayName}
+              avatarUrl={userOverview?.profile?.avatarUrl}
+              avatarStyle={userOverview?.profile?.avatarStyle}
+              size="lg"
+            />
+          </button>
+          <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-[#05224C]">
+            Welcome, {displayName}
+          </h1>
+        </div>
+        <p className="text-sm sm:text-base text-slate-600 max-w-2xl leading-relaxed">
           Here is the living picture of who you are, the people you are connected to, the communities you
           belong to, and the places that shape your journey.
         </p>
 
-        {/* Small Summary Badge */}
-        <div className="pt-2">
-          <div className="inline-flex flex-wrap items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700 shadow-xs">
-            <span className="font-bold text-[#05224C]">{stats.countriesCount}</span>{' '}
-            {stats.countriesCount === 1 ? 'country' : 'countries'}
-            <span className="text-slate-300">·</span>
-            <span className="font-bold text-[#05224C]">{stats.placesCount}</span>{' '}
-            {stats.placesCount === 1 ? 'place' : 'places'}
-            <span className="text-slate-300">·</span>
-            <span className="font-bold text-[#05224C]">{stats.communitiesCount}</span>{' '}
-            {stats.communitiesCount === 1 ? 'community' : 'communities'}
-            <span className="text-slate-300">·</span>
-            <span className="font-bold text-[#05224C]">{stats.familyCount}</span>{' '}
-            {stats.familyCount === 1 ? 'family connection' : 'family connections'}
-          </div>
-        </div>
+        {/* Quiet inline summary */}
+        <p className="pt-0.5 text-xs font-medium text-slate-600">
+          <span className="font-bold text-[#05224C]">{stats.countriesCount}</span>{' '}
+          {stats.countriesCount === 1 ? 'country' : 'countries'}
+          <span className="mx-1.5 text-slate-300">·</span>
+          <span className="font-bold text-[#05224C]">{stats.placesCount}</span>{' '}
+          {stats.placesCount === 1 ? 'place' : 'places'}
+          <span className="mx-1.5 text-slate-300">·</span>
+          <span className="font-bold text-[#05224C]">{stats.communitiesCount}</span>{' '}
+          {stats.communitiesCount === 1 ? 'community' : 'communities'}
+          <span className="mx-1.5 text-slate-300">·</span>
+          <span className="font-bold text-[#05224C]">{stats.familyCount}</span>{' '}
+          {stats.familyCount === 1 ? 'family connection' : 'family connections'}
+        </p>
       </div>
 
       {/* Four Primary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-5">
         {/* 1. My Profile */}
         <button
           onClick={() => onNavigate('profile')}
-          className="group text-left p-6 sm:p-7 rounded-2xl bg-white border border-slate-200/80 hover:border-[#05224C]/30 hover:shadow-md transition duration-200 relative overflow-hidden flex flex-col justify-between"
+          className="group text-left p-5 sm:p-7 rounded-2xl bg-white border border-slate-200/80 hover:border-[#05224C]/30 hover:shadow-md transition duration-200 relative overflow-hidden flex flex-col justify-between"
         >
           <div className="space-y-4">
             <div className="w-12 h-12 rounded-xl bg-slate-100 text-[#05224C] flex items-center justify-center group-hover:bg-[#05224C] group-hover:text-white transition duration-200">

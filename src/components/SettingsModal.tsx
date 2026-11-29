@@ -16,14 +16,16 @@ import {
   Bell,
   User,
 } from 'lucide-react';
-import type { CommunityWithConnection, PlaceWithConnection, VisibilitySetting } from '../types.ts';
+import type { BranchAuditLogEntry, CommunityWithConnection, PlaceWithConnection, VisibilitySetting } from '../types.ts';
 import {
   exportUserDataFs,
+  getBranchAuditLogsFs,
   getUserCommunitiesFs,
   getUserPlacesFs,
   updatePlaceConnectionFs,
   updateUserProfileFs,
 } from '../lib/firestore-repo.ts';
+import { formatAuditActionLabel } from '../lib/branch-sharing.ts';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -50,6 +52,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [privacyRecordsError, setPrivacyRecordsError] = useState<string | null>(null);
   const [placeConnections, setPlaceConnections] = useState<PlaceWithConnection[]>([]);
   const [communityConnections, setCommunityConnections] = useState<CommunityWithConnection[]>([]);
+  const [branchAuditLogs, setBranchAuditLogs] = useState<BranchAuditLogEntry[]>([]);
   const [savingPlaceConnectionId, setSavingPlaceConnectionId] = useState<number | null>(null);
 
   // Preference toggles (saved locally / session)
@@ -69,11 +72,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     Promise.all([
       getUserPlacesFs(currentUser.uid),
       getUserCommunitiesFs(currentUser.uid),
+      getBranchAuditLogsFs(currentUser.uid).catch(() => [] as BranchAuditLogEntry[]),
     ])
-      .then(([places, communities]) => {
+      .then(([places, communities, logs]) => {
         if (!cancelled) {
           setPlaceConnections(places);
           setCommunityConnections(communities);
+          setBranchAuditLogs(logs);
         }
       })
       .catch((error) => {
@@ -178,42 +183,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <div className="max-w-2xl w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden my-8">
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-modal-title"
+        className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
+      >
         {/* Header */}
-        <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between">
-          <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center text-sky-300">
+        <div className="shrink-0 bg-[#05224C] px-4 sm:px-6 py-4 text-white flex items-center justify-between gap-3">
+          <div className="flex items-center space-x-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-white/10 flex items-center justify-center text-sky-300 shrink-0">
               <Settings className="w-4 h-4" />
             </div>
-            <div>
-              <h3 className="font-bold text-base">Account Settings</h3>
-              <p className="text-xs text-sky-200">Privacy, notifications & data governance</p>
+            <div className="min-w-0">
+              <h3 id="settings-modal-title" className="font-bold text-base truncate">Account Settings</h3>
+              <p className="text-xs text-sky-200 truncate">Privacy, notifications &amp; data governance</p>
             </div>
           </div>
           <button
+            type="button"
+            aria-label="Close settings"
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition"
+            className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-slate-200 bg-slate-50/70 px-6 pt-3 space-x-1 overflow-x-auto text-xs font-semibold">
+        <div className="shrink-0 flex border-b border-slate-200 bg-slate-50/70 px-4 sm:px-6 pt-2.5 space-x-1 overflow-x-auto text-xs font-semibold">
           <button
+            type="button"
             onClick={() => setActiveSection('privacy')}
-            className={`pb-3 px-3 border-b-2 transition ${
+            className={`whitespace-nowrap shrink-0 pb-2.5 px-3 border-b-2 transition ${
               activeSection === 'privacy'
                 ? 'border-[#05224C] text-[#05224C]'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            Privacy & Sharing
+            Privacy &amp; Sharing
           </button>
           <button
+            type="button"
             onClick={() => setActiveSection('account')}
-            className={`pb-3 px-3 border-b-2 transition ${
+            className={`whitespace-nowrap shrink-0 pb-2.5 px-3 border-b-2 transition ${
               activeSection === 'account'
                 ? 'border-[#05224C] text-[#05224C]'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -222,8 +241,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             Account Details
           </button>
           <button
+            type="button"
             onClick={() => setActiveSection('preferences')}
-            className={`pb-3 px-3 border-b-2 transition ${
+            className={`whitespace-nowrap shrink-0 pb-2.5 px-3 border-b-2 transition ${
               activeSection === 'preferences'
                 ? 'border-[#05224C] text-[#05224C]'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -232,19 +252,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             Preferences
           </button>
           <button
+            type="button"
             onClick={() => setActiveSection('data')}
-            className={`pb-3 px-3 border-b-2 transition ${
+            className={`whitespace-nowrap shrink-0 pb-2.5 px-3 border-b-2 transition ${
               activeSection === 'data'
                 ? 'border-[#05224C] text-[#05224C]'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            Data Sovereignty
+            My Data
           </button>
         </div>
 
         {/* Section Contents */}
-        <div className="p-6 space-y-6">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
           {/* 1. Privacy & Sharing */}
           {activeSection === 'privacy' && (
             <div className="space-y-4">
@@ -401,6 +422,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <p className="mt-2 text-[11px] text-slate-500">You have no connected community records.</p>
                 )}
               </div>
+              <div className="border-t border-slate-200 pt-4">
+                <h5 className="text-xs font-bold text-slate-800">Branch sharing &amp; permission audit trail</h5>
+                <p className="mt-0.5 text-[11px] text-slate-500">Every branch invitation, link/SMS/WhatsApp share, acceptance, decline, permission change, and revocation on your branches.</p>
+                {privacyRecordsLoading ? (
+                  <p className="mt-2 text-[11px] text-slate-500">Loading audit trail…</p>
+                ) : branchAuditLogs.length ? (
+                  <ul className="mt-2 space-y-2 max-h-48 overflow-y-auto">
+                    {branchAuditLogs.slice(0, 15).map((entry) => (
+                      <li key={entry.id} className="rounded-lg border border-slate-100 bg-slate-50/70 p-2 text-[11px] space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#05224C]">{formatAuditActionLabel(entry.action)}</span>
+                          <time className="shrink-0 text-slate-400" dateTime={entry.createdAt}>
+                            {new Date(entry.createdAt).toLocaleString()}
+                          </time>
+                        </div>
+                        <p className="text-slate-700">{entry.summary}</p>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-[11px] text-slate-500">No branch sharing or permission changes recorded yet.</p>
+                )}
+              </div>
               {privacyRecordsError && <p className="text-xs text-red-600" role="alert">{privacyRecordsError}</p>}
             </div>
           )}
@@ -430,7 +474,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="flex justify-between items-center text-xs border-t border-slate-200/70 pt-2">
                   <span className="text-slate-500 font-medium">Account Status</span>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 capitalize">
+                  <span className="text-xs font-bold text-emerald-700 capitalize">
                     {userOverview?.user.status || 'Active'}
                   </span>
                 </div>
@@ -597,11 +641,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end">
+        <div className="shrink-0 bg-slate-50 px-4 sm:px-6 py-3 border-t border-slate-200 flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition shadow-2xs"
+            className="min-h-9 px-4 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition shadow-2xs"
           >
             Close
           </button>

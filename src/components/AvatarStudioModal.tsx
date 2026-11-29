@@ -1,0 +1,814 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
+import {
+  Camera,
+  Check,
+  Dices,
+  FlipHorizontal,
+  ImagePlus,
+  RotateCw,
+  Sparkles,
+  Trash2,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
+import {
+  AVATAR_BACKDROPS,
+  AVATAR_CHARACTERS,
+  AVATAR_FLAIRS,
+  AVATAR_FRAMES,
+  PHOTO_FILTER_PRESETS,
+  createRandomAvatarStyle,
+  getBackdropOption,
+  getCharacterOption,
+  getFrameOption,
+  normalizeAvatarStyle,
+  type AvatarStyle,
+} from '../lib/avatar-presets.ts';
+import { CharacterIllustration, FlairIcon, UserAvatar } from './UserAvatar.tsx';
+import { useAuth } from './AuthContext.tsx';
+
+interface AvatarStudioModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  firstName?: string | null;
+  lastName?: string | null;
+  displayName?: string | null;
+  initialAvatarUrl?: string | null;
+  initialAvatarStyle?: Partial<AvatarStyle> | null;
+  onSave: (result: { avatarUrl: string | null; avatarStyle: AvatarStyle }) => Promise<void> | void;
+}
+
+type StudioTab = 'characters' | 'frames' | 'photo';
+
+const CROP_CANVAS_SIZE = 320;
+
+export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
+  isOpen,
+  onClose,
+  firstName,
+  lastName,
+  displayName,
+  initialAvatarUrl,
+  initialAvatarStyle,
+  onSave,
+}) => {
+  const { currentUser, idToken } = useAuth();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const dragStateRef = useRef<{ dragging: boolean; lastX: number; lastY: number }>({
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+  });
+
+  const [tab, setTab] = useState<StudioTab>('characters');
+  const [style, setStyle] = useState<AvatarStyle>(() => normalizeAvatarStyle(initialAvatarStyle));
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(initialAvatarUrl || null);
+  const [popKey, setPopKey] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Staged local photo editor state
+  const [stagedImage, setStagedImage] = useState<HTMLImageElement | null>(null);
+  const [stagedObjectUrl, setStagedObjectUrl] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1.1);
+  const [offsetX, setOffsetX] = useState(0);
+  const [offsetY, setOffsetY] = useState(0);
+  const [rotationDeg, setRotationDeg] = useState(0);
+  const [flipX, setFlipX] = useState(false);
+  const [filterId, setFilterId] = useState<string>('natural');
+  const [editedPreviewDataUrl, setEditedPreviewDataUrl] = useState<string | null>(null);
+
+  const googlePhotoUrl = currentUser?.photoURL?.startsWith('https://') ? currentUser.photoURL : null;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const normalized = normalizeAvatarStyle(initialAvatarStyle);
+    setStyle(normalized);
+    setAvatarUrl(initialAvatarUrl || null);
+    setErrorMsg(null);
+    setStagedImage(null);
+    setEditedPreviewDataUrl(null);
+    setZoom(1.1);
+    setOffsetX(0);
+    setOffsetY(0);
+    setRotationDeg(0);
+    setFlipX(false);
+    setFilterId('natural');
+    setTab(normalized.mode === 'photo' && initialAvatarUrl ? 'photo' : 'characters');
+  }, [isOpen, initialAvatarStyle, initialAvatarUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (stagedObjectUrl) URL.revokeObjectURL(stagedObjectUrl);
+    };
+  }, [stagedObjectUrl]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !saving) onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, saving, onClose]);
+
+  const drawStagedToCanvas = (canvas: HTMLCanvasElement, img: HTMLImageElement, targetSize: number) => {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    canvas.width = targetSize;
+    canvas.height = targetSize;
+    ctx.clearRect(0, 0, targetSize, targetSize);
+
+    const activePreset = PHOTO_FILTER_PRESETS.find((p) => p.id === filterId) || PHOTO_FILTER_PRESETS[0];
+    ctx.filter = activePreset.cssFilter;
+
+    const minDim = Math.min(img.naturalWidth, img.naturalHeight) || 1;
+    const baseScale = targetSize / minDim;
+    const scale = baseScale * zoom;
+
+    ctx.save();
+    ctx.translate(targetSize / 2 + offsetX, targetSize / 2 + offsetY);
+    ctx.rotate((rotationDeg * Math.PI) / 180);
+    ctx.scale(flipX ? -scale : scale, scale);
+    ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+    ctx.restore();
+    ctx.filter = 'none';
+  };
+
+  useEffect(() => {
+    if (!stagedImage) {
+      setEditedPreviewDataUrl(null);
+      return;
+    }
+    const canvas = previewCanvasRef.current || document.createElement('canvas');
+    drawStagedToCanvas(canvas, stagedImage, CROP_CANVAS_SIZE);
+    try {
+      setEditedPreviewDataUrl(canvas.toDataURL('image/webp', 0.86));
+    } catch {
+      setEditedPreviewDataUrl(canvas.toDataURL('image/jpeg', 0.86));
+    }
+  }, [stagedImage, zoom, offsetX, offsetY, rotationDeg, flipX, filterId]);
+
+  if (!isOpen) return null;
+
+  const handleSurpriseMe = () => {
+    setStagedImage(null);
+    setEditedPreviewDataUrl(null);
+    setStyle((prev) => createRandomAvatarStyle(prev));
+    setPopKey((k) => k + 1);
+  };
+
+  const handleSelectFile = (selectedFile: File | null | undefined) => {
+    if (!selectedFile) return;
+    setErrorMsg(null);
+    if (!selectedFile.type.startsWith('image/')) {
+      setErrorMsg('Please select a JPEG, PNG, WebP, or GIF image file.');
+      return;
+    }
+    if (selectedFile.size > 15 * 1024 * 1024) {
+      setErrorMsg('Please choose an image smaller than 15 MB.');
+      return;
+    }
+
+    const nextObjectUrl = URL.createObjectURL(selectedFile);
+    const img = new Image();
+    img.onload = () => {
+      if (stagedObjectUrl) URL.revokeObjectURL(stagedObjectUrl);
+      setStagedObjectUrl(nextObjectUrl);
+      setStagedImage(img);
+      setZoom(1.1);
+      setOffsetX(0);
+      setOffsetY(0);
+      setRotationDeg(0);
+      setFlipX(false);
+      setFilterId('natural');
+      setStyle((prev) => ({ ...prev, mode: 'photo' }));
+      setPopKey((k) => k + 1);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(nextObjectUrl);
+      setErrorMsg('Could not read that image file. Try another photo.');
+    };
+    img.src = nextObjectUrl;
+  };
+
+  const exportCroppedBlob = async (img: HTMLImageElement): Promise<{ blob: Blob; contentType: 'image/webp' | 'image/jpeg' }> => {
+    const offscreen = document.createElement('canvas');
+    drawStagedToCanvas(offscreen, img, CROP_CANVAS_SIZE);
+
+    const webpBlob = await new Promise<Blob | null>((resolve) =>
+      offscreen.toBlob(resolve, 'image/webp', 0.85),
+    );
+    if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size <= 512 * 1024) {
+      return { blob: webpBlob, contentType: 'image/webp' };
+    }
+
+    const jpegBlob = await new Promise<Blob | null>((resolve) =>
+      offscreen.toBlob(resolve, 'image/jpeg', 0.84),
+    );
+    if (!jpegBlob) {
+      throw new Error('Could not process this image in your browser.');
+    }
+    return { blob: jpegBlob, contentType: 'image/jpeg' };
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setErrorMsg(null);
+    try {
+      let finalUrl = avatarUrl;
+      const nextStyle: AvatarStyle = { ...style };
+
+      if (stagedImage && nextStyle.mode === 'photo') {
+        if (!navigator.onLine) {
+          throw new Error('Photo upload needs an internet connection. You can pick an illustrated character right now and it will save immediately.');
+        }
+        const token = (await currentUser?.getIdToken?.()) || idToken;
+        if (!token) {
+          throw new Error('Sign in again before uploading a photo.');
+        }
+        const { blob, contentType } = await exportCroppedBlob(stagedImage);
+        const uploadRes = await fetch('/api/profile/avatar', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': contentType,
+          },
+          body: blob,
+        });
+        const payload = (await uploadRes.json().catch(() => ({}))) as { avatarUrl?: string; error?: string };
+        if (!uploadRes.ok || !payload.avatarUrl) {
+          throw new Error(payload.error || 'Could not upload your profile photo.');
+        }
+        finalUrl = payload.avatarUrl;
+      }
+
+      if (nextStyle.mode !== 'photo') {
+        // Keep previously uploaded url null if switching to illustrated/initials, or clear if removed
+        if (!finalUrl && initialAvatarUrl?.startsWith('/api/profile/avatar/') && navigator.onLine) {
+          const token = (await currentUser?.getIdToken?.()) || idToken;
+          if (token) {
+            await fetch('/api/profile/avatar', {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${token}` },
+            }).catch(() => {});
+          }
+        }
+      }
+
+      await onSave({
+        avatarUrl: nextStyle.mode === 'photo' ? finalUrl : finalUrl || null,
+        avatarStyle: nextStyle,
+      });
+      onClose();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not save your profile picture.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const activeBackdrop = getBackdropOption(style.backdrop);
+  const activeCharacter = getCharacterOption(style.character);
+  const activeFrame = getFrameOption(style.frame);
+
+  const previewAvatarUrl =
+    style.mode === 'photo'
+      ? editedPreviewDataUrl || avatarUrl
+      : null;
+
+  const statusLine =
+    style.mode === 'photo'
+      ? `Photo${activeFrame.id !== 'none' ? ` · ${activeFrame.label}` : ''}`
+      : style.mode === 'illustrated'
+        ? `${activeCharacter.label} · ${activeBackdrop.label}${activeFrame.id !== 'none' ? ` · ${activeFrame.label}` : ''}`
+        : `Initials · ${activeBackdrop.label}`;
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !saving) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="avatar-studio-title"
+        className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+      >
+        {/* Header */}
+        <div className="shrink-0 bg-[#05224C] px-4 sm:px-6 py-4 text-white flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center text-amber-300 shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 id="avatar-studio-title" className="font-bold text-base truncate">
+                Avatar &amp; Photo Studio
+              </h3>
+              <p className="text-xs text-sky-200 truncate">
+                Upload a photo, craft an illustrated character, or roll the dice
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Close avatar studio"
+            disabled={saving}
+            onClick={onClose}
+            className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Scrollable Studio Body */}
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
+          {/* Live Stage Preview + Surprise Me */}
+          <div className="rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-50 via-white to-sky-50/70 p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <motion.div
+                key={popKey}
+                initial={{ scale: 0.88, rotate: -4 }}
+                animate={{ scale: 1, rotate: 0 }}
+                transition={{ type: 'spring', stiffness: 360, damping: 20 }}
+              >
+                <UserAvatar
+                  firstName={firstName}
+                  lastName={lastName}
+                  displayName={displayName}
+                  avatarUrl={previewAvatarUrl}
+                  avatarStyle={style}
+                  size="xl"
+                />
+              </motion.div>
+
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-slate-900">
+                  {displayName || `${firstName || ''} ${lastName || ''}`.trim() || 'Your Look'}
+                </p>
+                <p className="text-xs font-medium text-sky-800">{statusLine}</p>
+                {/* Live mini previews for Nav & Family Tree */}
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="text-[11px] text-slate-500">Tree &amp; Nav preview:</span>
+                  <UserAvatar
+                    firstName={firstName}
+                    lastName={lastName}
+                    displayName={displayName}
+                    avatarUrl={previewAvatarUrl}
+                    avatarStyle={style}
+                    size="xs"
+                  />
+                  <UserAvatar
+                    firstName={firstName}
+                    lastName={lastName}
+                    displayName={displayName}
+                    avatarUrl={previewAvatarUrl}
+                    avatarStyle={style}
+                    size="sm"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={handleSurpriseMe}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 px-3.5 py-2 text-xs font-bold shadow-xs transition active:scale-95"
+              >
+                <Dices className="w-4 h-4" />
+                <span>Surprise Me!</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStagedImage(null);
+                  setEditedPreviewDataUrl(null);
+                  setStyle((prev) => ({ ...prev, mode: 'initials' }));
+                  setPopKey((k) => k + 1);
+                }}
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  style.mode === 'initials'
+                    ? 'border-[#05224C] bg-[#05224C] text-white'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <UserIcon className="w-3.5 h-3.5" />
+                <span>Initials</span>
+              </button>
+            </div>
+          </div>
+
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs">
+              {errorMsg}
+            </div>
+          )}
+
+          {/* Mode Tabs */}
+          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => setTab('characters')}
+              className={`min-h-10 rounded-lg px-2 py-2 text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+                tab === 'characters'
+                  ? 'bg-white text-[#05224C] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>Characters</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('frames')}
+              className={`min-h-10 rounded-lg px-2 py-2 text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+                tab === 'frames'
+                  ? 'bg-white text-[#05224C] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <FlairIcon flair="crown" className="w-3.5 h-3.5 shrink-0" />
+              <span>Frames &amp; Flair</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('photo')}
+              className={`min-h-10 rounded-lg px-2 py-2 text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+                tab === 'photo'
+                  ? 'bg-white text-[#05224C] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5 shrink-0" />
+              <span>My Photo</span>
+            </button>
+          </div>
+
+          {/* TAB 1: CHARACTERS & BACKDROPS */}
+          {tab === 'characters' && (
+            <div className="space-y-5">
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Pick a Character
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    {activeCharacter.tagline}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                  {AVATAR_CHARACTERS.map((char) => {
+                    const selected = style.mode === 'illustrated' && style.character === char.id;
+                    return (
+                      <button
+                        key={char.id}
+                        type="button"
+                        onClick={() => {
+                          setStagedImage(null);
+                          setEditedPreviewDataUrl(null);
+                          setStyle((prev) => ({ ...prev, mode: 'illustrated', character: char.id }));
+                          setPopKey((k) => k + 1);
+                        }}
+                        className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center gap-1.5 min-h-[88px] ${
+                          selected
+                            ? 'border-[#05224C] bg-sky-50/70 ring-2 ring-[#05224C]/20'
+                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className={`w-11 h-11 rounded-full overflow-hidden shadow-xs ${activeBackdrop.gradientClass}`}>
+                          <CharacterIllustration character={char.id} />
+                        </div>
+                        <span className="text-xs font-semibold text-slate-800">{char.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                  Backdrop Colour
+                </span>
+                <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+                  {AVATAR_BACKDROPS.map((bg) => {
+                    const selected = style.backdrop === bg.id;
+                    return (
+                      <button
+                        key={bg.id}
+                        type="button"
+                        title={bg.label}
+                        onClick={() => {
+                          setStyle((prev) => ({
+                            ...prev,
+                            mode: prev.mode === 'photo' ? 'illustrated' : prev.mode,
+                            backdrop: bg.id,
+                          }));
+                        }}
+                        className={`min-h-11 rounded-xl p-1 border flex flex-col items-center justify-center gap-1 transition ${
+                          selected
+                            ? 'border-[#05224C] bg-sky-50 ring-2 ring-[#05224C]/20'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`w-6 h-6 rounded-full flex items-center justify-center text-white ${bg.gradientClass}`}
+                        >
+                          {selected && <Check className="w-3.5 h-3.5" />}
+                        </span>
+                        <span className="text-[10px] font-medium text-slate-600 truncate max-w-full">
+                          {bg.label.split(' ')[0]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: FRAMES & CORNER FLAIR */}
+          {tab === 'frames' && (
+            <div className="space-y-5">
+              <div>
+                <span className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                  Decorative Ring Frame
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {AVATAR_FRAMES.map((frame) => {
+                    const selected = style.frame === frame.id;
+                    return (
+                      <button
+                        key={frame.id}
+                        type="button"
+                        onClick={() => {
+                          setStyle((prev) => ({ ...prev, frame: frame.id }));
+                          setPopKey((k) => k + 1);
+                        }}
+                        className={`p-3 rounded-xl border text-left transition flex items-center gap-3 min-h-[64px] ${
+                          selected
+                            ? 'border-[#05224C] bg-sky-50/70 ring-2 ring-[#05224C]/20'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <UserAvatar
+                          firstName={firstName}
+                          lastName={lastName}
+                          avatarUrl={previewAvatarUrl}
+                          avatarStyle={{ ...style, frame: frame.id }}
+                          size="md"
+                          showFlair={false}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">{frame.label}</p>
+                          <p className="text-[11px] text-slate-500 truncate">{frame.description}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                  Corner Badge Flair
+                </span>
+                <div className="grid grid-cols-4 gap-2">
+                  {AVATAR_FLAIRS.map((flair) => {
+                    const selected = style.flair === flair.id;
+                    return (
+                      <button
+                        key={flair.id}
+                        type="button"
+                        onClick={() => {
+                          setStyle((prev) => ({ ...prev, flair: flair.id }));
+                          setPopKey((k) => k + 1);
+                        }}
+                        className={`min-h-12 px-2 py-2 rounded-xl border text-xs font-semibold transition flex flex-col items-center justify-center gap-1 ${
+                          selected
+                            ? 'border-[#05224C] bg-[#05224C] text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        {flair.id === 'none' ? (
+                          <X className="w-4 h-4 opacity-70" />
+                        ) : (
+                          <FlairIcon flair={flair.id} className="w-4 h-4" />
+                        )}
+                        <span className="text-[11px]">{flair.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: UPLOAD & FUN PHOTO EDITOR */}
+          {tab === 'photo' && (
+            <div className="space-y-4">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                className="hidden"
+                onChange={(e) => {
+                  handleSelectFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white px-4 py-2 text-xs font-semibold shadow-xs transition"
+                >
+                  <ImagePlus className="w-4 h-4" />
+                  <span>{stagedImage ? 'Choose Another Photo' : 'Upload Photo'}</span>
+                </button>
+
+                {googlePhotoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStagedImage(null);
+                      setEditedPreviewDataUrl(null);
+                      setAvatarUrl(googlePhotoUrl);
+                      setStyle((prev) => ({ ...prev, mode: 'photo' }));
+                      setPopKey((k) => k + 1);
+                    }}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 px-3.5 py-2 text-xs font-semibold transition"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-sky-600" />
+                    <span>Use Google Photo</span>
+                  </button>
+                )}
+
+                {(avatarUrl || stagedImage) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStagedImage(null);
+                      setEditedPreviewDataUrl(null);
+                      setAvatarUrl(null);
+                      setStyle((prev) => ({ ...prev, mode: 'illustrated' }));
+                    }}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-3 py-2 text-xs font-semibold transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove Photo</span>
+                  </button>
+                )}
+              </div>
+
+              {stagedImage ? (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-4">
+                  <div className="flex flex-col sm:flex-row items-center gap-5">
+                    {/* Interactive Drag-to-Pan Circular Cropper */}
+                    <div className="space-y-1.5 text-center shrink-0">
+                      <canvas
+                        ref={previewCanvasRef}
+                        width={CROP_CANVAS_SIZE}
+                        height={CROP_CANVAS_SIZE}
+                        onPointerDown={(e) => {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          dragStateRef.current = { dragging: true, lastX: e.clientX, lastY: e.clientY };
+                        }}
+                        onPointerMove={(e) => {
+                          if (!dragStateRef.current.dragging) return;
+                          const dx = e.clientX - dragStateRef.current.lastX;
+                          const dy = e.clientY - dragStateRef.current.lastY;
+                          dragStateRef.current.lastX = e.clientX;
+                          dragStateRef.current.lastY = e.clientY;
+                          setOffsetX((x) => Math.max(-180, Math.min(180, x + dx * 1.4)));
+                          setOffsetY((y) => Math.max(-180, Math.min(180, y + dy * 1.4)));
+                        }}
+                        onPointerUp={() => {
+                          dragStateRef.current.dragging = false;
+                        }}
+                        className="h-44 w-44 rounded-full border-4 border-white shadow-md cursor-grab active:cursor-grabbing touch-none bg-slate-200"
+                      />
+                      <p className="text-[11px] text-slate-500">Drag photo to reposition</p>
+                    </div>
+
+                    {/* Zoom / Rotate / Flip / Mood Filter Controls */}
+                    <div className="flex-1 w-full space-y-3">
+                      <div>
+                        <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
+                          <span>Zoom</span>
+                          <span>{zoom.toFixed(1)}×</span>
+                        </div>
+                        <input
+                          type="range"
+                          min="1"
+                          max="2.8"
+                          step="0.05"
+                          value={zoom}
+                          onChange={(e) => setZoom(Number(e.target.value))}
+                          className="w-full accent-[#05224C]"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setRotationDeg((deg) => (deg + 90) % 360)}
+                          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <RotateCw className="w-3.5 h-3.5" />
+                          <span>Rotate 90°</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFlipX((f) => !f)}
+                          className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                            flipX
+                              ? 'border-[#05224C] bg-[#05224C] text-white'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          <FlipHorizontal className="w-3.5 h-3.5" />
+                          <span>Flip</span>
+                        </button>
+                      </div>
+
+                      <div>
+                        <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Fun Photo Filter
+                        </span>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {PHOTO_FILTER_PRESETS.map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => setFilterId(preset.id)}
+                              className={`min-h-9 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                                filterId === preset.id
+                                  ? 'border-[#05224C] bg-[#05224C] text-white'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  onClick={() => fileInputRef.current?.click()}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  className="rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100/70 hover:border-[#05224C]/40 p-6 text-center cursor-pointer transition space-y-2"
+                >
+                  <div className="w-11 h-11 rounded-full bg-white border border-slate-200 text-[#05224C] flex items-center justify-center mx-auto shadow-2xs">
+                    <ImagePlus className="w-5 h-5" />
+                  </div>
+                  <p className="text-xs font-bold text-slate-800">
+                    Tap to choose a photo from your device
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Zoom, crop, rotate, add fun filters, and pair it with any frame in the Frames tab.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Sticky Footer */}
+        <div className="shrink-0 bg-slate-50 px-4 sm:px-6 py-3 border-t border-slate-200 flex items-center justify-end gap-3">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            className="min-h-10 px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSave()}
+            className="min-h-10 px-5 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs sm:text-sm font-semibold transition shadow-xs disabled:opacity-60"
+          >
+            {saving ? 'Saving look...' : 'Apply Profile Picture'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

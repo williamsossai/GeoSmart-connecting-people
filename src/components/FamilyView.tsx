@@ -1,26 +1,39 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from './AuthContext.tsx';
 import {
   Users,
   Plus,
   Trash2,
-  MapPin,
-  Lock,
-  Share2,
-  Globe,
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
-  Layers,
+  HelpCircle,
   LayoutGrid,
   GitFork,
   GitBranch,
   Mail,
+  Search,
+  SlidersHorizontal,
+  Maximize2,
+  Eye,
+  FolderHeart,
+  Video,
+  Compass,
+  Shuffle,
+  X,
+  Pencil,
+  Shield,
 } from 'lucide-react';
 import type {
   FamilyMemberWithPerson,
+  FamilyStorySummary,
   FamilyTreeGraph,
   FamilyTreeNode,
+  PlaceWithConnection,
+  RelationshipConfidence,
   RelationshipType,
+  SharedBranchMemberRecord,
+  SharedBranchSummary,
 } from '../types.ts';
 import { FamilyTreeCanvas } from './FamilyTreeCanvas.tsx';
 import { FamilyMemberDetailModal } from './FamilyMemberDetailModal.tsx';
@@ -28,18 +41,38 @@ import { KinshipDiscoveryBanner } from './KinshipDiscoveryBanner.tsx';
 import { FamilyInvitationsModal } from './FamilyInvitationsModal.tsx';
 import { FamilyStoriesView } from './FamilyStoriesView.tsx';
 import { FamilyGroupsView } from './FamilyGroupsView.tsx';
+import { OverflowMenu } from './OverflowMenu.tsx';
+import { UserAvatar } from './UserAvatar.tsx';
 import { useInvitationNotifications } from './InvitationNotificationsContext.tsx';
-import { familyGenderOptions, getRelationshipLabel, getRelationshipOptions } from '../lib/family-relationships.ts';
+import {
+  familyGenderOptions,
+  formatParentPairLabel,
+  getDisplayRelationshipLabel,
+  getGenerationTitle,
+  getPartnerCandidatesForAnchor,
+  getRelationshipGenerationDelta,
+  getRelationshipOptions,
+  parseRecordDate,
+  resolveKinshipForChain,
+  validateFamilyRecordConstraints,
+} from '../lib/family-relationships.ts';
 import {
   addFamilyMemberFs,
+  addMemberToSharedBranchFs,
+  getBranchesSharedWithMeFs,
+  getFamilyStoriesFs,
   getUserFamilyFs,
   getUserFamilyTreeFs,
+  getUserPlacesFs,
   removeRelationshipFs,
+  updateMemberInSharedBranchFs,
 } from '../lib/firestore-repo.ts';
+import { describePermissionLevel, formatPermissionLabel } from '../lib/branch-sharing.ts';
 
 interface FamilyViewProps {
   activeSubView?: 'overview' | 'tree' | 'groups' | 'invitations' | 'stories';
   onSubViewChange?: (view: 'overview' | 'tree' | 'groups' | 'invitations' | 'stories') => void;
+  onNavigateToPlaces?: () => void;
 }
 
 type FamilyOverviewView =
@@ -73,20 +106,21 @@ const familyOverviewViews: Array<{ id: FamilyOverviewView; label: string }> = [
   { id: 'extended', label: 'Extended family' },
 ];
 
-const familyOverviewRelationships: Record<FamilyOverviewView, RelationshipType[] | null> = {
-  all: null,
-  spouse: ['spouse'],
-  spouse_children: ['spouse', 'child'],
-  children: ['child'],
-  parents_siblings: ['parent', 'sibling'],
-  siblings: ['sibling'],
-  ancestors: ['parent', 'grandparent'],
-  descendants: ['child', 'grandchild'],
-  extended: ['relative', 'other'],
-};
+interface OrganicFamilyPrompt {
+  id: string;
+  kicker: string;
+  question: string;
+  helper: string;
+  ctaLabel: string;
+  onTrigger: () => void;
+}
 
-export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubViewChange }) => {
-  const { currentUser, idToken, refreshOverview } = useAuth();
+export const FamilyView: React.FC<FamilyViewProps> = ({
+  activeSubView,
+  onSubViewChange,
+  onNavigateToPlaces,
+}) => {
+  const { currentUser, idToken, refreshOverview, userOverview } = useAuth();
   const { pendingCount, hasUnreadActivity, alertsEnabled, markInvitationActivityRead, refreshInvitationNotifications } = useInvitationNotifications();
 
   // Sub-view: 'overview' (My Family page with Family Overview) vs 'tree' (visual tree entry point)
@@ -100,17 +134,46 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
   // Keep the three tree presentations together in one page-level selector.
   const [familyDisplayMode, setFamilyDisplayMode] = useState<'tree' | 'lineage' | 'list'>('tree');
   const [cardDensity, setCardDensity] = useState<'compact' | 'comfortable'>('compact');
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [fitTrigger, setFitTrigger] = useState(0);
   const [familyOverviewView, setFamilyOverviewView] = useState<FamilyOverviewView>('all');
 
   // Data states
   const [treeData, setTreeData] = useState<FamilyTreeGraph | null>(null);
   const [members, setMembers] = useState<FamilyMemberWithPerson[]>([]);
+  const [sharedBranches, setSharedBranches] = useState<SharedBranchSummary[]>([]);
+  const [stories, setStories] = useState<FamilyStorySummary[]>([]);
+  const [places, setPlaces] = useState<PlaceWithConnection[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Shared branch add/edit modal state
+  const [sharedBranchModal, setSharedBranchModal] = useState<{
+    mode: 'add' | 'edit';
+    branch: SharedBranchSummary;
+    member?: SharedBranchMemberRecord;
+  } | null>(null);
+  const [sbFirstName, setSbFirstName] = useState('');
+  const [sbLastName, setSbLastName] = useState('');
+  const [sbGender, setSbGender] = useState('unspecified');
+  const [sbIsLiving, setSbIsLiving] = useState(true);
+  const [sbRelType, setSbRelType] = useState<RelationshipType>('relative');
+  const [sbConfidence, setSbConfidence] = useState<RelationshipConfidence>('confirmed');
+  const [sbOriginName, setSbOriginName] = useState('');
+  const [sbOriginCountry, setSbOriginCountry] = useState('');
+  const [sbNotes, setSbNotes] = useState('');
+  const [sbSaving, setSbSaving] = useState(false);
+  const [sbError, setSbError] = useState<string | null>(null);
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
   const [showInvitationsModal, setShowInvitationsModal] = useState(false);
   const [selectedNode, setSelectedNode] = useState<FamilyTreeNode | null>(null);
+  const [selectedNodeEditMode, setSelectedNodeEditMode] = useState(false);
+
+  // Organic discovery prompt state (one random context-aware prompt at a time)
+  const [activePromptId, setActivePromptId] = useState<string | null>(null);
+  const [dismissedPromptIds, setDismissedPromptIds] = useState<string[]>([]);
+  const [promptSeed, setPromptSeed] = useState<number>(() => Math.floor(Math.random() * 1000));
 
   // Notifications
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -131,8 +194,60 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
   const [originPlaceName, setOriginPlaceName] = useState('');
   const [originPlaceCountry, setOriginPlaceCountry] = useState('');
   const [notes, setNotes] = useState('');
+  const [anchorPersonNumericId, setAnchorPersonNumericId] = useState<number>(0);
+  const [coAnchorPersonNumericId, setCoAnchorPersonNumericId] = useState<number>(0);
   const [relationshipType, setRelationshipType] = useState<RelationshipType>('parent');
+  const [relationshipConfidence, setRelationshipConfidence] = useState<RelationshipConfidence>('confirmed');
+  const [activePromptHint, setActivePromptHint] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const normalizedAddAnchorId =
+    relationshipType === 'child' && coAnchorPersonNumericId === -1 && anchorPersonNumericId > 0
+      ? 0
+      : anchorPersonNumericId;
+  const normalizedAddCoAnchorId =
+    relationshipType === 'child'
+      ? coAnchorPersonNumericId === -1 && anchorPersonNumericId > 0
+        ? anchorPersonNumericId
+        : coAnchorPersonNumericId > 0 && coAnchorPersonNumericId !== normalizedAddAnchorId
+        ? coAnchorPersonNumericId
+        : 0
+      : 0;
+
+  const addValidation = useMemo(
+    () =>
+      validateFamilyRecordConstraints(
+        {
+          firstName,
+          lastName,
+          anchorPersonNumericId: normalizedAddAnchorId,
+          coAnchorPersonNumericId: normalizedAddCoAnchorId,
+          relationshipType,
+          isLiving,
+          birthDate: !isLiving ? birthDate : null,
+          deathDate: !isLiving ? deathDate : null,
+        },
+        members,
+      ),
+    [
+      firstName,
+      lastName,
+      normalizedAddAnchorId,
+      normalizedAddCoAnchorId,
+      relationshipType,
+      isLiving,
+      birthDate,
+      deathDate,
+      members,
+    ],
+  );
+
+  const getDefaultCoParentForChild = (anchorId: number): number => {
+    const selfName = treeData ? `${treeData.self.firstName} ${treeData.self.lastName}`.trim() : undefined;
+    const spousesOfAnchor = getPartnerCandidatesForAnchor(anchorId, members, selfName).filter((c) => c.isSpouse);
+    return spousesOfAnchor.length === 1 ? spousesOfAnchor[0].personId : 0;
+  };
 
   const resetAddForm = () => {
     setFirstName('');
@@ -145,20 +260,133 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
     setOriginPlaceName('');
     setOriginPlaceCountry('');
     setNotes('');
+    setAnchorPersonNumericId(0);
+    setCoAnchorPersonNumericId(0);
     setRelationshipType('parent');
+    setRelationshipConfidence('confirmed');
+    setActivePromptHint(null);
+    setModalError(null);
   };
 
-  // Load Tree & Members
+  const openAddModalFor = (
+    anchorId = 0,
+    defaultRel: RelationshipType = 'parent',
+    options?: { promptHint?: string; defaultLiving?: boolean; defaultGender?: string },
+  ) => {
+    resetAddForm();
+    setAnchorPersonNumericId(anchorId);
+    setRelationshipType(defaultRel);
+    setCoAnchorPersonNumericId(defaultRel === 'child' ? getDefaultCoParentForChild(anchorId) : 0);
+    if (options?.defaultLiving !== undefined) setIsLiving(options.defaultLiving);
+    if (options?.defaultGender) setGender(options.defaultGender);
+    if (options?.promptHint) setActivePromptHint(options.promptHint);
+    setShowAddModal(true);
+  };
+
+  const openMemberDetail = (personId: number, editMode = false) => {
+    const matched =
+      personId === 0
+        ? treeData?.self
+        : treeData?.nodes.find((n) => n.personId === personId);
+    if (!matched) return;
+    setSelectedNodeEditMode(editMode);
+    setSelectedNode(matched);
+  };
+
+  const openSharedBranchModal = (
+    mode: 'add' | 'edit',
+    branch: SharedBranchSummary,
+    member?: SharedBranchMemberRecord,
+  ) => {
+    setSbError(null);
+    if (mode === 'edit' && member) {
+      setSbFirstName(member.firstName || '');
+      setSbLastName(member.lastName || '');
+      setSbGender(member.gender || 'unspecified');
+      setSbIsLiving(member.isLiving !== false);
+      setSbRelType(member.relationshipType || 'relative');
+      setSbConfidence(member.relationshipConfidence || 'confirmed');
+      setSbOriginName(member.originPlaceName || '');
+      setSbOriginCountry(member.originPlaceCountry || '');
+      setSbNotes(member.notes || '');
+    } else {
+      setSbFirstName('');
+      setSbLastName('');
+      setSbGender('unspecified');
+      setSbIsLiving(true);
+      setSbRelType('relative');
+      setSbConfidence('confirmed');
+      setSbOriginName('');
+      setSbOriginCountry('');
+      setSbNotes('');
+    }
+    setSharedBranchModal({ mode, branch, member });
+  };
+
+  const handleSaveSharedBranchMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser?.uid || !sharedBranchModal) return;
+    setSbSaving(true);
+    setSbError(null);
+    try {
+      if (sharedBranchModal.mode === 'add') {
+        await addMemberToSharedBranchFs(currentUser.uid, {
+          branchKey: sharedBranchModal.branch.branchKey,
+          permissionId: sharedBranchModal.branch.permissionId,
+          firstName: sbFirstName.trim(),
+          lastName: sbLastName.trim(),
+          gender: sbGender,
+          isLiving: sbIsLiving,
+          relationshipType: sbRelType,
+          relationshipConfidence: sbConfidence,
+          originPlaceName: !sbIsLiving ? sbOriginName.trim() : '',
+          originPlaceCountry: !sbIsLiving ? sbOriginCountry.trim() : '',
+          notes: !sbIsLiving ? sbNotes.trim() : '',
+        });
+        setSuccessMsg(`Added relative to "${sharedBranchModal.branch.branchLabel}".`);
+      } else if (sharedBranchModal.member) {
+        await updateMemberInSharedBranchFs(currentUser.uid, {
+          branchKey: sharedBranchModal.branch.branchKey,
+          permissionId: sharedBranchModal.branch.permissionId,
+          memberId: sharedBranchModal.member.id,
+          firstName: sharedBranchModal.member.linkedUid ? undefined : sbFirstName.trim(),
+          lastName: sharedBranchModal.member.linkedUid ? undefined : sbLastName.trim(),
+          gender: sharedBranchModal.member.linkedUid ? undefined : sbGender,
+          relationshipType: sbRelType,
+          relationshipConfidence: sbConfidence,
+          originPlaceName: !sharedBranchModal.member.isLiving ? sbOriginName.trim() : undefined,
+          originPlaceCountry: !sharedBranchModal.member.isLiving ? sbOriginCountry.trim() : undefined,
+          notes: !sharedBranchModal.member.isLiving || sharedBranchModal.member.linkedUid ? sbNotes.trim() : undefined,
+        });
+        setSuccessMsg(`Updated relative in "${sharedBranchModal.branch.branchLabel}".`);
+      }
+      setSharedBranchModal(null);
+      await loadFamilyData();
+      setTimeout(() => setSuccessMsg(null), 4000);
+    } catch (err: any) {
+      setSbError(err?.message || 'Failed to save shared branch change.');
+    } finally {
+      setSbSaving(false);
+    }
+  };
+
+  // Load Tree, Members, Places, Stories & Shared Branches
   const loadFamilyData = async (): Promise<FamilyTreeGraph | null> => {
     if (!currentUser?.uid) return null;
     setLoading(true);
     try {
-      const [tData, lData] = await Promise.all([
+      const [tData, lData, sData, pData, sbData] = await Promise.all([
         getUserFamilyTreeFs(currentUser.uid),
         getUserFamilyFs(currentUser.uid),
+        getFamilyStoriesFs(currentUser.uid).catch(() => [] as FamilyStorySummary[]),
+        getUserPlacesFs(currentUser.uid).catch(() => [] as PlaceWithConnection[]),
+        getBranchesSharedWithMeFs(currentUser.uid).catch(() => [] as SharedBranchSummary[]),
       ]);
       setTreeData(tData);
       setMembers(lData);
+      setStories(sData);
+      setPlaces(pData);
+      setSharedBranches(sbData);
       return tData;
     } catch (err) {
       console.error('Failed to load family data:', err);
@@ -173,11 +401,33 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
     loadFamilyData();
   }, [currentUser?.uid]);
 
+  // Keep places & stories context fresh when returning to overview or adding places elsewhere
+  useEffect(() => {
+    if (!currentUser?.uid || subView !== 'overview') return;
+    let cancelled = false;
+    Promise.all([
+      getFamilyStoriesFs(currentUser.uid).catch(() => null),
+      getUserPlacesFs(currentUser.uid).catch(() => null),
+    ]).then(([sData, pData]) => {
+      if (cancelled) return;
+      if (sData) setStories(sData);
+      if (pData) setPlaces(pData);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.uid, subView, userOverview?.stats.placesCount]);
+
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser?.uid) return;
+    if (addValidation.errors.length > 0) {
+      setModalError(addValidation.errors[0]);
+      return;
+    }
     setSubmitting(true);
     setErrorMsg(null);
+    setModalError(null);
     setSuccessMsg(null);
 
     try {
@@ -190,6 +440,10 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
         birthDate: !isLiving ? birthDate.trim() || null : null,
         deathDate: !isLiving ? deathDate.trim() || null : null,
         relationshipType,
+        relationshipConfidence,
+        anchorPersonNumericId: normalizedAddAnchorId,
+        anchorRelationshipType: relationshipType,
+        coAnchorPersonNumericId: normalizedAddCoAnchorId,
         originPlace:
           !isLiving && (originPlaceName.trim() || originPlaceCountry.trim())
             ? {
@@ -208,7 +462,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: any) {
       console.error('Error adding family member:', err);
-      setErrorMsg(err.message || 'Failed to connect family member.');
+      const message = err.message || 'Failed to connect family member.';
+      setModalError(message);
+      setErrorMsg(message);
     } finally {
       setSubmitting(false);
     }
@@ -240,19 +496,655 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
     setShowInvitationsModal(true);
   };
 
-  // Group members for list view
-  const parents = members.filter((m) => m.relationshipType === 'parent');
-  const spouses = members.filter((m) => m.relationshipType === 'spouse');
-  const children = members.filter((m) => m.relationshipType === 'child');
-  const siblings = members.filter((m) => m.relationshipType === 'sibling');
-  const grandparents = members.filter((m) => m.relationshipType === 'grandparent');
-  const others = members.filter(
-    (m) => !['parent', 'spouse', 'child', 'sibling', 'grandparent'].includes(m.relationshipType)
+  // Group members dynamically by resolved generation
+  const getMemberGen = (m: FamilyMemberWithPerson): number =>
+    typeof m.generation === 'number'
+      ? m.generation
+      : getRelationshipGenerationDelta(m.relationshipType) ?? 0;
+
+  const isMemberExtended = (m: FamilyMemberWithPerson): boolean =>
+    Boolean(m.isExtended || getRelationshipGenerationDelta(m.relationshipType) === null);
+
+  const spouses = members.filter(
+    (m) =>
+      !isMemberExtended(m) &&
+      getMemberGen(m) === 0 &&
+      (m.anchorRelationshipType || m.relationshipType) === 'spouse' &&
+      (!m.anchorPersonNumericId || m.anchorPersonNumericId === 0),
   );
-  const overviewRelationshipTypes = familyOverviewRelationships[familyOverviewView];
-  const visibleOverviewMembers = overviewRelationshipTypes
-    ? members.filter((member) => overviewRelationshipTypes.includes(member.relationshipType))
-    : members;
+  const spouseIds = new Set(spouses.map((m) => m.personId));
+
+  // Own parents, siblings, and children (strictly anchored to You / spouse / parents, never nieces/nephews/aunts/cousins)
+  const ownParents = members.filter(
+    (m) => !isMemberExtended(m) && (!m.anchorPersonNumericId || m.anchorPersonNumericId === 0) && m.relationshipType === 'parent',
+  );
+  const ownParentIds = new Set(ownParents.map((m) => m.personId));
+  const ownSiblings = members.filter((m) => {
+    if (isMemberExtended(m) || getMemberGen(m) !== 0) return false;
+    const anchorId = m.anchorPersonNumericId || 0;
+    const coAnchorId = m.coAnchorPersonNumericId || 0;
+    const anchorRel = m.anchorRelationshipType || m.relationshipType;
+    if (anchorId === 0) return anchorRel === 'sibling';
+    return anchorRel === 'child' && (ownParentIds.has(anchorId) || (coAnchorId > 0 && ownParentIds.has(coAnchorId)));
+  });
+  const ownChildren = members.filter(
+    (m) =>
+      !isMemberExtended(m) &&
+      (!m.anchorPersonNumericId || m.anchorPersonNumericId === 0) &&
+      (m.anchorRelationshipType || m.relationshipType) === 'child',
+  );
+  const spouseAndOwnChildren = members.filter((m) => {
+    if (isMemberExtended(m)) return false;
+    const anchorId = m.anchorPersonNumericId || 0;
+    const coAnchorId = m.coAnchorPersonNumericId || 0;
+    const anchorRel = m.anchorRelationshipType || m.relationshipType;
+    return (
+      anchorRel === 'child' &&
+      (anchorId === 0 || spouseIds.has(anchorId) || (coAnchorId > 0 && spouseIds.has(coAnchorId)))
+    );
+  });
+
+  // Generation 0 peers for All Connections & List View (includes siblings + cousins/in-laws at gen 0)
+  const siblings = members.filter(
+    (m) => !isMemberExtended(m) && getMemberGen(m) === 0 && !spouseIds.has(m.personId),
+  );
+  const others = members.filter((m) => isMemberExtended(m));
+
+  // Intelligent, zero-noise organic prompts: only build questions for actual missing branches, memories, or stories
+  const availablePrompts = useMemo<OrganicFamilyPrompt[]>(() => {
+    if (loading) return [];
+    const dismissed = new Set(dismissedPromptIds);
+    const candidates: OrganicFamilyPrompt[] = [];
+
+    const pickVariant = <T,>(variants: T[], offset: number): T =>
+      variants[(promptSeed + offset) % variants.length];
+
+    const currentYear = new Date().getFullYear();
+
+    const hasSpouseConnected = (personId: number) =>
+      members.some(
+        (m) =>
+          m.anchorPersonNumericId === personId &&
+          (m.anchorRelationshipType || m.relationshipType) === 'spouse',
+      );
+
+    const getKnownAge = (m: FamilyMemberWithPerson): number | null => {
+      const parsedBirth = parseRecordDate(m.birthDate);
+      if (!parsedBirth) return null;
+      const endYear = parseRecordDate(m.deathDate)?.year ?? currentYear;
+      return endYear - parsedBirth.year;
+    };
+
+    // Never assume an unmarried descendant/sibling without an adult birthdate is old enough for children
+    const isAdultByTreeOrDates = (m: FamilyMemberWithPerson, minAge = 20): boolean => {
+      const age = getKnownAge(m);
+      if (age !== null) return age >= minAge;
+      return hasSpouseConnected(m.personId);
+    };
+
+    const grandparents = members.filter(
+      (m) => !isMemberExtended(m) && getMemberGen(m) === 2,
+    );
+    const grandparentsCount = grandparents.length;
+    const greatGrandparentsCount = members.filter(
+      (m) => !isMemberExtended(m) && getMemberGen(m) === 3,
+    ).length;
+    const grandchildrenCount = members.filter(
+      (m) => !isMemberExtended(m) && getMemberGen(m) === -2,
+    ).length;
+
+    // 1. Parents (only if fewer than 2 parents are connected)
+    if (ownParents.length === 0) {
+      const variant = pickVariant(
+        [
+          {
+            question: 'Who are the people who raised you?',
+            helper: 'Start upward by adding your mother or father to anchor your roots.',
+          },
+          {
+            question: 'Every family map starts at home. Who is your mother or father?',
+            helper: 'Add one parent now — you can branch grandparents and siblings off them later.',
+          },
+        ],
+        1,
+      );
+      candidates.push({
+        id: 'missing-parents',
+        kicker: 'Roots Clue · Parents',
+        question: variant.question,
+        helper: variant.helper,
+        ctaLabel: 'Add Parent',
+        onTrigger: () =>
+          openAddModalFor(0, 'parent', {
+            promptHint: 'Add your mother or father so your family tree can grow upward.',
+          }),
+      });
+    } else if (ownParents.length === 1) {
+      const existingParent = ownParents[0];
+      const missingParentWord =
+        existingParent.gender === 'female'
+          ? 'father'
+          : existingParent.gender === 'male'
+          ? 'mother'
+          : 'second parent';
+      const defaultGender =
+        existingParent.gender === 'female'
+          ? 'male'
+          : existingParent.gender === 'male'
+          ? 'female'
+          : undefined;
+      candidates.push({
+        id: 'missing-second-parent',
+        kicker: 'Branch Check · Parents',
+        question: `You’ve connected ${existingParent.firstName} — want to add your ${missingParentWord}?`,
+        helper: 'Connecting both parents lets siblings and grandparents align cleanly.',
+        ctaLabel: `Add ${missingParentWord.charAt(0).toUpperCase() + missingParentWord.slice(1)}`,
+        onTrigger: () =>
+          openAddModalFor(0, 'parent', {
+            defaultGender,
+            promptHint: `Add your ${missingParentWord} to complete your parents’ branch alongside ${existingParent.firstName}.`,
+          }),
+      });
+    }
+
+    // 2. Grandparents (only if no grandparents exist yet)
+    if (grandparentsCount === 0) {
+      if (ownParents.length > 0) {
+        const anchorParent = ownParents[promptSeed % ownParents.length];
+        const variant = pickVariant(
+          [
+            {
+              question: `Which village was ${anchorParent.firstName}’s mother from?`,
+              helper: `Connect ${anchorParent.firstName}’s mother to trace your family story one generation further back.`,
+            },
+            {
+              question: `Who were ${anchorParent.firstName}’s parents?`,
+              helper: 'Add a grandmother or grandfather along with their home village.',
+            },
+          ],
+          2,
+        );
+        candidates.push({
+          id: 'missing-grandparents',
+          kicker: 'Generation +2 · Heritage Question',
+          question: variant.question,
+          helper: variant.helper,
+          ctaLabel: 'Add Grandparent',
+          onTrigger: () =>
+            openAddModalFor(anchorParent.personId, 'parent', {
+              defaultLiving: false,
+              defaultGender: 'female',
+              promptHint: `Which village or town was ${anchorParent.firstName}’s mother from? Record her home village below if she has passed, or switch to Living Relative above.`,
+            }),
+        });
+      } else {
+        const variant = pickVariant(
+          [
+            {
+              question: 'Which village was your grandmother from?',
+              helper: 'Capture your grandmother’s or grandfather’s home town before stories fade.',
+            },
+            {
+              question: 'Time-travel one generation back: who were your grandparents?',
+              helper: 'Remembering a grandmother or grandfather keeps your geographic roots alive.',
+            },
+          ],
+          2,
+        );
+        candidates.push({
+          id: 'missing-grandparents',
+          kicker: 'Heritage Question · Grandparents',
+          question: variant.question,
+          helper: variant.helper,
+          ctaLabel: 'Add Grandparent',
+          onTrigger: () =>
+            openAddModalFor(0, 'grandparent', {
+              defaultLiving: false,
+              defaultGender: 'female',
+              promptHint:
+                'Which village or town was your grandmother from? Record her home village and life dates below if she has passed, or switch to Living Relative above if she is living.',
+            }),
+        });
+      }
+    }
+
+    // 3. Other side of the family (if 2+ parents exist and one parent has grandparents while the other doesn't)
+    if (ownParents.length >= 2 && grandparentsCount > 0) {
+      const parentHasOwnParents = (parentId: number) =>
+        members.some(
+          (m) =>
+            m.anchorPersonNumericId === parentId &&
+            (m.anchorRelationshipType || m.relationshipType) === 'parent',
+        );
+      const startedParent = ownParents.find((p) => parentHasOwnParents(p.personId));
+      const missingSideParent = ownParents.find((p) => !parentHasOwnParents(p.personId));
+      if (startedParent && missingSideParent) {
+        candidates.push({
+          id: `missing-parent-side-${missingSideParent.personId}`,
+          kicker: 'Family Balance · Other Side',
+          question: `You’ve started ${startedParent.firstName}’s side — want to add ${missingSideParent.firstName}’s parents next?`,
+          helper: `Growing ${missingSideParent.firstName}’s branch brings both sides of your family story together.`,
+          ctaLabel: `Add ${missingSideParent.firstName}’s Parent`,
+          onTrigger: () =>
+            openAddModalFor(missingSideParent.personId, 'parent', {
+              defaultLiving: false,
+              promptHint: `Add ${missingSideParent.firstName}’s mother or father to connect the other side of your grandparents.`,
+            }),
+        });
+      }
+    }
+
+    // 4. Aunts & Uncles (only if parents exist and no aunts/uncles or parent siblings exist yet)
+    if (ownParents.length > 0) {
+      const hasAuntOrUncle = members.some((m) => {
+        if (isMemberExtended(m)) return false;
+        if (getMemberGen(m) === 1 && m.relationshipType !== 'parent') return true;
+        return Boolean(
+          m.anchorPersonNumericId &&
+            ownParentIds.has(m.anchorPersonNumericId) &&
+            (m.anchorRelationshipType || m.relationshipType) === 'sibling',
+        );
+      });
+      if (!hasAuntOrUncle) {
+        const targetParent = ownParents[promptSeed % ownParents.length];
+        candidates.push({
+          id: 'missing-aunts-uncles',
+          kicker: 'Sideways Roots · Aunts & Uncles',
+          question: `Did ${targetParent.firstName} have brothers or sisters?`,
+          helper: 'Adding your parent’s siblings opens up aunts, uncles, and cousins on your tree.',
+          ctaLabel: 'Add Aunt / Uncle',
+          onTrigger: () =>
+            openAddModalFor(targetParent.personId, 'sibling', {
+              promptHint: `Add ${targetParent.firstName}’s brother or sister — GeoSmart will show them as your aunt or uncle.`,
+            }),
+        });
+      }
+    }
+
+    // 5. Spouse / Partner (only if none connected yet)
+    if (spouses.length === 0) {
+      const variant = pickVariant(
+        [
+          {
+            question: 'Who shares this chapter of life with you?',
+            helper: 'Add your spouse or partner so shared children connect to both parents.',
+          },
+          {
+            question: 'Got a partner in marriage or family life?',
+            helper: 'Connect your wife, husband, or partner to your generation.',
+          },
+        ],
+        3,
+      );
+      candidates.push({
+        id: 'missing-spouse',
+        kicker: 'Your Generation · Partner',
+        question: variant.question,
+        helper: variant.helper,
+        ctaLabel: 'Add Spouse / Partner',
+        onTrigger: () =>
+          openAddModalFor(0, 'spouse', {
+            promptHint: 'Add your spouse or partner so shared children link to both of you.',
+          }),
+      });
+    }
+
+    // 6. Children (only if user has no recorded children yet)
+    if (spouseAndOwnChildren.length === 0) {
+      const variant = pickVariant(
+        [
+          {
+            question: 'Who carries your family story forward?',
+            helper: 'Add a son or daughter to grow the next generation on your tree.',
+          },
+          {
+            question: 'Have children in the family?',
+            helper: 'Connect your children directly to you or alongside your spouse.',
+          },
+        ],
+        4,
+      );
+      candidates.push({
+        id: 'missing-children',
+        kicker: 'Next Generation · Children',
+        question: variant.question,
+        helper: variant.helper,
+        ctaLabel: 'Add Child',
+        onTrigger: () =>
+          openAddModalFor(0, 'child', {
+            promptHint: 'Connect each child to you and, if applicable, your spouse or partner.',
+          }),
+      });
+    }
+
+    // 7. Siblings (only if user has no siblings connected yet)
+    if (ownSiblings.length === 0) {
+      const variant = pickVariant(
+        [
+          {
+            question: 'Who did you share childhood stories with?',
+            helper: 'Add a brother or sister so cousins, nieces, and nephews have a branch to grow from.',
+          },
+          {
+            question: 'Do you have brothers or sisters?',
+            helper: 'Adding a sibling opens up your own generation on the tree.',
+          },
+        ],
+        5,
+      );
+      candidates.push({
+        id: 'missing-siblings',
+        kicker: 'Your Generation · Siblings',
+        question: variant.question,
+        helper: variant.helper,
+        ctaLabel: 'Add Sibling',
+        onTrigger: () =>
+          openAddModalFor(0, 'sibling', {
+            promptHint: 'Add your brother or sister at your generation level.',
+          }),
+      });
+    }
+
+    // 8. Second Parent Link (if user has 1 spouse and a child anchored only to one parent)
+    if (spouses.length === 1 && spouseAndOwnChildren.length > 0) {
+      const singleLinkedChild = spouseAndOwnChildren.find(
+        (c) => !c.coAnchorPersonNumericId || c.coAnchorPersonNumericId === 0,
+      );
+      if (singleLinkedChild) {
+        const partner = spouses[0];
+        candidates.push({
+          id: `link-second-parent-${singleLinkedChild.personId}`,
+          kicker: 'Tree Connection · Co-Parenting',
+          question: `Should ${singleLinkedChild.firstName} also be linked to ${partner.firstName}?`,
+          helper: 'Connecting both parents places the child cleanly under your couple branch.',
+          ctaLabel: 'Link Second Parent',
+          onTrigger: () => openMemberDetail(singleLinkedChild.personId, true),
+        });
+      }
+    }
+
+    // 9. Nieces & Nephews (only for married or confirmed-adult siblings, if no nieces/nephews recorded yet)
+    const adultSiblings = ownSiblings.filter((s) => isAdultByTreeOrDates(s, 20));
+    if (adultSiblings.length > 0) {
+      const hasNieceOrNephew = members.some(
+        (m) => !isMemberExtended(m) && getMemberGen(m) === -1 && m.relationshipType !== 'child',
+      );
+      if (!hasNieceOrNephew) {
+        const sibling = adultSiblings[promptSeed % adultSiblings.length];
+        candidates.push({
+          id: 'missing-nieces-nephews',
+          kicker: 'Next Generation · Nieces & Nephews',
+          question: `Does ${sibling.firstName} have any children?`,
+          helper: `Connect ${sibling.firstName}’s son or daughter to grow your nieces and nephews branch.`,
+          ctaLabel: `Add ${sibling.firstName}’s Child`,
+          onTrigger: () =>
+            openAddModalFor(sibling.personId, 'child', {
+              promptHint: `Add ${sibling.firstName}’s child — GeoSmart will show them as your niece or nephew.`,
+            }),
+        });
+      }
+    }
+
+    // 10. Grandchildren (only for married or confirmed-adult children, never minors or unmarried unknown-age children)
+    const adultChildren = spouseAndOwnChildren.filter((c) => isAdultByTreeOrDates(c, 20));
+    if (adultChildren.length > 0 && grandchildrenCount === 0) {
+      const child = adultChildren[promptSeed % adultChildren.length];
+      candidates.push({
+        id: 'missing-grandchildren',
+        kicker: 'Generation -2 · Grandchildren',
+        question: `Does ${child.firstName} have children of their own?`,
+        helper: 'Add a grandchild to extend your family tree two generations forward.',
+        ctaLabel: 'Add Grandchild',
+        onTrigger: () =>
+          openAddModalFor(child.personId, 'child', {
+            promptHint: `Add ${child.firstName}’s child to record your grandchild.`,
+          }),
+      });
+    }
+
+    // 11. Great-Grandparents (if grandparents exist and no great-grandparents exist yet)
+    if (grandparentsCount > 0 && greatGrandparentsCount === 0) {
+      const gp = grandparents[promptSeed % grandparents.length];
+      candidates.push({
+        id: 'missing-great-grandparents',
+        kicker: 'Generation +3 · Deep Ancestors',
+        question: `Do you know the name of ${gp.firstName}’s mother or father?`,
+        helper: 'Go one step further back in history to preserve your great-grandparents.',
+        ctaLabel: 'Add Great-Grandparent',
+        onTrigger: () =>
+          openAddModalFor(gp.personId, 'parent', {
+            defaultLiving: false,
+            promptHint: `Add ${gp.firstName}’s parent along with their home town or village.`,
+          }),
+      });
+    }
+
+    // 12. Heritage & Memory Prompts for Deceased Relatives (respecting Privacy Rules #2 & #3)
+    const deceasedWithoutOrigin = members.find(
+      (m) => !m.isLiving && !m.hasAccount && (!m.placeOfOrigin || !m.placeOfOrigin.name?.trim()),
+    );
+    if (deceasedWithoutOrigin) {
+      candidates.push({
+        id: `enrich-origin-${deceasedWithoutOrigin.personId}`,
+        kicker: 'Roots Clue · Home Village',
+        question: `What did the family call ${deceasedWithoutOrigin.firstName}’s home village or town?`,
+        helper: `You remembered ${deceasedWithoutOrigin.firstName} in your tree — adding their origin place anchors their roots on the map.`,
+        ctaLabel: `Add ${deceasedWithoutOrigin.firstName}’s Village`,
+        onTrigger: () => openMemberDetail(deceasedWithoutOrigin.personId, true),
+      });
+    }
+
+    const deceasedWithoutOtherNames = members.find(
+      (m) => !m.isLiving && !m.hasAccount && !m.otherNames?.trim(),
+    );
+    if (deceasedWithoutOtherNames) {
+      candidates.push({
+        id: `enrich-names-${deceasedWithoutOtherNames.personId}`,
+        kicker: 'Heritage Detail · Family Names',
+        question: `Did ${deceasedWithoutOtherNames.firstName} have a maiden, praise, or hometown name?`,
+        helper: 'Middle, maiden, and traditional names help future generations recognize branches.',
+        ctaLabel: 'Add Other Names',
+        onTrigger: () => openMemberDetail(deceasedWithoutOtherNames.personId, true),
+      });
+    }
+
+    const deceasedWithoutDates = members.find(
+      (m) => !m.isLiving && !m.hasAccount && !m.birthDate?.trim() && !m.deathDate?.trim(),
+    );
+    if (deceasedWithoutDates) {
+      candidates.push({
+        id: `enrich-dates-${deceasedWithoutDates.personId}`,
+        kicker: 'Timeline Clue · Life Dates',
+        question: `Do you remember roughly what year ${deceasedWithoutDates.firstName} was born or passed?`,
+        helper: 'Even an approximate year helps keep family generations in order.',
+        ctaLabel: 'Add Life Dates',
+        onTrigger: () => openMemberDetail(deceasedWithoutDates.personId, true),
+      });
+    }
+
+    const userOriginPlace = places.find(
+      (p) => p.connectionType === 'origin' || p.connectionType === 'birthplace',
+    );
+    const migrationAncestor = userOriginPlace
+      ? members.find(
+          (m) =>
+            !m.isLiving &&
+            !m.hasAccount &&
+            !m.notes?.trim() &&
+            m.placeOfOrigin?.name?.trim() &&
+            m.placeOfOrigin.name.trim().toLowerCase() !== userOriginPlace.name.trim().toLowerCase(),
+        )
+      : undefined;
+    if (migrationAncestor && userOriginPlace) {
+      candidates.push({
+        id: `migration-story-${migrationAncestor.personId}`,
+        kicker: 'Migration Story · Roots Journey',
+        question: `How did your family journey from ${migrationAncestor.placeOfOrigin!.name} to ${userOriginPlace.name}?`,
+        helper: `Save a short remembrance note on ${migrationAncestor.firstName}’s record about how the family moved.`,
+        ctaLabel: 'Write Family Note',
+        onTrigger: () => openMemberDetail(migrationAncestor.personId, true),
+      });
+    }
+
+    // 13. Stories, Photos & Voice Notes (when no family stories are saved yet)
+    if (stories.length === 0 && members.length > 0) {
+      const storySubject =
+        members.find((m) => !m.isLiving && getMemberGen(m) >= 1) ||
+        members.find((m) => !m.isLiving) ||
+        members[0];
+      const variant = pickVariant(
+        [
+          {
+            question: `What is one favorite memory, proverb, or tradition from ${storySubject.firstName}?`,
+            helper: 'Save a voice memory or short video clip so future generations can hear it.',
+          },
+          {
+            question: `Have a 30-second voice note or keepsake story about ${storySubject.firstName}’s hometown?`,
+            helper: 'Family Stories keeps personal audio and video memories private to you until you share them.',
+          },
+        ],
+        6,
+      );
+      candidates.push({
+        id: 'add-first-story',
+        kicker: 'Rich Memories · Family Stories',
+        question: variant.question,
+        helper: variant.helper,
+        ctaLabel: 'Record Family Story',
+        onTrigger: () => setSubView('stories'),
+      });
+    }
+
+    // 14. Invite Living Placeholders (prioritize adults/elders/peers; never invite young/unmarried children)
+    const livingPlaceholder =
+      members.find(
+        (m) =>
+          m.isLiving &&
+          !m.hasAccount &&
+          (getMemberGen(m) >= 0 || isAdultByTreeOrDates(m, 18)) &&
+          (getKnownAge(m) === null || getKnownAge(m)! >= 18),
+      );
+    if (livingPlaceholder) {
+      candidates.push({
+        id: `invite-living-${livingPlaceholder.personId}`,
+        kicker: 'Private Collaboration · Invite',
+        question: `${livingPlaceholder.firstName} is a placeholder right now — want to invite them?`,
+        helper: 'Living relatives keep control of their own profile and can add their own roots and stories once they join.',
+        ctaLabel: `Invite ${livingPlaceholder.firstName}`,
+        onTrigger: () => openMemberDetail(livingPlaceholder.personId, false),
+      });
+    }
+
+    // 15. Your Own Home Place (when user hasn't set an origin/birthplace in My Place)
+    if (!userOriginPlace && onNavigateToPlaces) {
+      candidates.push({
+        id: 'missing-self-home-place',
+        kicker: 'Your Roots · Home Place',
+        question: 'Where is your family’s original home place?',
+        helper: 'Add your primary origin village, town, or city in My Place to anchor your own profile.',
+        ctaLabel: 'Add Home Place',
+        onTrigger: () => onNavigateToPlaces(),
+      });
+    }
+
+    // 16. Smart review: unconfirmed relationship waiting for verification
+    const unconfirmedMember = members.find((m) => m.relationshipConfidence === 'unconfirmed');
+    if (unconfirmedMember) {
+      candidates.push({
+        id: `verify-link-${unconfirmedMember.personId}`,
+        kicker: 'Quick Check · Unconfirmed Link',
+        question: `Ready to confirm ${unconfirmedMember.firstName}’s place in your tree?`,
+        helper: `${unconfirmedMember.firstName} is currently marked Unconfirmed. Review or confirm when you’re sure.`,
+        ctaLabel: 'Review Link',
+        onTrigger: () => openMemberDetail(unconfirmedMember.personId, false),
+      });
+    }
+
+    return candidates.filter((item) => !dismissed.has(item.id));
+  }, [
+    loading,
+    dismissedPromptIds,
+    promptSeed,
+    members,
+    stories,
+    places,
+    ownParents,
+    ownParentIds,
+    spouses,
+    spouseAndOwnChildren,
+    ownSiblings,
+    treeData,
+    onNavigateToPlaces,
+  ]);
+
+  useEffect(() => {
+    if (loading || availablePrompts.length === 0) {
+      if (activePromptId !== null) setActivePromptId(null);
+      return;
+    }
+    if (!activePromptId || !availablePrompts.some((p) => p.id === activePromptId)) {
+      const randomIdx = Math.floor(Math.random() * availablePrompts.length);
+      setActivePromptId(availablePrompts[randomIdx].id);
+    }
+  }, [loading, availablePrompts, activePromptId]);
+
+  const activePrompt = availablePrompts.find((p) => p.id === activePromptId) || null;
+
+  const handleShufflePrompt = () => {
+    if (availablePrompts.length <= 1) return;
+    const pool = availablePrompts.filter((p) => p.id !== activePromptId);
+    const next = pool[Math.floor(Math.random() * pool.length)];
+    setPromptSeed((s) => s + 1);
+    setActivePromptId(next.id);
+  };
+
+  const handleSkipPrompt = () => {
+    if (!activePrompt) return;
+    setDismissedPromptIds((prev) => [...prev, activePrompt.id]);
+    setPromptSeed((s) => s + 1);
+  };
+
+  const ancestorGenerations = Array.from(
+    new Set<number>(members.filter((m) => !isMemberExtended(m) && getMemberGen(m) > 0).map(getMemberGen)),
+  ).sort((a, b) => b - a);
+  const descendantGenerations = Array.from(
+    new Set<number>(members.filter((m) => !isMemberExtended(m) && getMemberGen(m) < 0).map(getMemberGen)),
+  ).sort((a, b) => b - a);
+
+  const visibleOverviewMembers = (() => {
+    switch (familyOverviewView) {
+      case 'spouse':
+        return spouses;
+      case 'spouse_children':
+        return [...spouses, ...spouseAndOwnChildren];
+      case 'children':
+        return ownChildren;
+      case 'parents_siblings':
+        return [...ownParents, ...ownSiblings];
+      case 'siblings':
+        return ownSiblings;
+      case 'ancestors':
+        return members.filter((m) => !isMemberExtended(m) && getMemberGen(m) > 0);
+      case 'descendants':
+        return members.filter((m) => !isMemberExtended(m) && getMemberGen(m) < 0);
+      case 'extended':
+        return others;
+      case 'all':
+      default:
+        return members;
+    }
+  })();
+
+  const getDynamicTierHeading = (gen: number, tierMembers: FamilyMemberWithPerson[]): string => {
+    if (gen === 1 && tierMembers.some((m) => m.relationshipType !== 'parent')) {
+      return 'Generation +1 · Parents, Aunts & Uncles';
+    }
+    if (gen === -1 && tierMembers.some((m) => m.relationshipType !== 'child')) {
+      return 'Generation -1 · Children, Nieces & Nephews';
+    }
+    return `Generation ${gen > 0 ? `+${gen}` : gen} · ${getGenerationTitle(gen)}`;
+  };
+
   const familyOverviewHierarchy: FamilyOverviewHierarchyTier[] = (() => {
     const selfTier = (label: string, tierMembers: FamilyMemberWithPerson[] = []): FamilyOverviewHierarchyTier => ({
       label,
@@ -270,34 +1162,51 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
       case 'spouse_children':
         return [
           selfTier('You and your spouse / partner', spouses),
-          { ...tier('Children connected to you', children), note: 'The recorded relationships do not specify which partner is a parent.' },
+          {
+            ...tier('Children connected to you or your partner', spouseAndOwnChildren),
+            note: 'Includes children connected directly to you or your spouse / partner.',
+          },
         ];
       case 'children':
-        return [selfTier('You', []), tier('Your children', children)];
+        return [selfTier('You', []), tier('Your children', ownChildren)];
       case 'parents_siblings':
         return [
-          tier('Generation +1 · Parents', parents),
-          selfTier('Your generation · You and siblings', siblings),
+          tier('Generation +1 · Parents', ownParents),
+          selfTier('Your generation · You and siblings', ownSiblings),
         ];
       case 'siblings':
-        return [selfTier('You and your siblings', siblings)];
-      case 'ancestors':
-        return [
-          tier('Generation +2 · Grandparents', grandparents),
-          tier('Generation +1 · Parents', parents),
-          selfTier('You', []),
-        ];
-      case 'descendants':
-        return [
-          selfTier('You', []),
-          tier('Generation -1 · Children', children),
-          tier('Generation -2 · Grandchildren', members.filter((member) => member.relationshipType === 'grandchild')),
-        ];
+        return [selfTier('You and your siblings', ownSiblings)];
+      case 'ancestors': {
+        const tiersToRender =
+          ancestorGenerations.length > 0
+            ? ancestorGenerations.map((gen) => {
+                const tierMembers = members.filter((m) => !isMemberExtended(m) && getMemberGen(m) === gen);
+                return tier(getDynamicTierHeading(gen, tierMembers), tierMembers);
+              })
+            : [
+                tier('Generation +2 · Grandparents', []),
+                tier('Generation +1 · Parents', []),
+              ];
+        return [...tiersToRender, selfTier('You', [])];
+      }
+      case 'descendants': {
+        const tiersToRender =
+          descendantGenerations.length > 0
+            ? descendantGenerations.map((gen) => {
+                const tierMembers = members.filter((m) => !isMemberExtended(m) && getMemberGen(m) === gen);
+                return tier(getDynamicTierHeading(gen, tierMembers), tierMembers);
+              })
+            : [
+                tier('Generation -1 · Children', []),
+                tier('Generation -2 · Grandchildren', []),
+              ];
+        return [selfTier('You', []), ...tiersToRender];
+      }
       case 'extended':
         return [
           selfTier('You', []),
           {
-            ...tier('Extended family · generation unspecified', members.filter((member) => ['relative', 'other'].includes(member.relationshipType))),
+            ...tier('Extended family · generation unspecified', others),
             connectsToPrevious: false,
             note: 'These connections are recorded relative to you, but their exact generation is not specified.',
           },
@@ -344,7 +1253,14 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
       onClick={() => treeData && setSelectedNode(treeData.self)}
       className="flex min-h-[5.5rem] w-full items-center gap-3 rounded-xl border border-sky-300 bg-gradient-to-r from-[#05224C] to-[#083068] p-4 text-left text-white shadow-xs transition hover:brightness-110 disabled:cursor-default"
     >
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-sm font-bold text-[#05224C]">You</span>
+      <UserAvatar
+        firstName={treeData?.self.firstName}
+        lastName={treeData?.self.lastName}
+        avatarUrl={treeData?.self.avatarUrl}
+        avatarStyle={treeData?.self.avatarStyle}
+        size="md"
+        fallbackClassName="bg-white text-[#05224C]"
+      />
       <span className="min-w-0">
         <span className="block text-sm font-bold">{treeData ? `${treeData.self.firstName} ${treeData.self.lastName}` : 'You'}</span>
         <span className="mt-0.5 block text-xs text-sky-200">Family anchor</span>
@@ -383,18 +1299,26 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
     );
   };
 
+  if (subView === 'groups') {
+    return <FamilyGroupsView />;
+  }
+
+  if (subView === 'stories') {
+    return <FamilyStoriesView members={members} />;
+  }
+
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 sm:py-10 space-y-6">
+    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-3 sm:py-8 space-y-4 sm:space-y-6">
       {/* Notifications */}
       {successMsg && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center space-x-2">
+        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center space-x-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
           <span>{successMsg}</span>
         </div>
       )}
 
       {errorMsg && (
-        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center space-x-2">
+        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center space-x-2">
           <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0" />
           <span>{errorMsg}</span>
         </div>
@@ -403,32 +1327,101 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
       {/* SUBVIEW 1: Family Tree Visualizer (Sub-view under My Family) */}
       {subView === 'invitations' ? (
         null
-      ) : subView === 'groups' ? (
-        <FamilyGroupsView />
-      ) : subView === 'stories' ? (
-        <FamilyStoriesView />
       ) : subView === 'tree' ? (
-        <div className="space-y-6">
-          {/* Page hero */}
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="space-y-1">
-              <h1 className="text-2xl font-bold tracking-tight text-[#05224C] sm:text-3xl">Family Tree</h1>
-              <p className="text-sm text-slate-500">
-                Explore your relatives and connections across generations.
-              </p>
-              <p className="pt-1 text-xs font-medium text-slate-500">
-                {connectionsCount} {connectionsCount === 1 ? 'connection' : 'connections'} · {generationsCount} {generationsCount === 1 ? 'generation' : 'generations'}
-              </p>
+        <div className="space-y-3 sm:space-y-5">
+          {/* Compact Page Header */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div className="flex items-center justify-between gap-3 sm:block">
+              <div className="space-y-0.5 sm:space-y-1 min-w-0">
+                <h1 className="text-xl font-bold tracking-tight text-[#05224C] sm:text-3xl">Family Tree</h1>
+                <p className="hidden sm:block text-sm text-slate-500">
+                  Explore your relatives and connections across generations.
+                </p>
+                <p className="text-xs font-medium text-slate-500">
+                  {connectionsCount} {connectionsCount === 1 ? 'connection' : 'connections'} · {generationsCount} {generationsCount === 1 ? 'generation' : 'generations'}
+                </p>
+              </div>
+
+              {/* Mobile: primary Add action + 3-dotted menu for view modes, search, card size & invitations */}
+              <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openAddModalFor(0, 'parent')}
+                  className="inline-flex min-h-10 items-center gap-1 px-3 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add</span>
+                </button>
+                <OverflowMenu
+                  label="Family tree options"
+                  hasIndicatorDot={pendingCount > 0 || (alertsEnabled && hasUnreadActivity)}
+                  items={[
+                    {
+                      id: 'view-tree',
+                      label: 'Tree diagram',
+                      icon: <GitFork className="w-4 h-4" />,
+                      active: familyDisplayMode === 'tree',
+                      onClick: () => setFamilyDisplayMode('tree'),
+                    },
+                    {
+                      id: 'view-lineage',
+                      label: 'Lineage cascade',
+                      icon: <GitBranch className="w-4 h-4" />,
+                      active: familyDisplayMode === 'lineage',
+                      onClick: () => setFamilyDisplayMode('lineage'),
+                    },
+                    {
+                      id: 'view-list',
+                      label: 'List view',
+                      icon: <LayoutGrid className="w-4 h-4" />,
+                      active: familyDisplayMode === 'list',
+                      onClick: () => setFamilyDisplayMode('list'),
+                    },
+                    ...(familyDisplayMode === 'tree'
+                      ? [
+                          {
+                            id: 'search-tree',
+                            label: mobileSearchOpen ? 'Hide search' : 'Search relatives',
+                            icon: <Search className="w-4 h-4" />,
+                            dividerBefore: true,
+                            onClick: () => setMobileSearchOpen((open) => !open),
+                          },
+                          {
+                            id: 'toggle-density',
+                            label: cardDensity === 'compact' ? 'Use comfortable cards' : 'Use compact cards',
+                            icon: <SlidersHorizontal className="w-4 h-4" />,
+                            onClick: () =>
+                              setCardDensity((current) => (current === 'compact' ? 'comfortable' : 'compact')),
+                          },
+                          {
+                            id: 'fit-tree',
+                            label: 'Fit tree to screen',
+                            icon: <Maximize2 className="w-4 h-4" />,
+                            onClick: () => setFitTrigger((n) => n + 1),
+                          },
+                        ]
+                      : []),
+                    {
+                      id: 'invitations',
+                      label: 'Invitations',
+                      icon: <Mail className="w-4 h-4" />,
+                      badge: pendingCount > 0 ? pendingCount : null,
+                      dividerBefore: true,
+                      onClick: openInvitations,
+                    },
+                  ]}
+                />
+              </div>
             </div>
 
-            {/* One view selector, followed by the page actions. */}
-            <div className="flex flex-wrap items-center gap-2">
+            {/* Desktop view selector + actions */}
+            <div className="hidden sm:flex items-center gap-2">
               <div role="group" aria-label="Family display" className="flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1">
                 <button
                   type="button"
                   aria-pressed={familyDisplayMode === 'tree'}
                   onClick={() => setFamilyDisplayMode('tree')}
-                  className={`flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition sm:px-3 ${
+                  className={`flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition ${
                     familyDisplayMode === 'tree'
                       ? 'bg-white text-[#05224C] shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -442,7 +1435,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                   type="button"
                   aria-pressed={familyDisplayMode === 'lineage'}
                   onClick={() => setFamilyDisplayMode('lineage')}
-                  className={`flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition sm:px-3 ${
+                  className={`flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition ${
                     familyDisplayMode === 'lineage'
                       ? 'bg-white text-[#05224C] shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -456,7 +1449,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                   type="button"
                   aria-pressed={familyDisplayMode === 'list'}
                   onClick={() => setFamilyDisplayMode('list')}
-                  className={`flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition sm:px-3 ${
+                  className={`flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition ${
                     familyDisplayMode === 'list'
                       ? 'bg-white text-[#05224C] shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -468,8 +1461,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
               </div>
 
               <button
+                type="button"
                 onClick={openInvitations}
-                className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition shadow-xs"
+                className="inline-flex min-h-10 items-center space-x-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition shadow-xs"
               >
                 <Mail className="w-3.5 h-3.5 text-sky-600" />
                 <span>Invitations</span>
@@ -477,13 +1471,61 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
               </button>
 
               <button
-                onClick={() => setShowAddModal(true)}
-                className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
+                type="button"
+                onClick={() => openAddModalFor(0, 'parent')}
+                className="inline-flex min-h-10 items-center space-x-1.5 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
               >
                 <Plus className="w-4 h-4" />
                 <span>Add Relative</span>
               </button>
             </div>
+          </div>
+
+          {/* Mobile View Switcher (Tree | Lineage | List) with 44px touch targets */}
+          <div
+            role="group"
+            aria-label="Mobile family view mode"
+            className="grid grid-cols-3 gap-1 sm:hidden rounded-xl border border-slate-200 bg-slate-100 p-1"
+          >
+            <button
+              type="button"
+              aria-pressed={familyDisplayMode === 'tree'}
+              onClick={() => setFamilyDisplayMode('tree')}
+              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
+                familyDisplayMode === 'tree'
+                  ? 'bg-white text-[#05224C] shadow-xs'
+                  : 'text-slate-600'
+              }`}
+            >
+              <GitFork className="w-3.5 h-3.5" />
+              <span>Tree</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={familyDisplayMode === 'lineage'}
+              onClick={() => setFamilyDisplayMode('lineage')}
+              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
+                familyDisplayMode === 'lineage'
+                  ? 'bg-white text-[#05224C] shadow-xs'
+                  : 'text-slate-600'
+              }`}
+            >
+              <GitBranch className="w-3.5 h-3.5" />
+              <span>Lineage</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={familyDisplayMode === 'list'}
+              onClick={() => setFamilyDisplayMode('list')}
+              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
+                familyDisplayMode === 'list'
+                  ? 'bg-white text-[#05224C] shadow-xs'
+                  : 'text-slate-600'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>List</span>
+            </button>
           </div>
 
           {/* Tree Primary Canvas */}
@@ -498,12 +1540,15 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
               layoutStyle={familyDisplayMode === 'lineage' ? 'hierarchy' : 'canvas'}
               density={cardDensity}
               onDensityChange={setCardDensity}
+              mobileSearchOpen={mobileSearchOpen}
+              onMobileSearchOpenChange={setMobileSearchOpen}
+              fitTrigger={fitTrigger}
               onSelectNode={(node) => setSelectedNode(node)}
             />
           ) : (
             /* List View or Fallback when in Tree Subview */
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 sm:p-8 space-y-6">
-              <div className="flex items-center justify-between">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-5 sm:space-y-6">
+              <div className="flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">Family Members by Generation</h2>
                   <p className="text-xs text-slate-500">
@@ -511,8 +1556,8 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                   </p>
                 </div>
                 {treeData && (
-                  <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">
-                    {treeData.summary.totalMembers} Members Total
+                  <span className="shrink-0 text-xs font-medium text-slate-500">
+                    {treeData.summary.totalMembers} {treeData.summary.totalMembers === 1 ? 'member' : 'members'}
                   </span>
                 )}
               </div>
@@ -536,54 +1581,35 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                 </div>
               ) : (
                 <div className="space-y-6">
-                  {/* Grandparents */}
-                  {grandparents.length > 0 && (
-                    <div className="space-y-2">
-                      <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                        Grandparents
-                      </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {grandparents.map((m) => (
-                          <MemberCard
-                            key={m.relationshipId}
-                            member={m}
-                            onSelect={() => {
-                              const matched = treeData?.nodes.find((n) => n.personId === m.personId);
-                              if (matched) setSelectedNode(matched);
-                            }}
-                            onRemove={(id, name) => setDisconnectTarget({ id, name })}
-                          />
-                        ))}
+                  {/* Dynamic Ancestor Tiers (+N ... +1) */}
+                  {ancestorGenerations.map((gen) => {
+                    const tierMembers = members.filter((m) => !isMemberExtended(m) && getMemberGen(m) === gen);
+                    return (
+                      <div key={`list-anc-${gen}`} className="space-y-2">
+                        <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                          {getDynamicTierHeading(gen, tierMembers)}
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                          {tierMembers.map((m) => (
+                            <MemberCard
+                              key={m.relationshipId}
+                              member={m}
+                              onSelect={() => {
+                                const matched = treeData?.nodes.find((n) => n.personId === m.personId);
+                                if (matched) setSelectedNode(matched);
+                              }}
+                              onRemove={(id, name) => setDisconnectTarget({ id, name })}
+                            />
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  )}
-
-                  {/* Parents */}
-                  {parents.length > 0 && (
-                    <div className="space-y-2">
-                      <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                        Parents
-                      </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {parents.map((m) => (
-                          <MemberCard
-                            key={m.relationshipId}
-                            member={m}
-                            onSelect={() => {
-                              const matched = treeData?.nodes.find((n) => n.personId === m.personId);
-                              if (matched) setSelectedNode(matched);
-                            }}
-                            onRemove={(id, name) => setDisconnectTarget({ id, name })}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                    );
+                  })}
 
                   {/* You & Spouses & Siblings */}
                   <div className="space-y-2">
                     <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      You, Partner & Siblings
+                      You, Partner &amp; Peers
                     </span>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                       {treeData && (
@@ -592,9 +1618,14 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                           className="p-4 rounded-xl bg-gradient-to-r from-[#05224C] to-[#083068] text-white flex items-center justify-between cursor-pointer shadow-xs border border-sky-400/40"
                         >
                           <div className="flex items-center space-x-3">
-                            <div className="w-10 h-10 rounded-full bg-white text-[#05224C] flex items-center justify-center font-bold text-sm">
-                              You
-                            </div>
+                            <UserAvatar
+                              firstName={treeData.self.firstName}
+                              lastName={treeData.self.lastName}
+                              avatarUrl={treeData.self.avatarUrl}
+                              avatarStyle={treeData.self.avatarStyle}
+                              size="md"
+                              fallbackClassName="bg-white text-[#05224C]"
+                            />
                             <div>
                               <h4 className="text-sm font-bold text-white">
                                 {treeData.self.firstName} {treeData.self.lastName}
@@ -631,27 +1662,30 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                     </div>
                   </div>
 
-                  {/* Children */}
-                  {children.length > 0 && (
-                    <div className="space-y-2">
-                      <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                        Children
-                      </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {children.map((m) => (
-                          <MemberCard
-                            key={m.relationshipId}
-                            member={m}
-                            onSelect={() => {
-                              const matched = treeData?.nodes.find((n) => n.personId === m.personId);
-                              if (matched) setSelectedNode(matched);
-                            }}
-                            onRemove={(id, name) => setDisconnectTarget({ id, name })}
-                          />
-                        ))}
+                  {/* Dynamic Descendant Tiers (-1 ... -N) */}
+                  {descendantGenerations.map((gen) => {
+                    const tierMembers = members.filter((m) => !isMemberExtended(m) && getMemberGen(m) === gen);
+                    return (
+                      <div key={`list-desc-${gen}`} className="space-y-2">
+                        <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                          {getDynamicTierHeading(gen, tierMembers)}
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                          {tierMembers.map((m) => (
+                            <MemberCard
+                              key={m.relationshipId}
+                              member={m}
+                              onSelect={() => {
+                                const matched = treeData?.nodes.find((n) => n.personId === m.personId);
+                                if (matched) setSelectedNode(matched);
+                              }}
+                              onRemove={(id, name) => setDisconnectTarget({ id, name })}
+                            />
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })}
 
                   {/* Extended Relatives */}
                   {others.length > 0 && (
@@ -681,44 +1715,91 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
         </div>
       ) : (
         /* SUBVIEW 2: Family Overview */
-        <div className="space-y-6">
+        <div className="space-y-4 sm:space-y-6">
           {/* Page hero */}
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="space-y-1">
-              <h1 className="text-2xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
-                My Family
-              </h1>
-              <p className="text-sm text-slate-500">
-                Your multi-generational relationships, family roots, and member connections.
-              </p>
-              <p className="pt-1 text-xs font-medium text-slate-500">
-                {connectionsCount} {connectionsCount === 1 ? 'family connection' : 'family connections'} · {generationsCount} {generationsCount === 1 ? 'generation' : 'generations'}
-              </p>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div className="flex items-start justify-between gap-3 sm:block">
+              <div className="space-y-0.5 sm:space-y-1 min-w-0">
+                <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
+                  My Family
+                </h1>
+                <p className="hidden sm:block text-sm text-slate-500">
+                  Your multi-generational relationships, family roots, and member connections.
+                </p>
+                <p className="text-xs font-medium text-slate-500">
+                  {connectionsCount} {connectionsCount === 1 ? 'connection' : 'connections'} · {generationsCount} {generationsCount === 1 ? 'generation' : 'generations'}
+                </p>
+              </div>
+
+              {/* Mobile: primary Add action + 3-dotted menu for Tree, Invitations, Groups & Stories */}
+              <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openAddModalFor(0, 'parent')}
+                  className="inline-flex min-h-10 items-center gap-1 px-3 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add</span>
+                </button>
+                <OverflowMenu
+                  label="Family actions"
+                  hasIndicatorDot={pendingCount > 0 || (alertsEnabled && hasUnreadActivity)}
+                  items={[
+                    {
+                      id: 'open-tree',
+                      label: 'Open Family Tree',
+                      icon: <GitFork className="w-4 h-4" />,
+                      onClick: () => setSubView('tree'),
+                    },
+                    {
+                      id: 'open-groups',
+                      label: 'Family groups',
+                      icon: <FolderHeart className="w-4 h-4" />,
+                      onClick: () => setSubView('groups'),
+                    },
+                    {
+                      id: 'open-stories',
+                      label: 'Family stories',
+                      icon: <Video className="w-4 h-4" />,
+                      onClick: () => setSubView('stories'),
+                    },
+                    {
+                      id: 'open-invitations',
+                      label: 'Invitations',
+                      icon: <Mail className="w-4 h-4" />,
+                      badge: pendingCount > 0 ? pendingCount : null,
+                      dividerBefore: true,
+                      onClick: openInvitations,
+                    },
+                  ]}
+                />
+              </div>
             </div>
 
-            {/* Hero actions */}
-            <div className="flex flex-wrap items-center gap-2.5">
+            {/* Desktop hero actions */}
+            <div className="hidden sm:flex flex-wrap items-center gap-2.5">
               <button
+                type="button"
                 onClick={() => setSubView('tree')}
-                className="inline-flex items-center space-x-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
+                className="inline-flex min-h-10 items-center space-x-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
               >
                 <GitFork className="h-3.5 w-3.5 text-sky-700" />
                 <span>View Family Tree</span>
               </button>
-              {/* Invitations Hub */}
               <button
+                type="button"
                 onClick={openInvitations}
-                className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition shadow-xs"
+                className="inline-flex min-h-10 items-center space-x-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition shadow-xs"
               >
                 <Mail className="w-3.5 h-3.5 text-sky-600" />
                 <span>Invitations</span>
                 <InvitationBadge pendingCount={pendingCount} showActivity={alertsEnabled && hasUnreadActivity} />
               </button>
 
-              {/* Add Member Button */}
               <button
-                onClick={() => setShowAddModal(true)}
-                className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
+                type="button"
+                onClick={() => openAddModalFor(0, 'parent')}
+                className="inline-flex min-h-10 items-center space-x-1.5 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
               >
                 <Plus className="w-4 h-4" />
                 <span>Add Relative</span>
@@ -732,18 +1813,78 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
             await refreshInvitationNotifications();
           }} />
 
+          {/* Intelligent Single-Card Organic Discovery Prompt */}
+          {!loading && activePrompt && (
+            <section
+              aria-label="Family discovery prompt"
+              className="rounded-2xl border border-sky-200/90 bg-gradient-to-br from-sky-50/80 via-white to-amber-50/40 p-4 sm:p-5 shadow-xs transition-opacity duration-200"
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#05224C] text-white shadow-xs">
+                    <Compass className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 text-[11px] font-semibold text-sky-800">
+                      <span>{activePrompt.kicker}</span>
+                    </div>
+                    <h2 className="text-sm sm:text-base font-bold text-[#05224C] leading-snug">
+                      {activePrompt.question}
+                    </h2>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {activePrompt.helper}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:pl-4">
+                  <button
+                    type="button"
+                    onClick={activePrompt.onTrigger}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[#05224C] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#07306b] whitespace-nowrap"
+                  >
+                    <Plus className="h-4 w-4 shrink-0" />
+                    <span>{activePrompt.ctaLabel}</span>
+                  </button>
+
+                  {availablePrompts.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleShufflePrompt}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 whitespace-nowrap"
+                      title="Show a different question"
+                    >
+                      <Shuffle className="h-3.5 w-3.5 shrink-0 text-sky-700" />
+                      <span>Another question</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleSkipPrompt}
+                    aria-label="Skip this prompt"
+                    title="Skip for now"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* Family Connections / Relatives by Generation */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 sm:p-8 space-y-6">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-5 sm:space-y-6">
+            <div className="flex flex-col gap-2.5 lg:flex-row lg:items-end lg:justify-between">
               <div>
                 <h2 className="text-base font-bold text-slate-900">Family Connections</h2>
-                <p className="text-xs text-slate-500">
+                <p className="hidden sm:block text-xs text-slate-500">
                   Recorded parents, spouse/partner, children, siblings, and extended relatives.
                 </p>
               </div>
-              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-end">
-                <label className="w-full max-w-[22rem] sm:min-w-64">
-                  <span className="mb-1 block text-xs font-semibold text-slate-600">Family view</span>
+              <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-start">
+                <label className="flex-1 sm:flex-initial sm:min-w-64">
+                  <span className="sr-only sm:not-sr-only sm:mb-1 sm:block sm:text-xs sm:font-semibold sm:text-slate-600">Family view</span>
                   <select
                     aria-label="Family view"
                     value={familyOverviewView}
@@ -755,10 +1896,10 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                     ))}
                   </select>
                 </label>
-                <span aria-live="polite" className="self-start rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 sm:self-auto">
+                <span aria-live="polite" className="shrink-0 text-xs font-medium text-slate-500 sm:self-end sm:pb-2.5">
                   {familyOverviewView === 'all'
-                    ? `${connectionsCount} ${connectionsCount === 1 ? 'Connection' : 'Connections'}`
-                    : `${visibleOverviewMembers.length} of ${connectionsCount} connections`}
+                    ? `${connectionsCount} ${connectionsCount === 1 ? 'connection' : 'connections'}`
+                    : `${visibleOverviewMembers.length} of ${connectionsCount}`}
                 </span>
               </div>
             </div>
@@ -796,54 +1937,35 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
               </div>
             ) : (
               <div className="space-y-6">
-                {/* Grandparents */}
-                {grandparents.length > 0 && (
-                  <div className="space-y-2">
-                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      Grandparents
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {grandparents.map((m) => (
-                        <MemberCard
-                          key={m.relationshipId}
-                          member={m}
-                          onSelect={() => {
-                            const matched = treeData?.nodes.find((n) => n.personId === m.personId);
-                            if (matched) setSelectedNode(matched);
-                          }}
-                          onRemove={(id, name) => setDisconnectTarget({ id, name })}
-                        />
-                      ))}
+                {/* Dynamic Ancestor Tiers (+N ... +1) */}
+                {ancestorGenerations.map((gen) => {
+                  const tierMembers = members.filter((m) => !isMemberExtended(m) && getMemberGen(m) === gen);
+                  return (
+                    <div key={`overview-anc-${gen}`} className="space-y-2">
+                      <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                        {getDynamicTierHeading(gen, tierMembers)}
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {tierMembers.map((m) => (
+                          <MemberCard
+                            key={m.relationshipId}
+                            member={m}
+                            onSelect={() => {
+                              const matched = treeData?.nodes.find((n) => n.personId === m.personId);
+                              if (matched) setSelectedNode(matched);
+                            }}
+                            onRemove={(id, name) => setDisconnectTarget({ id, name })}
+                          />
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
-
-                {/* Parents */}
-                {parents.length > 0 && (
-                  <div className="space-y-2">
-                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      Parents
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {parents.map((m) => (
-                        <MemberCard
-                          key={m.relationshipId}
-                          member={m}
-                          onSelect={() => {
-                            const matched = treeData?.nodes.find((n) => n.personId === m.personId);
-                            if (matched) setSelectedNode(matched);
-                          }}
-                          onRemove={(id, name) => setDisconnectTarget({ id, name })}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
+                  );
+                })}
 
                 {/* You & Spouses & Siblings */}
                 <div className="space-y-2">
                   <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                    You, Partner & Siblings
+                    You, Partner &amp; Peers
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     {/* You Card */}
@@ -853,9 +1975,14 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                         className="p-4 rounded-xl bg-gradient-to-r from-[#05224C] to-[#083068] text-white flex items-center justify-between cursor-pointer shadow-xs border border-sky-400/40"
                       >
                         <div className="flex items-center space-x-3">
-                          <div className="w-10 h-10 rounded-full bg-white text-[#05224C] flex items-center justify-center font-bold text-sm">
-                            You
-                          </div>
+                          <UserAvatar
+                            firstName={treeData.self.firstName}
+                            lastName={treeData.self.lastName}
+                            avatarUrl={treeData.self.avatarUrl}
+                            avatarStyle={treeData.self.avatarStyle}
+                            size="md"
+                            fallbackClassName="bg-white text-[#05224C]"
+                          />
                           <div>
                             <h4 className="text-sm font-bold text-white">
                               {treeData.self.firstName} {treeData.self.lastName}
@@ -892,27 +2019,30 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                   </div>
                 </div>
 
-                {/* Children */}
-                {children.length > 0 && (
-                  <div className="space-y-2">
-                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      Children
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {children.map((m) => (
-                        <MemberCard
-                          key={m.relationshipId}
-                          member={m}
-                          onSelect={() => {
-                            const matched = treeData?.nodes.find((n) => n.personId === m.personId);
-                            if (matched) setSelectedNode(matched);
-                          }}
-                          onRemove={(id, name) => setDisconnectTarget({ id, name })}
-                        />
-                      ))}
+                {/* Dynamic Descendant Tiers (-1 ... -N) */}
+                {descendantGenerations.map((gen) => {
+                  const tierMembers = members.filter((m) => !isMemberExtended(m) && getMemberGen(m) === gen);
+                  return (
+                    <div key={`overview-desc-${gen}`} className="space-y-2">
+                      <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                        {getDynamicTierHeading(gen, tierMembers)}
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {tierMembers.map((m) => (
+                          <MemberCard
+                            key={m.relationshipId}
+                            member={m}
+                            onSelect={() => {
+                              const matched = treeData?.nodes.find((n) => n.personId === m.personId);
+                              if (matched) setSelectedNode(matched);
+                            }}
+                            onRemove={(id, name) => setDisconnectTarget({ id, name })}
+                          />
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })}
 
                 {/* Extended Relatives */}
                 {others.length > 0 && (
@@ -938,15 +2068,121 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
               </div>
             )}
           </div>
+
+          {/* Branches Shared With Me */}
+          {sharedBranches.length > 0 && (
+            <section aria-label="Branches shared with me" className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-5">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <h2 className="text-base font-bold text-[#05224C] flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-sky-700" />
+                    <span>Branches Shared With Me ({sharedBranches.length})</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Each shared branch stays owned by one family member, who controls your View, Add, or Edit access.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {sharedBranches.map((branch) => {
+                  const canAdd = branch.myPermission === 'add' || branch.myPermission === 'edit';
+                  const canEdit = branch.myPermission === 'edit';
+                  return (
+                    <div key={branch.branchKey} className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-0.5">
+                          <h3 className="text-sm font-bold text-[#05224C]">{branch.branchLabel}</h3>
+                          <p className="text-xs text-slate-600">
+                            Branch Owner: <span className="font-semibold text-slate-900">{branch.ownerName}</span> ·{' '}
+                            Your Permission:{' '}
+                            <span className="font-semibold text-[#05224C]">{formatPermissionLabel(branch.myPermission)}</span>
+                          </p>
+                          <p className="text-[11px] text-slate-500">{describePermissionLevel(branch.myPermission)}</p>
+                        </div>
+                        {canAdd && (
+                          <button
+                            type="button"
+                            onClick={() => openSharedBranchModal('add', branch)}
+                            className="min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition shadow-xs shrink-0"
+                          >
+                            <Plus className="w-4 h-4" />
+                            <span>Add Relative to Branch</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {branch.members.length === 0 ? (
+                        <p className="rounded-xl border border-dashed border-slate-200 bg-white p-4 text-xs text-slate-500">
+                          No relatives are recorded in this shared branch yet.
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                          {branch.members.map((bm) => (
+                            <div
+                              key={bm.id}
+                              className="rounded-xl border border-slate-200 bg-white p-3.5 flex items-start justify-between gap-2.5"
+                            >
+                              <div className="min-w-0 space-y-1">
+                                <p className="text-sm font-bold text-slate-900 truncate">
+                                  {bm.firstName} {bm.lastName}
+                                </p>
+                                <p className="text-xs text-slate-600 capitalize">
+                                  {getDisplayRelationshipLabel({
+                                    relationshipType: bm.relationshipType,
+                                    gender: bm.gender,
+                                  })}
+                                  {' · '}
+                                  {bm.isLiving ? 'Living' : 'In Memory'}
+                                  {bm.relationshipConfidence === 'unconfirmed' ? ' · Unconfirmed' : ''}
+                                </p>
+                                {!bm.isLiving && (bm.originPlaceName || bm.originPlaceCountry) && (
+                                  <p className="text-[11px] text-slate-500 truncate">
+                                    {[bm.originPlaceName, bm.originPlaceCountry].filter(Boolean).join(', ')}
+                                  </p>
+                                )}
+                                {!bm.isLiving && bm.notes && (
+                                  <p className="text-[11px] text-slate-500 line-clamp-2">{bm.notes}</p>
+                                )}
+                              </div>
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => openSharedBranchModal('edit', branch, bm)}
+                                  aria-label={`Edit ${bm.firstName}`}
+                                  className="min-h-10 min-w-10 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1 shrink-0"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>Edit</span>
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
       {/* Family Member Detail Drawer / Modal */}
       {selectedNode && (
         <FamilyMemberDetailModal
+          key={selectedNode.personId}
           node={selectedNode}
-          onClose={() => setSelectedNode(null)}
+          initialEditOpen={selectedNodeEditMode}
+          onClose={() => {
+            setSelectedNode(null);
+            setSelectedNodeEditMode(false);
+          }}
           idToken={idToken}
+          existingMembers={members}
+          onAddRelativeFor={(anchorId, relType) => openAddModalFor(anchorId, relType || 'parent')}
+          onSelectPerson={(personId) => openMemberDetail(personId)}
           onUpdated={async () => {
             const nextTree = await loadFamilyData();
             if (nextTree) {
@@ -965,6 +2201,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
       <FamilyInvitationsModal
         isOpen={showInvitationsModal || subView === 'invitations'}
         embedded={subView === 'invitations'}
+        existingMembers={members}
         onOpened={markInvitationActivityRead}
         onClose={() => {
           setShowInvitationsModal(false);
@@ -978,11 +2215,201 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
         }}
       />
 
+      {/* Shared Branch Member Add / Edit Modal */}
+      {sharedBranchModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="max-w-lg w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
+            <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="font-bold text-base">
+                  {sharedBranchModal.mode === 'add' ? 'Add Relative to Shared Branch' : 'Edit Shared Branch Relative'}
+                </h3>
+                <p className="text-xs text-sky-200">
+                  {sharedBranchModal.branch.branchLabel} · Owner: {sharedBranchModal.branch.ownerName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSharedBranchModal(null)}
+                aria-label="Close shared branch form"
+                className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveSharedBranchMember} className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+              {sharedBranchModal.mode === 'add' && (
+                <div>
+                  <span className="mb-1.5 block text-xs font-semibold uppercase text-slate-700">Relative Status</span>
+                  <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-100 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setSbIsLiving(true)}
+                      className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                        sbIsLiving ? 'bg-white text-[#05224C] shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      Living Relative
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSbIsLiving(false)}
+                      className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                        !sbIsLiving ? 'bg-white text-[#05224C] shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      Deceased (In Memory)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!(sharedBranchModal.mode === 'edit' && sharedBranchModal.member?.linkedUid) && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">First Name *</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={sbFirstName}
+                      onChange={(e) => setSbFirstName(e.target.value)}
+                      className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">Last Name</label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={sbLastName}
+                      onChange={(e) => setSbLastName(e.target.value)}
+                      placeholder={sbIsLiving ? 'Stored as initial' : 'Last name'}
+                      className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {!(sharedBranchModal.mode === 'edit' && sharedBranchModal.member?.linkedUid) && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">Gender</label>
+                    <select
+                      value={sbGender}
+                      onChange={(e) => setSbGender(e.target.value)}
+                      className="w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      {familyGenderOptions.map((option) => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">Relationship to Branch Owner</label>
+                  <select
+                    value={sbRelType}
+                    onChange={(e) => setSbRelType(e.target.value as RelationshipType)}
+                    className="w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  >
+                    {getRelationshipOptions(sbGender).map((option) => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <span className="mb-1.5 block text-xs font-semibold uppercase text-slate-700">Relationship Status</span>
+                <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setSbConfidence('confirmed')}
+                    className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                      sbConfidence === 'confirmed' ? 'bg-emerald-700 text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    Confirmed
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSbConfidence('unconfirmed')}
+                    className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                      sbConfidence === 'unconfirmed' ? 'bg-amber-600 text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    Unconfirmed
+                  </button>
+                </div>
+              </div>
+
+              {!sbIsLiving && (
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">Origin Village / Town</label>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={sbOriginName}
+                        onChange={(e) => setSbOriginName(e.target.value)}
+                        className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">Origin Country</label>
+                      <input
+                        type="text"
+                        maxLength={100}
+                        value={sbOriginCountry}
+                        onChange={(e) => setSbOriginCountry(e.target.value)}
+                        className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">Notes</label>
+                    <textarea
+                      rows={2}
+                      maxLength={600}
+                      value={sbNotes}
+                      onChange={(e) => setSbNotes(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white resize-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {sbError && <p className="text-xs text-red-600">{sbError}</p>}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSharedBranchModal(null)}
+                  className="min-h-11 px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={sbSaving}
+                  className="min-h-11 px-5 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold disabled:opacity-50"
+                >
+                  {sbSaving ? 'Saving...' : 'Save to Branch'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Add Family Member Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-lg w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
-            <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between">
+          <div className="max-w-lg w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
+            <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between shrink-0">
               <div>
                 <h3 className="font-bold text-base">Add Family Connection</h3>
                 <p className="text-xs text-sky-200">Connect a living or deceased relative to your GeoSmart tree</p>
@@ -993,13 +2420,21 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                   setShowAddModal(false);
                   resetAddForm();
                 }}
-                className="text-slate-300 hover:text-white text-lg font-bold"
+                aria-label="Close add connection dialog"
+                className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 text-lg font-bold transition"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleAddMember} className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
+            <form onSubmit={handleAddMember} className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+              {activePromptHint && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50/80 p-3 flex items-start gap-2.5 text-xs text-[#05224C]">
+                  <Compass className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed font-medium">{activePromptHint}</p>
+                </div>
+              )}
+
               <div>
                 <span className="mb-1.5 block text-xs font-semibold uppercase text-slate-700">
                   Relative Status *
@@ -1009,7 +2444,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                     type="button"
                     aria-pressed={isLiving}
                     onClick={() => setIsLiving(true)}
-                    className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                    className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold transition ${
                       isLiving
                         ? 'bg-white text-[#05224C] shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1021,7 +2456,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                     type="button"
                     aria-pressed={!isLiving}
                     onClick={() => setIsLiving(false)}
-                    className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                    className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold transition ${
                       !isLiving
                         ? 'bg-white text-[#05224C] shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1030,6 +2465,41 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                     Deceased (In Memory)
                   </button>
                 </div>
+              </div>
+
+              <div>
+                <span className="mb-1.5 block text-xs font-semibold uppercase text-slate-700">
+                  Relationship Confirmation
+                </span>
+                <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    aria-pressed={relationshipConfidence === 'confirmed'}
+                    onClick={() => setRelationshipConfidence('confirmed')}
+                    className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                      relationshipConfidence === 'confirmed'
+                        ? 'bg-emerald-700 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Confirmed
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={relationshipConfidence === 'unconfirmed'}
+                    onClick={() => setRelationshipConfidence('unconfirmed')}
+                    className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                      relationshipConfidence === 'unconfirmed'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Unconfirmed
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Mark as Unconfirmed if you still want to verify this link or detail with family later.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1063,6 +2533,37 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                 </div>
               </div>
 
+              {/* Connected Anchor Person selector for organic unlimited generations */}
+              {members.length > 0 && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                    Connected To
+                  </label>
+                  <select
+                    value={anchorPersonNumericId}
+                    onChange={(e) => {
+                      const nextAnchorId = Number(e.target.value);
+                      setAnchorPersonNumericId(nextAnchorId);
+                      setCoAnchorPersonNumericId(
+                        relationshipType === 'child' ? getDefaultCoParentForChild(nextAnchorId) : 0,
+                      );
+                    }}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none bg-white"
+                  >
+                    <option value={0}>
+                      You ({treeData ? `${treeData.self.firstName} ${treeData.self.lastName}`.trim() : 'Your Profile'})
+                    </option>
+                    {[...members]
+                      .sort((a, b) => getMemberGen(b) - getMemberGen(a))
+                      .map((m) => (
+                        <option key={m.personId} value={m.personId}>
+                          {m.firstName} {m.lastName} ({getDisplayRelationshipLabel(m)})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold uppercase text-slate-700">
@@ -1081,11 +2582,21 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Relationship to You *
+                    Relationship to{' '}
+                    {anchorPersonNumericId
+                      ? members.find((m) => m.personId === anchorPersonNumericId)?.firstName || 'Relative'
+                      : 'You'}{' '}
+                    *
                   </label>
                   <select
                     value={relationshipType}
-                    onChange={(e) => setRelationshipType(e.target.value as RelationshipType)}
+                    onChange={(e) => {
+                      const nextRel = e.target.value as RelationshipType;
+                      setRelationshipType(nextRel);
+                      setCoAnchorPersonNumericId(
+                        nextRel === 'child' ? getDefaultCoParentForChild(anchorPersonNumericId) : 0,
+                      );
+                    }}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none bg-white"
                   >
                     {getRelationshipOptions(gender).map((option) => (
@@ -1095,9 +2606,72 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                 </div>
               </div>
 
-              <p className="text-[11px] text-slate-500 -mt-2">
-                Gender only changes relationship wording; it is never inferred from a name.
-              </p>
+              {relationshipType === 'child' && (() => {
+                const selfName = treeData ? `${treeData.self.firstName} ${treeData.self.lastName}`.trim() : undefined;
+                const partnerCandidates = getPartnerCandidatesForAnchor(anchorPersonNumericId, members, selfName);
+                if (partnerCandidates.length === 0) return null;
+                return (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                      Second Parent (Optional)
+                    </label>
+                    <select
+                      value={coAnchorPersonNumericId}
+                      onChange={(e) => setCoAnchorPersonNumericId(Number(e.target.value))}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none bg-white"
+                    >
+                      <option value={0}>None (single / other parent)</option>
+                      {partnerCandidates.map((candidate) => (
+                        <option key={candidate.personId} value={candidate.personId}>
+                          {candidate.label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Choose &quot;None&quot; if this child is from another relationship.
+                    </p>
+                  </div>
+                );
+              })()}
+
+              {(() => {
+                const effectiveAnchorId =
+                  relationshipType === 'child' && coAnchorPersonNumericId === -1 && anchorPersonNumericId > 0
+                    ? 0
+                    : anchorPersonNumericId;
+                const reverseSteps: RelationshipType[] = [relationshipType];
+                let cursorId = effectiveAnchorId;
+                const seen = new Set<number>();
+                while (cursorId > 0) {
+                  if (seen.has(cursorId)) break;
+                  seen.add(cursorId);
+                  const anchorMember = members.find((m) => m.personId === cursorId);
+                  if (!anchorMember) break;
+                  const nextAnchorId = anchorMember.anchorPersonNumericId || 0;
+                  reverseSteps.push(
+                    nextAnchorId > 0
+                      ? anchorMember.anchorRelationshipType || anchorMember.relationshipType
+                      : anchorMember.relationshipType,
+                  );
+                  cursorId = nextAnchorId;
+                }
+                const preview = resolveKinshipForChain(reverseSteps.reverse(), gender);
+                const previewText = preview.isExtended
+                  ? 'Places this person in Extended Family'
+                  : preview.generation === 0
+                  ? `Adds as ${preview.displayLabel} in Generation 0 · Your Generation`
+                  : `Adds as ${preview.displayLabel} in Generation ${
+                      preview.generation > 0 ? `+${preview.generation}` : preview.generation
+                    } · ${getGenerationTitle(preview.generation)}`;
+                return (
+                  <div className="-mt-2 space-y-0.5">
+                    <p className="text-[11px] font-medium text-sky-700">{previewText}</p>
+                    <p className="text-[11px] text-slate-500">
+                      Gender only changes relationship wording; it is never inferred from a name.
+                    </p>
+                  </div>
+                );
+              })()}
 
               {!isLiving ? (
                 <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -1156,14 +2730,20 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                        Origin Town / Village / City
+                        {relationshipType === 'grandparent'
+                          ? 'Home Village / Town / City'
+                          : 'Origin Town / Village / City'}
                       </label>
                       <input
                         type="text"
                         maxLength={120}
                         value={originPlaceName}
                         onChange={(e) => setOriginPlaceName(e.target.value)}
-                        placeholder="e.g. Enugu or Bristol"
+                        placeholder={
+                          relationshipType === 'grandparent'
+                            ? 'Which village or town were they from?'
+                            : 'e.g. Enugu or Bristol'
+                        }
                         className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#05224C] focus:outline-none"
                       />
                     </div>
@@ -1203,6 +2783,37 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                 </div>
               )}
 
+              {addValidation.errors.length > 0 && (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 space-y-1">
+                  <div className="flex items-center gap-1.5 font-semibold text-red-900">
+                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                    <span>Impossible family record detected</span>
+                  </div>
+                  {addValidation.errors.map((err, idx) => (
+                    <p key={idx}>{err}</p>
+                  ))}
+                </div>
+              )}
+
+              {addValidation.errors.length === 0 && addValidation.warnings.length > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Please check these details</span>
+                  </div>
+                  {addValidation.warnings.map((warn, idx) => (
+                    <p key={idx}>{warn}</p>
+                  ))}
+                </div>
+              )}
+
+              {modalError && addValidation.errors.length === 0 && (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
+
               <div className="pt-2 flex items-center justify-end space-x-3">
                 <button
                   type="button"
@@ -1210,14 +2821,14 @@ export const FamilyView: React.FC<FamilyViewProps> = ({ activeSubView, onSubView
                     setShowAddModal(false);
                     resetAddForm();
                   }}
-                  className="px-4 py-2 text-sm text-slate-600 hover:text-slate-900 font-medium"
+                  className="min-h-11 px-4 py-2 text-sm text-slate-600 hover:text-slate-900 font-medium"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold transition disabled:opacity-60"
+                  disabled={submitting || addValidation.errors.length > 0}
+                  className="min-h-11 px-5 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold transition disabled:opacity-50"
                 >
                   {submitting ? 'Saving...' : 'Add Connection'}
                 </button>
@@ -1300,7 +2911,6 @@ const MemberCard: React.FC<{
   const firstName = member.firstName || (member as any).relative?.firstName || 'Family';
   const lastName = member.lastName || (member as any).relative?.lastName || 'Member';
   const fullName = `${firstName} ${lastName}`.trim();
-  const visibility = (member as any).visibility || 'private';
 
   return (
     <div
@@ -1308,16 +2918,34 @@ const MemberCard: React.FC<{
       className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-2xs flex items-center justify-between hover:border-slate-300 cursor-pointer transition group"
     >
       <div className="flex items-center space-x-3 min-w-0">
-        <div className="w-10 h-10 rounded-full bg-slate-100 text-[#05224C] flex items-center justify-center font-bold text-sm flex-shrink-0">
-          {firstName.charAt(0)}
-          {lastName.charAt(0)}
-        </div>
+        <UserAvatar
+          firstName={firstName}
+          lastName={lastName}
+          avatarUrl={member.avatarUrl}
+          avatarStyle={member.avatarStyle}
+          size="md"
+          fallbackClassName="bg-slate-100 text-[#05224C]"
+        />
         <div className="min-w-0">
           <h4 className="text-sm font-bold text-slate-900 truncate group-hover:text-[#05224C]">
             {fullName}
           </h4>
           <div className="flex items-center space-x-2 text-xs text-slate-500 capitalize truncate">
-            <span className="font-semibold text-slate-700">{getRelationshipLabel(member.relationshipType, member.gender)}</span>
+            <span className="font-semibold text-slate-700">{getDisplayRelationshipLabel(member)}</span>
+            {(() => {
+              const parentLabel = formatParentPairLabel(
+                member.anchorName,
+                member.coAnchorName,
+                member.anchorPersonNumericId,
+              );
+              if (!parentLabel) return null;
+              return (
+                <>
+                  <span>·</span>
+                  <span className="text-sky-700 font-medium normal-case truncate">via {parentLabel}</span>
+                </>
+              );
+            })()}
             <span>·</span>
             {member.hasAccount ? (
               <span className="text-emerald-700 font-medium">Member</span>
@@ -1329,6 +2957,15 @@ const MemberCard: React.FC<{
               </span>
             ) : (
               <span className="text-amber-700">Unlinked</span>
+            )}
+            {member.relationshipConfidence === 'unconfirmed' && (
+              <>
+                <span>·</span>
+                <span className="inline-flex items-center gap-1 text-amber-700 font-medium normal-case">
+                  <HelpCircle className="w-3 h-3 shrink-0" />
+                  <span>Unconfirmed</span>
+                </span>
+              </>
             )}
             {member.placeOfOrigin && (member.placeOfOrigin.name || member.placeOfOrigin.country) && (
               <>
@@ -1342,17 +2979,27 @@ const MemberCard: React.FC<{
         </div>
       </div>
 
-      <div className="flex items-center space-x-1 pl-2">
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onRemove(member.relationshipId, fullName);
-          }}
-          title="Disconnect connection"
-          className="p-1.5 text-slate-400 hover:text-red-600 rounded hover:bg-red-50 transition"
-        >
-          <Trash2 className="w-4 h-4" />
-        </button>
+      <div className="flex items-center pl-1 shrink-0">
+        <OverflowMenu
+          label={`Actions for ${fullName}`}
+          buttonClassName="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#05224C]"
+          items={[
+            {
+              id: 'view-details',
+              label: 'View & edit details',
+              icon: <Eye className="w-4 h-4" />,
+              onClick: onSelect,
+            },
+            {
+              id: 'disconnect',
+              label: 'Disconnect',
+              icon: <Trash2 className="w-4 h-4" />,
+              destructive: true,
+              dividerBefore: true,
+              onClick: () => onRemove(member.relationshipId, fullName),
+            },
+          ]}
+        />
       </div>
     </div>
   );

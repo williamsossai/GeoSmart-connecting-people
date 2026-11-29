@@ -67,6 +67,10 @@ service cloud.firestore {
         && rel in ['parent', 'child', 'spouse', 'sibling', 'grandparent', 'grandchild', 'relative', 'other'];
     }
 
+    function isValidConfidence(conf) {
+      return conf is string && conf.size() <= 16 && conf in ['confirmed', 'unconfirmed'];
+    }
+
     function isFamilyGroupMember(groupId) {
       return isVerifiedUser()
         && exists(/databases/$(database)/documents/familyGroups/$(groupId))
@@ -77,6 +81,87 @@ service cloud.firestore {
       return isVerifiedUser()
         && exists(/databases/$(database)/documents/familyGroups/$(groupId))
         && get(/databases/$(database)/documents/familyGroups/$(groupId)).data.organizerUid == request.auth.uid;
+    }
+
+    function isValidPermissionLevel(level) {
+      return level is string && level.size() <= 16 && level in ['view', 'add', 'edit'];
+    }
+
+    function isValidBranchScope(scope) {
+      return scope is string && scope.size() <= 24
+        && scope in ['all', 'ancestors', 'descendants', 'siblings', 'spouse_children', 'person'];
+    }
+
+    function isSharedBranchOwner(branchKey) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/sharedBranches/$(branchKey))
+        && get(/databases/$(database)/documents/sharedBranches/$(branchKey)).data.ownerUid == request.auth.uid;
+    }
+
+    function isSharedBranchViewer(branchKey) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/sharedBranches/$(branchKey))
+        && (
+          get(/databases/$(database)/documents/sharedBranches/$(branchKey)).data.ownerUid == request.auth.uid
+          || (request.auth.uid in get(/databases/$(database)/documents/sharedBranches/$(branchKey)).data.viewerUids)
+        );
+    }
+
+    function isSharedBranchContributor(branchKey) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/sharedBranches/$(branchKey))
+        && (
+          get(/databases/$(database)/documents/sharedBranches/$(branchKey)).data.ownerUid == request.auth.uid
+          || (request.auth.uid in get(/databases/$(database)/documents/sharedBranches/$(branchKey)).data.contributorUids)
+        );
+    }
+
+    function isSharedBranchContributorAfter(branchKey) {
+      return isVerifiedUser()
+        && existsAfter(/databases/$(database)/documents/sharedBranches/$(branchKey))
+        && (
+          getAfter(/databases/$(database)/documents/sharedBranches/$(branchKey)).data.ownerUid == request.auth.uid
+          || (request.auth.uid in getAfter(/databases/$(database)/documents/sharedBranches/$(branchKey)).data.contributorUids)
+        );
+    }
+
+    function isSharedBranchEditor(branchKey) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/sharedBranches/$(branchKey))
+        && (
+          get(/databases/$(database)/documents/sharedBranches/$(branchKey)).data.ownerUid == request.auth.uid
+          || (request.auth.uid in get(/databases/$(database)/documents/sharedBranches/$(branchKey)).data.editorUids)
+        );
+    }
+
+    function isValidAvatarUrl(url) {
+      return url is string
+        && url.size() <= 500
+        && (
+          url == ''
+          || url.matches('^https://.*')
+          || url.matches('^/api/profile/avatar/[a-zA-Z0-9_\\-]+(\\?v=[0-9]+)?$')
+        );
+    }
+
+    function isValidAvatarStyle(style) {
+      return style is map
+        && style.keys().hasAll(['mode', 'character', 'backdrop', 'frame', 'flair'])
+        && style.keys().hasOnly(['mode', 'character', 'backdrop', 'frame', 'flair'])
+        && style.mode is string && style.mode.size() <= 16 && style.mode in ['initials', 'illustrated', 'photo']
+        && style.character is string && style.character.size() <= 24 && style.character in [
+          'explorer', 'storyteller', 'gardener', 'stargazer', 'architect', 'musician',
+          'voyager', 'elder', 'scholar', 'artisan', 'phoenix', 'baobab'
+        ]
+        && style.backdrop is string && style.backdrop.size() <= 24 && style.backdrop in [
+          'ocean', 'sunrise', 'terracotta', 'emerald', 'lavender', 'gold', 'midnight', 'coral'
+        ]
+        && style.frame is string && style.frame.size() <= 24 && style.frame in [
+          'none', 'halo', 'gold_laurel', 'starburst', 'mosaic', 'heritage_ribbon'
+        ]
+        && style.flair is string && style.flair.size() <= 24 && style.flair in [
+          'none', 'sparkle', 'compass', 'heart', 'leaf', 'sun', 'music', 'crown'
+        ];
     }
 
     // ---------------------------------------------------------
@@ -92,8 +177,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'numericId', 'email', 'displayName', 'firstName', 'lastName',
           'otherNames', 'gender', 'isLiving', 'bio', 'currentResidenceSummary',
-          'originSummary', 'visibility', 'role', 'status', 'onboardingCompleted',
-          'alertsEnabled', 'activityReadAt', 'createdAt', 'updatedAt'
+          'originSummary', 'avatarUrl', 'avatarStyle', 'visibility', 'role',
+          'status', 'onboardingCompleted', 'alertsEnabled', 'activityReadAt',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid) && data.uid == uid
         && data.numericId is int && data.numericId >= 1
@@ -107,6 +193,8 @@ service cloud.firestore {
         && data.bio is string && data.bio.size() <= 1500
         && data.currentResidenceSummary is string && data.currentResidenceSummary.size() <= 200
         && data.originSummary is string && data.originSummary.size() <= 200
+        && (!('avatarUrl' in data.keys()) || isValidAvatarUrl(data.avatarUrl))
+        && (!('avatarStyle' in data.keys()) || isValidAvatarStyle(data.avatarStyle))
         && isValidVisibility(data.visibility)
         && data.role is string && data.role.size() <= 16 && data.role in ['user', 'admin']
         && data.status is string && data.status.size() <= 16 && data.status in ['active', 'suspended']
@@ -126,7 +214,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'numericId', 'displayName', 'firstName', 'lastName', 'otherNames',
           'gender', 'originSummary', 'currentResidenceSummary', 'placeOfOriginName',
-          'placeOfOriginCountry', 'sharedPlacesCount', 'visibility', 'updatedAt'
+          'placeOfOriginCountry', 'sharedPlacesCount', 'avatarUrl', 'avatarStyle',
+          'visibility', 'updatedAt'
         ])
         && isValidId(data.uid) && data.uid == uid
         && data.numericId is int && data.numericId >= 1
@@ -140,6 +229,8 @@ service cloud.firestore {
         && data.placeOfOriginName is string && data.placeOfOriginName.size() <= 120
         && data.placeOfOriginCountry is string && data.placeOfOriginCountry.size() <= 100
         && data.sharedPlacesCount is int && data.sharedPlacesCount >= 0 && data.sharedPlacesCount <= 500
+        && (!('avatarUrl' in data.keys()) || isValidAvatarUrl(data.avatarUrl))
+        && (!('avatarStyle' in data.keys()) || isValidAvatarStyle(data.avatarStyle))
         && isValidVisibility(data.visibility)
         && data.updatedAt is timestamp;
     }
@@ -223,7 +314,9 @@ service cloud.firestore {
           'id', 'numericId', 'ownerUid', 'linkedUid', 'pendingInviteId',
           'firstName', 'lastName', 'otherNames', 'gender', 'isLiving',
           'birthDate', 'deathDate',
-          'relationshipType', 'inverseRelationshipType', 'notes', 'visibility',
+          'relationshipType', 'inverseRelationshipType',
+          'anchorPersonNumericId', 'anchorRelationshipType', 'coAnchorPersonNumericId',
+          'relationshipConfidence', 'notes', 'visibility',
           'originPlaceName', 'originPlaceCountry', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id) && data.id == memberId
@@ -242,6 +335,15 @@ service cloud.firestore {
         && (!('deathDate' in data.keys()) || (data.deathDate is string && data.deathDate.size() <= 32))
         && isValidRelationshipType(data.relationshipType)
         && isValidRelationshipType(data.inverseRelationshipType)
+        && (!('anchorPersonNumericId' in data.keys()) || (data.anchorPersonNumericId is int && data.anchorPersonNumericId >= 0 && data.anchorPersonNumericId != data.numericId))
+        && (!('anchorRelationshipType' in data.keys()) || isValidRelationshipType(data.anchorRelationshipType))
+        && (!('coAnchorPersonNumericId' in data.keys()) || (
+          data.coAnchorPersonNumericId is int
+          && data.coAnchorPersonNumericId >= 0
+          && data.coAnchorPersonNumericId != data.numericId
+          && (data.coAnchorPersonNumericId == 0 || !('anchorPersonNumericId' in data.keys()) || data.coAnchorPersonNumericId != data.anchorPersonNumericId)
+        ))
+        && (!('relationshipConfidence' in data.keys()) || isValidConfidence(data.relationshipConfidence))
         && data.notes is string && data.notes.size() <= 600
         && isValidVisibility(data.visibility)
         && data.originPlaceName is string && data.originPlaceName.size() <= 120
@@ -261,9 +363,11 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'numericId', 'inviterUid', 'inviterName', 'inviterFirstName',
           'inviterLastName', 'inviterGender', 'memberId', 'memberNumericId',
-          'personName', 'inviteeEmail', 'inviteCodeHash', 'relationshipType',
-          'gender', 'inviterFamilyCount', 'status', 'acceptedByUid',
-          'expiresAt', 'acceptedAt', 'createdAt', 'updatedAt'
+          'personName', 'inviteeEmail', 'shareMode', 'branchId', 'branchScope',
+          'branchRootPersonId', 'branchLabel', 'permissionLevel',
+          'inviteCodeHash', 'relationshipType', 'gender', 'inviterFamilyCount',
+          'status', 'acceptedByUid', 'declinedByUid',
+          'expiresAt', 'acceptedAt', 'declinedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id) && data.id == inviteId
         && data.numericId is int && data.numericId >= 1
@@ -273,20 +377,175 @@ service cloud.firestore {
         && data.inviterLastName is string && data.inviterLastName.size() <= 80
         && isValidGender(data.inviterGender)
         && isValidId(data.memberId)
-        && data.memberNumericId is int && data.memberNumericId >= 1
+        && data.memberNumericId is int && data.memberNumericId >= 0
         && data.personName is string && data.personName.size() >= 1 && data.personName.size() <= 160
-        && isValidEmail(data.inviteeEmail)
+        && (!('shareMode' in data.keys()) || (data.shareMode is string && data.shareMode.size() <= 16 && data.shareMode in ['email', 'link']))
+        && (
+          (('shareMode' in data.keys()) && data.shareMode == 'link' && (data.inviteeEmail == '' || isValidEmail(data.inviteeEmail)))
+          || isValidEmail(data.inviteeEmail)
+        )
+        && (!('branchId' in data.keys()) || (isValidId(data.branchId) && data.branchId.size() <= 48))
+        && (!('branchScope' in data.keys()) || isValidBranchScope(data.branchScope))
+        && (!('branchRootPersonId' in data.keys()) || (data.branchRootPersonId is int && data.branchRootPersonId >= 0))
+        && (!('branchLabel' in data.keys()) || (data.branchLabel is string && data.branchLabel.size() <= 120))
+        && (!('permissionLevel' in data.keys()) || isValidPermissionLevel(data.permissionLevel))
         && data.inviteCodeHash is string && data.inviteCodeHash.size() == 64 && data.inviteCodeHash.matches('^[a-f0-9]{64}$')
         && isValidRelationshipType(data.relationshipType)
         && isValidGender(data.gender)
         && data.inviterFamilyCount is int && data.inviterFamilyCount >= 0 && data.inviterFamilyCount <= 5000
-        && data.status is string && data.status.size() <= 16 && data.status in ['pending', 'accepted', 'expired', 'revoked']
+        && data.status is string && data.status.size() <= 16 && data.status in ['pending', 'accepted', 'declined', 'expired', 'revoked']
         && data.acceptedByUid is string && data.acceptedByUid.size() <= 128
         && (data.acceptedByUid == '' || isValidId(data.acceptedByUid))
+        && (!('declinedByUid' in data.keys()) || (data.declinedByUid is string && data.declinedByUid.size() <= 128 && (data.declinedByUid == '' || isValidId(data.declinedByUid))))
         && data.expiresAt is timestamp
         && (!('acceptedAt' in data.keys()) || data.acceptedAt is timestamp)
+        && (!('declinedAt' in data.keys()) || data.declinedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidBranchPermission(data, permissionId) {
+      return data.keys().hasAll([
+          'id', 'numericId', 'ownerUid', 'ownerName', 'granteeUid', 'granteeName',
+          'branchId', 'branchScope', 'branchRootPersonId', 'branchLabel',
+          'permissionLevel', 'status', 'invitationId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'numericId', 'ownerUid', 'ownerName', 'granteeUid', 'granteeName',
+          'branchId', 'branchScope', 'branchRootPersonId', 'branchLabel',
+          'permissionLevel', 'status', 'invitationId', 'createdAt', 'updatedAt', 'revokedAt'
+        ])
+        && isValidId(data.id) && data.id == permissionId
+        && data.numericId is int && data.numericId >= 1
+        && isValidId(data.ownerUid)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
+        && isValidId(data.granteeUid) && data.granteeUid != data.ownerUid
+        && data.granteeName is string && data.granteeName.size() >= 1 && data.granteeName.size() <= 120
+        && isValidId(data.branchId) && data.branchId.size() <= 48
+        && isValidBranchScope(data.branchScope)
+        && data.branchRootPersonId is int && data.branchRootPersonId >= 0
+        && data.branchLabel is string && data.branchLabel.size() >= 1 && data.branchLabel.size() <= 120
+        && isValidPermissionLevel(data.permissionLevel)
+        && data.status is string && data.status.size() <= 16 && data.status in ['active', 'revoked']
+        && isValidId(data.invitationId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('revokedAt' in data.keys()) || data.revokedAt is timestamp);
+    }
+
+    function isValidSharedBranch(data, branchKey) {
+      return data.keys().hasAll([
+          'id', 'numericId', 'ownerUid', 'ownerName', 'branchId', 'branchScope',
+          'branchRootPersonId', 'branchLabel', 'viewerUids', 'contributorUids',
+          'editorUids', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'numericId', 'ownerUid', 'ownerName', 'branchId', 'branchScope',
+          'branchRootPersonId', 'branchLabel', 'viewerUids', 'contributorUids',
+          'editorUids', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == branchKey
+        && data.numericId is int && data.numericId >= 1
+        && isValidId(data.ownerUid)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
+        && isValidId(data.branchId) && data.branchId.size() <= 48
+        && branchKey == (data.ownerUid + '__' + data.branchId)
+        && isValidBranchScope(data.branchScope)
+        && data.branchRootPersonId is int && data.branchRootPersonId >= 0
+        && data.branchLabel is string && data.branchLabel.size() >= 1 && data.branchLabel.size() <= 120
+        && data.viewerUids is list && data.viewerUids.size() <= 50
+        && data.contributorUids is list && data.contributorUids.size() <= 50
+        && data.editorUids is list && data.editorUids.size() <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedBranchMember(data, branchKey, memberId) {
+      return data.keys().hasAll([
+          'id', 'numericId', 'branchKey', 'ownerUid', 'sourceMemberId', 'sourceMemberNumericId',
+          'linkedUid', 'firstName', 'lastName', 'gender', 'isLiving', 'relationshipType',
+          'relationshipConfidence', 'originPlaceName', 'originPlaceCountry', 'notes',
+          'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'numericId', 'branchKey', 'ownerUid', 'sourceMemberId', 'sourceMemberNumericId',
+          'linkedUid', 'firstName', 'lastName', 'gender', 'isLiving', 'birthDate', 'deathDate',
+          'relationshipType', 'relationshipConfidence', 'anchorPersonNumericId',
+          'anchorRelationshipType', 'coAnchorPersonNumericId',
+          'originPlaceName', 'originPlaceCountry', 'notes',
+          'createdByUid', 'createdByName', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == memberId
+        && data.numericId is int && data.numericId >= 1
+        && isValidId(data.branchKey) && data.branchKey == branchKey
+        && isValidId(data.ownerUid)
+        && data.sourceMemberId is string && data.sourceMemberId.size() <= 128
+        && (data.sourceMemberId == '' || isValidId(data.sourceMemberId))
+        && data.sourceMemberNumericId is int && data.sourceMemberNumericId >= 0
+        && data.linkedUid is string && data.linkedUid.size() <= 128
+        && (data.linkedUid == '' || isValidId(data.linkedUid))
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80
+        && data.lastName is string && data.lastName.size() <= 80
+        && isValidGender(data.gender)
+        && data.isLiving is bool
+        && (!('birthDate' in data.keys()) || (data.birthDate is string && data.birthDate.size() <= 32))
+        && (!('deathDate' in data.keys()) || (data.deathDate is string && data.deathDate.size() <= 32))
+        && isValidRelationshipType(data.relationshipType)
+        && isValidConfidence(data.relationshipConfidence)
+        && (!('anchorPersonNumericId' in data.keys()) || (data.anchorPersonNumericId is int && data.anchorPersonNumericId >= 0))
+        && (!('anchorRelationshipType' in data.keys()) || isValidRelationshipType(data.anchorRelationshipType))
+        && (!('coAnchorPersonNumericId' in data.keys()) || (data.coAnchorPersonNumericId is int && data.coAnchorPersonNumericId >= 0))
+        && data.originPlaceName is string && data.originPlaceName.size() <= 120
+        && data.originPlaceCountry is string && data.originPlaceCountry.size() <= 100
+        && data.notes is string && data.notes.size() <= 600
+        && isValidId(data.createdByUid)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && isValidId(data.updatedByUid)
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBranchAuditLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'numericId', 'ownerUid', 'actorUid', 'actorName', 'action',
+          'branchId', 'branchLabel', 'invitationId', 'permissionId',
+          'targetUid', 'targetName', 'previousPermission', 'newPermission',
+          'summary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'numericId', 'ownerUid', 'actorUid', 'actorName', 'action',
+          'branchId', 'branchLabel', 'invitationId', 'permissionId',
+          'targetUid', 'targetName', 'previousPermission', 'newPermission',
+          'summary', 'createdAt'
+        ])
+        && isValidId(data.id) && data.id == logId
+        && data.numericId is int && data.numericId >= 1
+        && isValidId(data.ownerUid)
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 40
+        && data.action in [
+          'INVITE_CREATED', 'INVITE_SHARED_LINK', 'INVITE_SHARED_SMS', 'INVITE_SHARED_WHATSAPP',
+          'INVITE_ACCEPTED', 'INVITE_DECLINED', 'INVITE_REVOKED',
+          'PERMISSION_CHANGED', 'PERMISSION_REVOKED',
+          'BRANCH_MEMBER_ADDED', 'BRANCH_MEMBER_EDITED'
+        ]
+        && isValidId(data.branchId) && data.branchId.size() <= 48
+        && data.branchLabel is string && data.branchLabel.size() >= 1 && data.branchLabel.size() <= 120
+        && data.invitationId is string && data.invitationId.size() <= 128
+        && (data.invitationId == '' || isValidId(data.invitationId))
+        && data.permissionId is string && data.permissionId.size() <= 128
+        && (data.permissionId == '' || isValidId(data.permissionId))
+        && data.targetUid is string && data.targetUid.size() <= 128
+        && (data.targetUid == '' || isValidId(data.targetUid))
+        && data.targetName is string && data.targetName.size() <= 120
+        && data.previousPermission is string && data.previousPermission.size() <= 16
+        && data.previousPermission in ['', 'view', 'add', 'edit']
+        && data.newPermission is string && data.newPermission.size() <= 16
+        && data.newPermission in ['', 'view', 'add', 'edit']
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 280
+        && data.createdAt is timestamp;
     }
 
     function isValidFamilyGroup(data, groupId) {
@@ -426,24 +685,40 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'numericId', 'ownerUid', 'ownerName', 'title', 'description',
-          'mediaType', 'contentType', 'fileSize', 'storagePath', 'visibility', 'createdAt'
+          'itemKind', 'mediaType', 'contentType', 'fileSize', 'storagePath',
+          'personNumericId', 'personName', 'language', 'visibility', 'createdAt'
         ])
         && isValidId(data.id) && data.id == storyId
         && data.numericId is int && data.numericId >= 1
         && isValidId(data.ownerUid) && data.ownerUid == uid
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.description is string && data.description.size() <= 1200
-        && data.mediaType is string && data.mediaType.size() <= 16 && data.mediaType in ['audio', 'video']
+        && data.description is string && data.description.size() <= 5000
+        && (!('itemKind' in data.keys()) || (data.itemKind is string && data.itemKind.size() <= 16 && data.itemKind in ['story', 'photo', 'voice_note', 'video']))
+        && data.mediaType is string && data.mediaType.size() <= 16 && data.mediaType in ['text', 'audio', 'photo', 'video']
         && data.contentType is string && data.contentType.size() <= 80
-        && data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 52428800
-        && (!('storagePath' in data.keys()) || (
-          data.storagePath is string
-          && data.storagePath.size() >= 3
-          && data.storagePath.size() <= 256
-          && data.storagePath.matches('^[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+$')
-          && data.storagePath.split('/')[0] == uid
-        ))
+        && (!('personNumericId' in data.keys()) || (data.personNumericId is int && data.personNumericId >= 0))
+        && (!('personName' in data.keys()) || (data.personName is string && data.personName.size() <= 120))
+        && (!('language' in data.keys()) || (data.language is string && data.language.size() <= 60))
+        && (
+          (
+            data.mediaType == 'text'
+            && data.fileSize is int
+            && data.fileSize == 0
+            && (!('storagePath' in data.keys()) || data.storagePath == '')
+          )
+          || (
+            data.mediaType in ['audio', 'photo', 'video']
+            && data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 52428800
+            && (!('storagePath' in data.keys()) || (
+              data.storagePath is string
+              && data.storagePath.size() >= 3
+              && data.storagePath.size() <= 256
+              && data.storagePath.matches('^[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+$')
+              && data.storagePath.split('/')[0] == uid
+            ))
+          )
+        )
         && data.visibility is string && data.visibility.size() <= 16 && data.visibility in ['private', 'family']
         && data.createdAt is timestamp;
     }
@@ -456,7 +731,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'numericId', 'ownerUid', 'ownerName', 'title', 'description',
-          'mediaType', 'contentType', 'fileSize', 'storagePath', 'visibility',
+          'itemKind', 'mediaType', 'contentType', 'fileSize', 'storagePath',
+          'personNumericId', 'personName', 'language', 'visibility',
           'allowedUids', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id) && data.id == storyId
@@ -464,15 +740,30 @@ service cloud.firestore {
         && isValidId(data.ownerUid)
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
-        && data.description is string && data.description.size() <= 1200
-        && data.mediaType is string && data.mediaType.size() <= 16 && data.mediaType in ['audio', 'video']
+        && data.description is string && data.description.size() <= 5000
+        && (!('itemKind' in data.keys()) || (data.itemKind is string && data.itemKind.size() <= 16 && data.itemKind in ['story', 'photo', 'voice_note', 'video']))
+        && data.mediaType is string && data.mediaType.size() <= 16 && data.mediaType in ['text', 'audio', 'photo', 'video']
         && data.contentType is string && data.contentType.size() >= 1 && data.contentType.size() <= 80
-        && data.fileSize is int && data.fileSize >= 1 && data.fileSize <= 52428800
-        && data.storagePath is string
-        && data.storagePath.size() >= 3
-        && data.storagePath.size() <= 256
-        && data.storagePath.matches('^[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+$')
-        && data.storagePath.split('/')[0] == data.ownerUid
+        && (!('personNumericId' in data.keys()) || (data.personNumericId is int && data.personNumericId >= 0))
+        && (!('personName' in data.keys()) || (data.personName is string && data.personName.size() <= 120))
+        && (!('language' in data.keys()) || (data.language is string && data.language.size() <= 60))
+        && (
+          (
+            data.mediaType == 'text'
+            && data.fileSize is int
+            && data.fileSize == 0
+            && data.storagePath == ''
+          )
+          || (
+            data.mediaType in ['audio', 'photo', 'video']
+            && data.fileSize is int && data.fileSize >= 1 && data.fileSize <= 52428800
+            && data.storagePath is string
+            && data.storagePath.size() >= 3
+            && data.storagePath.size() <= 256
+            && data.storagePath.matches('^[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+$')
+            && data.storagePath.split('/')[0] == data.ownerUid
+          )
+        )
         && data.visibility is string && data.visibility.size() <= 16 && data.visibility == 'family'
         && data.allowedUids is list
         && data.allowedUids.size() >= 1
@@ -569,8 +860,9 @@ service cloud.firestore {
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'firstName', 'lastName', 'otherNames', 'gender',
-              'bio', 'currentResidenceSummary', 'originSummary', 'visibility',
-              'onboardingCompleted', 'alertsEnabled', 'activityReadAt', 'role', 'updatedAt'
+              'bio', 'currentResidenceSummary', 'originSummary', 'avatarUrl',
+              'avatarStyle', 'visibility', 'onboardingCompleted', 'alertsEnabled',
+              'activityReadAt', 'role', 'updatedAt'
             ])
           )
           ||
@@ -682,8 +974,9 @@ service cloud.firestore {
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'firstName', 'lastName', 'otherNames', 'gender', 'isLiving',
                 'birthDate', 'deathDate', 'relationshipType', 'inverseRelationshipType',
-                'notes', 'visibility', 'originPlaceName', 'originPlaceCountry',
-                'pendingInviteId', 'updatedAt'
+                'anchorPersonNumericId', 'anchorRelationshipType', 'coAnchorPersonNumericId',
+                'relationshipConfidence', 'notes', 'visibility', 'originPlaceName',
+                'originPlaceCountry', 'pendingInviteId', 'updatedAt'
               ])
               && (
                 existing().linkedUid == ''
@@ -734,7 +1027,15 @@ service cloud.firestore {
         allow create: if isValidId(uid) && isValidId(storyId)
           && isOwner(uid)
           && isValidFamilyStoryRecord(incoming(), uid, storyId)
+          && ('itemKind' in incoming().keys())
+          && ('personNumericId' in incoming().keys())
+          && ('personName' in incoming().keys())
+          && ('language' in incoming().keys())
           && ('storagePath' in incoming().keys())
+          && (
+            incoming().mediaType == 'text'
+            || (incoming().fileSize >= 1 && incoming().storagePath != '')
+          )
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/users/$(uid))
           && (
@@ -749,7 +1050,9 @@ service cloud.firestore {
           && incoming().ownerUid == existing().ownerUid
           && (!('storagePath' in existing().keys()) || incoming().storagePath == existing().storagePath)
           && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['visibility'])
+          && incoming().diff(existing()).changedKeys().hasOnly(['visibility'])
+          && incoming().diff(existing()).addedKeys().size() == 0
+          && incoming().diff(existing()).removedKeys().size() == 0
           && exists(/databases/$(database)/documents/users/$(uid))
           && (
             (
@@ -759,7 +1062,7 @@ service cloud.firestore {
             || (
               incoming().visibility == 'family'
               && (
-                !('storagePath' in existing().keys())
+                (!('storagePath' in existing().keys()) && existing().mediaType != 'text')
                 || getAfter(/databases/$(database)/documents/sharedFamilyStories/$(storyId)).data.ownerUid == uid
               )
             )
@@ -838,77 +1141,235 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'firstName', 'lastName', 'otherNames', 'gender',
           'originSummary', 'currentResidenceSummary', 'placeOfOriginName',
-          'placeOfOriginCountry', 'sharedPlacesCount', 'visibility', 'updatedAt'
+          'placeOfOriginCountry', 'sharedPlacesCount', 'avatarUrl',
+          'avatarStyle', 'visibility', 'updatedAt'
         ]);
       allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
     }
 
     // ---------------------------------------------------------
-    // Family Invitations (Verified-Email Claim & Terminal Lock)
+    // Family Invitations (Email & Link-Share + Branch Permissions)
     // ---------------------------------------------------------
+    function isAuthorizedInvitationRecipient(inv, inviteId) {
+      return isVerifiedUser()
+        && inv.inviterUid != request.auth.uid
+        && (
+          (inv.inviteeEmail is string && inv.inviteeEmail != '' && request.auth.token.email is string && inv.inviteeEmail.lower() == request.auth.token.email.lower())
+          || (('shareMode' in inv.keys()) && inv.shareMode == 'link' && inviteId == ('inv_' + inv.inviteCodeHash))
+        );
+    }
+
     match /familyInvitations/{inviteId} {
       allow get: if isValidId(inviteId) && (
         isAdmin()
-        || (isVerifiedUser() && (
-          existing().inviterUid == request.auth.uid
-          || (request.auth.token.email is string && existing().inviteeEmail == request.auth.token.email.lower())
-        ))
+        || (
+          isVerifiedUser()
+          && (
+            (resource == null && inviteId.matches('^inv_[a-f0-9]{64}$'))
+            || (
+              resource != null
+              && (
+                existing().inviterUid == request.auth.uid
+                || (('acceptedByUid' in existing().keys()) && existing().acceptedByUid == request.auth.uid)
+                || (('declinedByUid' in existing().keys()) && existing().declinedByUid == request.auth.uid)
+                || isAuthorizedInvitationRecipient(existing(), inviteId)
+              )
+            )
+          )
+        )
       );
       allow list: if isBootstrapAdmin()
         || (isVerifiedUser() && existing().inviterUid == request.auth.uid)
-        || (isVerifiedUser() && request.auth.token.email is string && existing().inviteeEmail == request.auth.token.email.lower());
+        || (isVerifiedUser() && ('acceptedByUid' in existing().keys()) && existing().acceptedByUid == request.auth.uid)
+        || (isVerifiedUser() && ('declinedByUid' in existing().keys()) && existing().declinedByUid == request.auth.uid)
+        || (isVerifiedUser() && existing().inviteeEmail is string && existing().inviteeEmail != '' && request.auth.token.email is string && existing().inviteeEmail.lower() == request.auth.token.email.lower());
       allow create: if isValidId(inviteId)
         && isVerifiedUser()
         && isValidFamilyInvitation(incoming(), inviteId)
+        && ('shareMode' in incoming().keys())
+        && ('branchId' in incoming().keys())
+        && ('branchScope' in incoming().keys())
+        && ('branchRootPersonId' in incoming().keys())
+        && ('branchLabel' in incoming().keys())
+        && ('permissionLevel' in incoming().keys())
+        && ('declinedByUid' in incoming().keys())
         && incoming().inviterUid == request.auth.uid
         && incoming().status == 'pending'
         && incoming().acceptedByUid == ''
+        && incoming().declinedByUid == ''
         && !('acceptedAt' in incoming().keys())
+        && !('declinedAt' in incoming().keys())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid)/familyMembers/$(incoming().memberId))
-        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/familyMembers/$(incoming().memberId)).data.pendingInviteId == inviteId;
+        && (
+          (incoming().memberId == 'branch_invite' && incoming().memberNumericId == 0)
+          || (
+            incoming().memberNumericId >= 1
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid)/familyMembers/$(incoming().memberId))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/familyMembers/$(incoming().memberId)).data.pendingInviteId == inviteId
+          )
+        );
       allow update: if isValidId(inviteId)
         && isValidFamilyInvitation(incoming(), inviteId)
-        && incoming().id == existing().id
-        && incoming().numericId == existing().numericId
+        && (!('id' in existing().keys()) || !(existing().id is string) || existing().id != inviteId || incoming().id == existing().id)
+        && (!('numericId' in existing().keys()) || !(existing().numericId is int) || existing().numericId < 1 || incoming().numericId == existing().numericId)
         && incoming().inviterUid == existing().inviterUid
-        && incoming().memberId == existing().memberId
-        && incoming().memberNumericId == existing().memberNumericId
-        && incoming().inviteeEmail == existing().inviteeEmail
-        && incoming().inviteCodeHash == existing().inviteCodeHash
-        && incoming().createdAt == existing().createdAt
+        && (!('inviterName' in existing().keys()) || !(existing().inviterName is string && existing().inviterName.size() >= 1 && existing().inviterName.size() <= 120) || incoming().inviterName == existing().inviterName)
+        && (!('memberId' in existing().keys()) || !isValidId(existing().memberId) || incoming().memberId == existing().memberId)
+        && (!('memberNumericId' in existing().keys()) || !(existing().memberNumericId is int) || existing().memberNumericId < 0 || incoming().memberNumericId == existing().memberNumericId)
+        && (!('personName' in existing().keys()) || !(existing().personName is string && existing().personName.size() >= 1 && existing().personName.size() <= 160) || incoming().personName == existing().personName)
+        && (!('inviterFirstName' in existing().keys()) || !(existing().inviterFirstName is string && existing().inviterFirstName.size() >= 1 && existing().inviterFirstName.size() <= 80) || incoming().inviterFirstName == existing().inviterFirstName)
+        && (!('inviterLastName' in existing().keys()) || !(existing().inviterLastName is string && existing().inviterLastName.size() <= 80) || incoming().inviterLastName == existing().inviterLastName)
+        && (!('inviterGender' in existing().keys()) || !isValidGender(existing().inviterGender) || incoming().inviterGender == existing().inviterGender)
+        && (!('inviterFamilyCount' in existing().keys()) || !(existing().inviterFamilyCount is int) || existing().inviterFamilyCount < 0 || existing().inviterFamilyCount > 5000 || incoming().inviterFamilyCount == existing().inviterFamilyCount)
+        && (!('inviteeEmail' in existing().keys()) || !(existing().inviteeEmail is string) || (existing().inviteeEmail != '' && !isValidEmail(existing().inviteeEmail)) || incoming().inviteeEmail == existing().inviteeEmail)
+        && (!('inviteCodeHash' in existing().keys()) || !(existing().inviteCodeHash is string && existing().inviteCodeHash.size() == 64 && existing().inviteCodeHash.matches('^[a-f0-9]{64}$')) || incoming().inviteCodeHash == existing().inviteCodeHash)
+        && (!('shareMode' in existing().keys()) || !(existing().shareMode is string && existing().shareMode in ['email', 'link']) || (existing().shareMode == 'email' && (!('inviteeEmail' in existing().keys()) || !(existing().inviteeEmail is string) || !isValidEmail(existing().inviteeEmail))) || incoming().shareMode == existing().shareMode)
+        && (!('branchId' in existing().keys()) || !(isValidId(existing().branchId) && existing().branchId.size() <= 48) || incoming().branchId == existing().branchId)
+        && (!('branchScope' in existing().keys()) || !isValidBranchScope(existing().branchScope) || incoming().branchScope == existing().branchScope)
+        && (!('branchRootPersonId' in existing().keys()) || !(existing().branchRootPersonId is int) || existing().branchRootPersonId < 0 || incoming().branchRootPersonId == existing().branchRootPersonId)
+        && (!('branchLabel' in existing().keys()) || !(existing().branchLabel is string && existing().branchLabel.size() <= 120) || incoming().branchLabel == existing().branchLabel)
+        && (!('permissionLevel' in existing().keys()) || !isValidPermissionLevel(existing().permissionLevel) || incoming().permissionLevel == existing().permissionLevel)
+        && (!('relationshipType' in existing().keys()) || !isValidRelationshipType(existing().relationshipType) || incoming().relationshipType == existing().relationshipType)
+        && (!('gender' in existing().keys()) || !isValidGender(existing().gender) || incoming().gender == existing().gender)
+        && (!('expiresAt' in existing().keys()) || !(existing().expiresAt is timestamp) || incoming().expiresAt == existing().expiresAt)
+        && (!('createdAt' in existing().keys()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
         && (
-          // Admin override
           isAdmin()
           ||
-          // Terminal State Lock: Non-admins cannot update once status leaves 'pending'
           (
             existing().status == 'pending'
             && (
-              // Tier 1 (Inviter): Revoke or mark expired
+              // Tier 1 (Inviter): Revoke or mark expired (also permits cleaning null/invalid/unknown legacy fields)
               (
                 isVerifiedUser()
                 && existing().inviterUid == request.auth.uid
                 && incoming().status in ['revoked', 'expired']
                 && incoming().acceptedByUid == ''
+                && (!('declinedByUid' in incoming().keys()) || incoming().declinedByUid == '')
                 && !('acceptedAt' in incoming().keys())
-                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                && !('declinedAt' in incoming().keys())
+                && incoming().diff(existing()).addedKeys().hasOnly([
+                  'status', 'updatedAt', 'acceptedByUid', 'declinedByUid',
+                  'id', 'numericId', 'memberId', 'memberNumericId',
+                  'personName', 'inviterName', 'inviterFirstName',
+                  'inviterLastName', 'inviterGender', 'inviterFamilyCount',
+                  'inviteeEmail', 'inviteCodeHash', 'shareMode', 'branchId',
+                  'branchScope', 'branchRootPersonId', 'branchLabel',
+                  'permissionLevel', 'relationshipType', 'gender',
+                  'expiresAt', 'createdAt'
+                ])
+                && incoming().diff(existing()).changedKeys().hasOnly([
+                  'status', 'updatedAt', 'acceptedByUid', 'declinedByUid',
+                  'id', 'numericId', 'memberId', 'memberNumericId',
+                  'personName', 'inviterName', 'inviterFirstName',
+                  'inviterLastName', 'inviterGender', 'inviterFamilyCount',
+                  'inviteeEmail', 'inviteCodeHash', 'shareMode', 'branchId',
+                  'branchScope', 'branchRootPersonId', 'branchLabel',
+                  'permissionLevel', 'relationshipType', 'gender',
+                  'expiresAt', 'createdAt'
+                ])
+                && !incoming().diff(existing()).removedKeys().hasAny([
+                  'id', 'numericId', 'inviterUid', 'inviterName',
+                  'inviterFirstName', 'inviterLastName', 'inviterGender',
+                  'memberId', 'memberNumericId', 'personName',
+                  'inviteeEmail', 'inviteCodeHash', 'shareMode', 'branchId',
+                  'branchScope', 'branchRootPersonId', 'branchLabel',
+                  'permissionLevel', 'relationshipType', 'gender',
+                  'inviterFamilyCount', 'status', 'acceptedByUid',
+                  'declinedByUid', 'expiresAt', 'createdAt', 'updatedAt'
+                ])
               )
               ||
-              // Tier 2 (Verified Invitee): Accept & atomically link inviter's familyMember doc
+              // Tier 2a (Verified Recipient): Accept & atomically grant branch permission + link member
               (
-                isVerifiedUser()
-                && request.auth.token.email is string
-                && existing().inviteeEmail == request.auth.token.email.lower()
+                isAuthorizedInvitationRecipient(existing(), inviteId)
                 && existing().expiresAt > request.time
                 && incoming().status == 'accepted'
                 && incoming().acceptedByUid == request.auth.uid
                 && incoming().acceptedAt == request.time
-                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'acceptedAt', 'updatedAt'])
-                && getAfter(/databases/$(database)/documents/users/$(existing().inviterUid)/familyMembers/$(existing().memberId)).data.linkedUid == request.auth.uid
+                && (!('declinedByUid' in incoming().keys()) || incoming().declinedByUid == '')
+                && !('declinedAt' in incoming().keys())
+                && incoming().diff(existing()).addedKeys().hasOnly([
+                  'status', 'acceptedByUid', 'acceptedAt', 'updatedAt',
+                  'declinedByUid', 'id', 'numericId', 'memberId',
+                  'memberNumericId', 'personName', 'inviterName',
+                  'inviterFirstName', 'inviterLastName', 'inviterGender',
+                  'inviterFamilyCount', 'inviteeEmail', 'inviteCodeHash',
+                  'shareMode', 'branchId', 'branchScope', 'branchRootPersonId',
+                  'branchLabel', 'permissionLevel', 'relationshipType',
+                  'gender', 'expiresAt', 'createdAt'
+                ])
+                && incoming().diff(existing()).changedKeys().hasOnly([
+                  'status', 'acceptedByUid', 'acceptedAt', 'updatedAt',
+                  'declinedByUid', 'id', 'numericId', 'memberId',
+                  'memberNumericId', 'personName', 'inviterName',
+                  'inviterFirstName', 'inviterLastName', 'inviterGender',
+                  'inviterFamilyCount', 'inviteeEmail', 'inviteCodeHash',
+                  'shareMode', 'branchId', 'branchScope', 'branchRootPersonId',
+                  'branchLabel', 'permissionLevel', 'relationshipType',
+                  'gender', 'expiresAt', 'createdAt'
+                ])
+                && !incoming().diff(existing()).removedKeys().hasAny([
+                  'id', 'numericId', 'inviterUid', 'inviterName',
+                  'inviterFirstName', 'inviterLastName', 'inviterGender',
+                  'memberId', 'memberNumericId', 'personName',
+                  'inviteeEmail', 'inviteCodeHash', 'shareMode', 'branchId',
+                  'branchScope', 'branchRootPersonId', 'branchLabel',
+                  'permissionLevel', 'relationshipType', 'gender',
+                  'inviterFamilyCount', 'status', 'acceptedByUid',
+                  'declinedByUid', 'expiresAt', 'createdAt', 'updatedAt'
+                ])
+                && (
+                  incoming().memberId == 'branch_invite'
+                  || getAfter(/databases/$(database)/documents/users/$(existing().inviterUid)/familyMembers/$(incoming().memberId)).data.linkedUid == request.auth.uid
+                )
+                && (
+                  !('branchId' in incoming().keys())
+                  || getAfter(/databases/$(database)/documents/branchPermissions/$(existing().inviterUid + '__' + incoming().branchId + '__' + request.auth.uid)).data.status == 'active'
+                )
+              )
+              ||
+              // Tier 2b (Verified Recipient): Decline pending invitation
+              (
+                isAuthorizedInvitationRecipient(existing(), inviteId)
+                && incoming().status == 'declined'
+                && incoming().acceptedByUid == ''
+                && incoming().declinedByUid == request.auth.uid
+                && incoming().declinedAt == request.time
+                && !('acceptedAt' in incoming().keys())
+                && incoming().diff(existing()).addedKeys().hasOnly([
+                  'status', 'declinedByUid', 'declinedAt', 'updatedAt',
+                  'acceptedByUid', 'id', 'numericId', 'memberId',
+                  'memberNumericId', 'personName', 'inviterName',
+                  'inviterFirstName', 'inviterLastName', 'inviterGender',
+                  'inviterFamilyCount', 'inviteeEmail', 'inviteCodeHash',
+                  'shareMode', 'branchId', 'branchScope', 'branchRootPersonId',
+                  'branchLabel', 'permissionLevel', 'relationshipType',
+                  'gender', 'expiresAt', 'createdAt'
+                ])
+                && incoming().diff(existing()).changedKeys().hasOnly([
+                  'status', 'declinedByUid', 'declinedAt', 'updatedAt',
+                  'acceptedByUid', 'id', 'numericId', 'memberId',
+                  'memberNumericId', 'personName', 'inviterName',
+                  'inviterFirstName', 'inviterLastName', 'inviterGender',
+                  'inviterFamilyCount', 'inviteeEmail', 'inviteCodeHash',
+                  'shareMode', 'branchId', 'branchScope', 'branchRootPersonId',
+                  'branchLabel', 'permissionLevel', 'relationshipType',
+                  'gender', 'expiresAt', 'createdAt'
+                ])
+                && !incoming().diff(existing()).removedKeys().hasAny([
+                  'id', 'numericId', 'inviterUid', 'inviterName',
+                  'inviterFirstName', 'inviterLastName', 'inviterGender',
+                  'memberId', 'memberNumericId', 'personName',
+                  'inviteeEmail', 'inviteCodeHash', 'shareMode', 'branchId',
+                  'branchScope', 'branchRootPersonId', 'branchLabel',
+                  'permissionLevel', 'relationshipType', 'gender',
+                  'inviterFamilyCount', 'status', 'acceptedByUid',
+                  'declinedByUid', 'expiresAt', 'createdAt', 'updatedAt'
+                ])
               )
             )
           )
@@ -917,6 +1378,283 @@ service cloud.firestore {
         isAdmin()
         || (isVerifiedUser() && existing().inviterUid == request.auth.uid)
       );
+    }
+
+    // ---------------------------------------------------------
+    // Branch Permissions (Single-Owner, Changeable & Revocable)
+    // ---------------------------------------------------------
+    match /branchPermissions/{permissionId} {
+      allow get: if isValidId(permissionId) && (
+        isAdmin()
+        || (
+          isVerifiedUser()
+          && (
+            (
+              resource == null
+              && permissionId.split('__').size() == 3
+              && (
+                permissionId.split('__')[0] == request.auth.uid
+                || permissionId.split('__')[2] == request.auth.uid
+              )
+            )
+            || (
+              resource != null
+              && (existing().ownerUid == request.auth.uid || existing().granteeUid == request.auth.uid)
+            )
+          )
+        )
+      );
+      allow list: if isBootstrapAdmin()
+        || (isVerifiedUser() && (existing().ownerUid == request.auth.uid || existing().granteeUid == request.auth.uid));
+      allow create: if isValidId(permissionId)
+        && isVerifiedUser()
+        && isValidBranchPermission(incoming(), permissionId)
+        && permissionId == (incoming().ownerUid + '__' + incoming().branchId + '__' + incoming().granteeUid)
+        && incoming().granteeUid == request.auth.uid
+        && incoming().status == 'active'
+        && !('revokedAt' in incoming().keys())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.status == 'accepted'
+        && getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.acceptedByUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.inviterUid == incoming().ownerUid
+        && getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.branchId == incoming().branchId
+        && getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.permissionLevel == incoming().permissionLevel
+        && (request.auth.uid in getAfter(/databases/$(database)/documents/sharedBranches/$(incoming().ownerUid + '__' + incoming().branchId)).data.viewerUids);
+      allow update: if isValidId(permissionId)
+        && isVerifiedUser()
+        && isValidBranchPermission(incoming(), permissionId)
+        && incoming().id == existing().id
+        && incoming().numericId == existing().numericId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().granteeUid == existing().granteeUid
+        && incoming().branchId == existing().branchId
+        && incoming().branchScope == existing().branchScope
+        && incoming().branchRootPersonId == existing().branchRootPersonId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          ||
+          // Branch Owner: change permission level (view/add/edit) or revoke at any time
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().invitationId == existing().invitationId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'permissionLevel', 'status', 'revokedAt', 'updatedAt', 'branchLabel', 'ownerName', 'granteeName'
+            ])
+            && (
+              (
+                incoming().status == 'revoked'
+                && incoming().revokedAt == request.time
+                && !(existing().granteeUid in getAfter(/databases/$(database)/documents/sharedBranches/$(existing().ownerUid + '__' + existing().branchId)).data.viewerUids)
+              )
+              || (
+                incoming().status == 'active'
+                && !('revokedAt' in incoming().keys())
+                && (existing().granteeUid in getAfter(/databases/$(database)/documents/sharedBranches/$(existing().ownerUid + '__' + existing().branchId)).data.viewerUids)
+              )
+            )
+          )
+          ||
+          // Grantee: activate or refresh permission by accepting a new invitation
+          (
+            existing().granteeUid == request.auth.uid
+            && existing().status in ['revoked', 'active']
+            && incoming().status == 'active'
+            && !('revokedAt' in incoming().keys())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerName', 'granteeName', 'branchLabel', 'permissionLevel',
+              'status', 'invitationId', 'revokedAt', 'updatedAt'
+            ])
+            && getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.status == 'accepted'
+            && getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.acceptedByUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.inviterUid == existing().ownerUid
+            && getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.branchId == existing().branchId
+            && getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.permissionLevel == incoming().permissionLevel
+            && (request.auth.uid in getAfter(/databases/$(database)/documents/sharedBranches/$(existing().ownerUid + '__' + existing().branchId)).data.viewerUids)
+          )
+        );
+      allow delete: if isValidId(permissionId) && (
+        isAdmin()
+        || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
+      );
+    }
+
+    // ---------------------------------------------------------
+    // Shared Branches & Members (Single Owner + Permissioned Access)
+    // ---------------------------------------------------------
+    match /sharedBranches/{branchKey} {
+      allow get: if isValidId(branchKey) && (
+        isAdmin()
+        || (
+          isVerifiedUser()
+          && (
+            (
+              resource == null
+              && branchKey.size() > request.auth.uid.size() + 2
+              && branchKey.split('__')[0] == request.auth.uid
+            )
+            || (
+              resource != null
+              && (existing().ownerUid == request.auth.uid || (request.auth.uid in existing().viewerUids))
+            )
+          )
+        )
+      );
+      allow list: if isBootstrapAdmin()
+        || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
+        || (isVerifiedUser() && (request.auth.uid in existing().viewerUids));
+      allow create: if isValidId(branchKey)
+        && isVerifiedUser()
+        && isValidSharedBranch(incoming(), branchKey)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().viewerUids.size() == 0
+        && incoming().contributorUids.size() == 0
+        && incoming().editorUids.size() == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+      allow update: if isValidId(branchKey)
+        && isVerifiedUser()
+        && isValidSharedBranch(incoming(), branchKey)
+        && incoming().id == existing().id
+        && incoming().numericId == existing().numericId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().branchId == existing().branchId
+        && incoming().branchScope == existing().branchScope
+        && incoming().branchRootPersonId == existing().branchRootPersonId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          ||
+          // Owner: sync branch access lists or label
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerName', 'branchLabel', 'viewerUids', 'contributorUids', 'editorUids', 'updatedAt'
+            ])
+          )
+          ||
+          // Invitee: add self to permission lists atomically with activating branchPermission
+          (
+            existing().ownerUid != request.auth.uid
+            && incoming().ownerName == existing().ownerName
+            && incoming().branchLabel == existing().branchLabel
+            && incoming().diff(existing()).affectedKeys().hasOnly(['viewerUids', 'contributorUids', 'editorUids', 'updatedAt'])
+            && incoming().viewerUids.hasAll(existing().viewerUids)
+            && (request.auth.uid in incoming().viewerUids)
+            && getAfter(/databases/$(database)/documents/branchPermissions/$(existing().ownerUid + '__' + existing().branchId + '__' + request.auth.uid)).data.status == 'active'
+            && (
+              (
+                getAfter(/databases/$(database)/documents/branchPermissions/$(existing().ownerUid + '__' + existing().branchId + '__' + request.auth.uid)).data.permissionLevel == 'view'
+                && !(request.auth.uid in incoming().contributorUids)
+                && !(request.auth.uid in incoming().editorUids)
+              )
+              || (
+                getAfter(/databases/$(database)/documents/branchPermissions/$(existing().ownerUid + '__' + existing().branchId + '__' + request.auth.uid)).data.permissionLevel == 'add'
+                && (request.auth.uid in incoming().contributorUids)
+                && !(request.auth.uid in incoming().editorUids)
+              )
+              || (
+                getAfter(/databases/$(database)/documents/branchPermissions/$(existing().ownerUid + '__' + existing().branchId + '__' + request.auth.uid)).data.permissionLevel == 'edit'
+                && (request.auth.uid in incoming().contributorUids)
+                && (request.auth.uid in incoming().editorUids)
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(branchKey) && (
+        isAdmin()
+        || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
+      );
+
+      match /members/{memberId} {
+        allow get: if isValidId(branchKey) && isValidId(memberId)
+          && (isAdmin() || isSharedBranchViewer(branchKey));
+        allow list: if isBootstrapAdmin() || isSharedBranchViewer(branchKey);
+        allow create: if isValidId(branchKey) && isValidId(memberId)
+          && isVerifiedUser()
+          && isValidSharedBranchMember(incoming(), branchKey, memberId)
+          && existsAfter(/databases/$(database)/documents/sharedBranches/$(branchKey))
+          && incoming().ownerUid == getAfter(/databases/$(database)/documents/sharedBranches/$(branchKey)).data.ownerUid
+          && incoming().createdByUid == request.auth.uid
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isSharedBranchContributorAfter(branchKey);
+        allow update: if isValidId(branchKey) && isValidId(memberId)
+          && isVerifiedUser()
+          && isValidSharedBranchMember(incoming(), branchKey, memberId)
+          && incoming().id == existing().id
+          && incoming().numericId == existing().numericId
+          && incoming().branchKey == existing().branchKey
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().sourceMemberId == existing().sourceMemberId
+          && incoming().sourceMemberNumericId == existing().sourceMemberNumericId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdByName == existing().createdByName
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && isSharedBranchEditor(branchKey)
+          && (
+            existing().ownerUid == request.auth.uid
+            || (
+              incoming().linkedUid == existing().linkedUid
+              && (
+                existing().linkedUid == ''
+                || !incoming().diff(existing()).affectedKeys().hasAny([
+                  'firstName', 'lastName', 'gender', 'isLiving',
+                  'birthDate', 'deathDate', 'originPlaceName', 'originPlaceCountry'
+                ])
+              )
+            )
+          );
+        allow delete: if isValidId(branchKey) && isValidId(memberId) && (
+          isAdmin() || isSharedBranchOwner(branchKey)
+        );
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Branch Sharing & Permission Audit Trail (Owner-Visible, Immutable)
+    // ---------------------------------------------------------
+    match /branchAuditLogs/{logId} {
+      allow get: if isValidId(logId) && (
+        isAdmin()
+        || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isBootstrapAdmin()
+        || (isVerifiedUser() && existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && isValidBranchAuditLog(incoming(), logId)
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          incoming().ownerUid == request.auth.uid
+          || (
+            incoming().invitationId != ''
+            && getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.inviterUid == incoming().ownerUid
+            && (
+              getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.acceptedByUid == request.auth.uid
+              || (
+                ('declinedByUid' in getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.keys())
+                && getAfter(/databases/$(database)/documents/familyInvitations/$(incoming().invitationId)).data.declinedByUid == request.auth.uid
+              )
+            )
+          )
+          || (
+            incoming().permissionId != ''
+            && exists(/databases/$(database)/documents/branchPermissions/$(incoming().permissionId))
+            && get(/databases/$(database)/documents/branchPermissions/$(incoming().permissionId)).data.ownerUid == incoming().ownerUid
+            && get(/databases/$(database)/documents/branchPermissions/$(incoming().permissionId)).data.granteeUid == request.auth.uid
+            && get(/databases/$(database)/documents/branchPermissions/$(incoming().permissionId)).data.status == 'active'
+          )
+        );
+      allow update, delete: if false;
     }
 
     // ---------------------------------------------------------

@@ -70,6 +70,39 @@
           "description": "Personal origin summary",
           "maxLength": 200
         },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Optional profile image URL or authenticated avatar path",
+          "maxLength": 500
+        },
+        "avatarStyle": {
+          "type": "object",
+          "description": "Optional structured avatar theme configuration",
+          "properties": {
+            "mode": { "type": "string", "enum": ["initials", "illustrated", "photo"], "maxLength": 16 },
+            "character": {
+              "type": "string",
+              "enum": ["explorer", "storyteller", "gardener", "stargazer", "architect", "musician", "voyager", "elder", "scholar", "artisan", "phoenix", "baobab"],
+              "maxLength": 24
+            },
+            "backdrop": {
+              "type": "string",
+              "enum": ["ocean", "sunrise", "terracotta", "emerald", "lavender", "gold", "midnight", "coral"],
+              "maxLength": 24
+            },
+            "frame": {
+              "type": "string",
+              "enum": ["none", "halo", "gold_laurel", "starburst", "mosaic", "heritage_ribbon"],
+              "maxLength": 24
+            },
+            "flair": {
+              "type": "string",
+              "enum": ["none", "sparkle", "compass", "heart", "leaf", "sun", "music", "crown"],
+              "maxLength": 24
+            }
+          },
+          "required": ["mode", "character", "backdrop", "frame", "flair"]
+        },
         "visibility": {
           "type": "string",
           "description": "Profile visibility level",
@@ -189,6 +222,37 @@
         },
         "sharedPlacesCount": {
           "type": "integer"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "avatarStyle": {
+          "type": "object",
+          "properties": {
+            "mode": { "type": "string", "enum": ["initials", "illustrated", "photo"], "maxLength": 16 },
+            "character": {
+              "type": "string",
+              "enum": ["explorer", "storyteller", "gardener", "stargazer", "architect", "musician", "voyager", "elder", "scholar", "artisan", "phoenix", "baobab"],
+              "maxLength": 24
+            },
+            "backdrop": {
+              "type": "string",
+              "enum": ["ocean", "sunrise", "terracotta", "emerald", "lavender", "gold", "midnight", "coral"],
+              "maxLength": 24
+            },
+            "frame": {
+              "type": "string",
+              "enum": ["none", "halo", "gold_laurel", "starburst", "mosaic", "heritage_ribbon"],
+              "maxLength": 24
+            },
+            "flair": {
+              "type": "string",
+              "enum": ["none", "sparkle", "compass", "heart", "leaf", "sun", "music", "crown"],
+              "maxLength": 24
+            }
+          },
+          "required": ["mode", "character", "backdrop", "frame", "flair"]
         },
         "visibility": {
           "type": "string",
@@ -522,6 +586,35 @@
           ],
           "maxLength": 24
         },
+        "anchorPersonNumericId": {
+          "type": "integer",
+          "description": "Optional numericId of the relative in this tree that this person is anchored to (0 or omitted means You)."
+        },
+        "anchorRelationshipType": {
+          "type": "string",
+          "enum": [
+            "parent",
+            "child",
+            "spouse",
+            "sibling",
+            "grandparent",
+            "grandchild",
+            "relative",
+            "other"
+          ],
+          "maxLength": 24,
+          "description": "Relationship of this person to anchorPersonNumericId."
+        },
+        "coAnchorPersonNumericId": {
+          "type": "integer",
+          "description": "Optional numericId of the second parent when anchored as a child (0 or omitted means no linked second parent)."
+        },
+        "relationshipConfidence": {
+          "type": "string",
+          "enum": ["confirmed", "unconfirmed"],
+          "maxLength": 16,
+          "description": "Whether the relationship link is confirmed or unconfirmed."
+        },
         "notes": {
           "type": "string",
           "maxLength": 600
@@ -624,10 +717,35 @@
         },
         "inviteeEmail": {
           "type": "string",
-          "format": "email",
-          "minLength": 3,
-          "maxLength": 254,
-          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+          "maxLength": 254
+        },
+        "shareMode": {
+          "type": "string",
+          "enum": ["email", "link"],
+          "maxLength": 16
+        },
+        "branchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "branchScope": {
+          "type": "string",
+          "enum": ["all", "ancestors", "descendants", "siblings", "spouse_children", "person"],
+          "maxLength": 24
+        },
+        "branchRootPersonId": {
+          "type": "integer"
+        },
+        "branchLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "permissionLevel": {
+          "type": "string",
+          "enum": ["view", "add", "edit"],
+          "maxLength": 16
         },
         "inviteCodeHash": {
           "type": "string",
@@ -659,10 +777,14 @@
         },
         "status": {
           "type": "string",
-          "enum": ["pending", "accepted", "expired", "revoked"],
+          "enum": ["pending", "accepted", "declined", "expired", "revoked"],
           "maxLength": 16
         },
         "acceptedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "declinedByUid": {
           "type": "string",
           "maxLength": 128
         },
@@ -671,6 +793,10 @@
           "format": "date-time"
         },
         "acceptedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "declinedAt": {
           "type": "string",
           "format": "date-time"
         },
@@ -695,15 +821,160 @@
         "memberNumericId",
         "personName",
         "inviteeEmail",
+        "shareMode",
+        "branchId",
+        "branchScope",
+        "branchRootPersonId",
+        "branchLabel",
+        "permissionLevel",
         "inviteCodeHash",
         "relationshipType",
         "gender",
         "inviterFamilyCount",
         "status",
         "acceptedByUid",
+        "declinedByUid",
         "expiresAt",
         "createdAt",
         "updatedAt"
+      ]
+    },
+    "BranchPermission": {
+      "title": "BranchPermission",
+      "description": "Explicit per-branch permission (view, add, edit) granted by a single branch owner to a verified relative.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "granteeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "granteeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchScope": { "type": "string", "enum": ["all", "ancestors", "descendants", "siblings", "spouse_children", "person"], "maxLength": 24 },
+        "branchRootPersonId": { "type": "integer" },
+        "branchLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "permissionLevel": { "type": "string", "enum": ["view", "add", "edit"], "maxLength": 16 },
+        "status": { "type": "string", "enum": ["active", "revoked"], "maxLength": 16 },
+        "invitationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "ownerUid", "ownerName", "granteeUid", "granteeName",
+        "branchId", "branchScope", "branchRootPersonId", "branchLabel",
+        "permissionLevel", "status", "invitationId", "createdAt", "updatedAt"
+      ]
+    },
+    "SharedBranch": {
+      "title": "SharedBranch",
+      "description": "Single-owner family branch projection shared strictly with accepted permission holders.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchScope": { "type": "string", "enum": ["all", "ancestors", "descendants", "siblings", "spouse_children", "person"], "maxLength": 24 },
+        "branchRootPersonId": { "type": "integer" },
+        "branchLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "viewerUids": { "type": "array", "description": "Active grantee UIDs with view, add, or edit access (max 50)." },
+        "contributorUids": { "type": "array", "description": "Active grantee UIDs with add or edit access (max 50)." },
+        "editorUids": { "type": "array", "description": "Active grantee UIDs with edit access (max 50)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "ownerUid", "ownerName", "branchId", "branchScope",
+        "branchRootPersonId", "branchLabel", "viewerUids", "contributorUids",
+        "editorUids", "createdAt", "updatedAt"
+      ]
+    },
+    "SharedBranchMember": {
+      "title": "SharedBranchMember",
+      "description": "Relative record scoped to a single owner's shared branch.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "branchKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceMemberId": { "type": "string", "maxLength": 128 },
+        "sourceMemberNumericId": { "type": "integer" },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastName": { "type": "string", "maxLength": 80 },
+        "gender": { "type": "string", "enum": ["female", "male", "non_binary", "another", "unspecified"], "maxLength": 20 },
+        "isLiving": { "type": "boolean" },
+        "birthDate": { "type": "string", "maxLength": 32 },
+        "deathDate": { "type": "string", "maxLength": 32 },
+        "relationshipType": { "type": "string", "enum": ["parent", "child", "spouse", "sibling", "grandparent", "grandchild", "relative", "other"], "maxLength": 24 },
+        "relationshipConfidence": { "type": "string", "enum": ["confirmed", "unconfirmed"], "maxLength": 16 },
+        "anchorPersonNumericId": { "type": "integer" },
+        "anchorRelationshipType": { "type": "string", "enum": ["parent", "child", "spouse", "sibling", "grandparent", "grandchild", "relative", "other"], "maxLength": 24 },
+        "coAnchorPersonNumericId": { "type": "integer" },
+        "originPlaceName": { "type": "string", "maxLength": 120 },
+        "originPlaceCountry": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "branchKey", "ownerUid", "sourceMemberId", "sourceMemberNumericId",
+        "linkedUid", "firstName", "lastName", "gender", "isLiving", "relationshipType",
+        "relationshipConfidence", "originPlaceName", "originPlaceCountry", "notes",
+        "createdByUid", "createdByName", "updatedByUid", "updatedByName", "createdAt", "updatedAt"
+      ]
+    },
+    "BranchAuditLog": {
+      "title": "BranchAuditLog",
+      "description": "Immutable sharing and permission audit trail entry visible strictly to the branch owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "action": {
+          "type": "string",
+          "enum": [
+            "INVITE_CREATED",
+            "INVITE_SHARED_LINK",
+            "INVITE_SHARED_SMS",
+            "INVITE_SHARED_WHATSAPP",
+            "INVITE_ACCEPTED",
+            "INVITE_DECLINED",
+            "INVITE_REVOKED",
+            "PERMISSION_CHANGED",
+            "PERMISSION_REVOKED",
+            "BRANCH_MEMBER_ADDED",
+            "BRANCH_MEMBER_EDITED"
+          ],
+          "maxLength": 40
+        },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "branchLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "invitationId": { "type": "string", "maxLength": 128 },
+        "permissionId": { "type": "string", "maxLength": 128 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "targetName": { "type": "string", "maxLength": 120 },
+        "previousPermission": { "type": "string", "enum": ["", "view", "add", "edit"], "maxLength": 16 },
+        "newPermission": { "type": "string", "enum": ["", "view", "add", "edit"], "maxLength": 16 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "ownerUid", "actorUid", "actorName", "action",
+        "branchId", "branchLabel", "invitationId", "permissionId",
+        "targetUid", "targetName", "previousPermission", "newPermission",
+        "summary", "createdAt"
       ]
     },
     "ActivityEvent": {
@@ -772,7 +1043,7 @@
     },
     "FamilyStoryRecord": {
       "title": "FamilyStoryRecord",
-      "description": "Metadata for an audio or video family story.",
+      "description": "Metadata for a family story, photo, voice note, or video connected to a person.",
       "type": "object",
       "properties": {
         "id": {
@@ -802,11 +1073,16 @@
         },
         "description": {
           "type": "string",
-          "maxLength": 1200
+          "maxLength": 5000
+        },
+        "itemKind": {
+          "type": "string",
+          "enum": ["story", "photo", "voice_note", "video"],
+          "maxLength": 16
         },
         "mediaType": {
           "type": "string",
-          "enum": ["audio", "video"],
+          "enum": ["text", "audio", "photo", "video"],
           "maxLength": 16
         },
         "contentType": {
@@ -818,10 +1094,21 @@
         },
         "storagePath": {
           "type": "string",
-          "description": "Private Supabase Storage object key (<ownerUid>/<uuid>)",
-          "minLength": 3,
-          "maxLength": 256,
-          "pattern": "^[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+$"
+          "description": "Private media object key (<ownerUid>/<uuid>), or empty string for text-only stories",
+          "maxLength": 256
+        },
+        "personNumericId": {
+          "type": "integer",
+          "description": "Linked person numeric ID (0 = self/general, >0 = family member)"
+        },
+        "personName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "language": {
+          "type": "string",
+          "description": "Spoken or written language label for the story or voice note",
+          "maxLength": 60
         },
         "visibility": {
           "type": "string",
@@ -849,7 +1136,7 @@
     },
     "SharedFamilyStory": {
       "title": "SharedFamilyStory",
-      "description": "Direct-family shareable story metadata mirrored only while visibility is 'family', gated by bounded allowedUids.",
+      "description": "Direct-family shareable story, photo, voice note, or video metadata mirrored only while visibility is 'family', gated by bounded allowedUids.",
       "type": "object",
       "properties": {
         "id": {
@@ -879,11 +1166,16 @@
         },
         "description": {
           "type": "string",
-          "maxLength": 1200
+          "maxLength": 5000
+        },
+        "itemKind": {
+          "type": "string",
+          "enum": ["story", "photo", "voice_note", "video"],
+          "maxLength": 16
         },
         "mediaType": {
           "type": "string",
-          "enum": ["audio", "video"],
+          "enum": ["text", "audio", "photo", "video"],
           "maxLength": 16
         },
         "contentType": {
@@ -895,9 +1187,18 @@
         },
         "storagePath": {
           "type": "string",
-          "minLength": 3,
-          "maxLength": 256,
-          "pattern": "^[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+$"
+          "maxLength": 256
+        },
+        "personNumericId": {
+          "type": "integer"
+        },
+        "personName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 60
         },
         "visibility": {
           "type": "string",
@@ -1410,7 +1711,23 @@
     },
     "/familyInvitations/{inviteId}": {
       "schema": { "$ref": "#/entities/FamilyInvitation" },
-      "description": "Verified-email family invitations queryable only by inviter or matching verified invitee."
+      "description": "Email-targeted or link-shared family invitations with branch scope and permission level."
+    },
+    "/branchPermissions/{permissionId}": {
+      "schema": { "$ref": "#/entities/BranchPermission" },
+      "description": "Per-branch explicit permissions (view, add, edit) owned by a single user and changeable/revocable at any time."
+    },
+    "/sharedBranches/{branchKey}": {
+      "schema": { "$ref": "#/entities/SharedBranch" },
+      "description": "Single-owner branch projection accessible only to the owner and active permission holders."
+    },
+    "/sharedBranches/{branchKey}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/SharedBranchMember" },
+      "description": "Branch member snapshots readable by viewers, creatable by add/edit grantees, and editable by edit grantees."
+    },
+    "/branchAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/BranchAuditLog" },
+      "description": "Immutable sharing and permission audit trail visible strictly to the branch owner."
     },
     "/familyGroups/{groupId}": {
       "schema": { "$ref": "#/entities/FamilyGroup" },

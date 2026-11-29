@@ -8,10 +8,11 @@
 5. **Path & Payload Poisoning Protection**: Every document ID (`uid`, `placeId`, `communityId`, `memberId`, `eventId`, `storyId`, `inviteId`, `logId`) MUST satisfy `^[a-zA-Z0-9_-]+$` and `size() <= 128`. Every string field enforces strict `.size()` bounds. No `JSON.stringify` shadow strings; strict key checks (`hasAll` + `hasOnly` on create, `affectedKeys().hasOnly(...)` on update).
 6. **Temporal Integrity & Immutability**: `createdAt` MUST equal `request.time` on create and remain immutable on update. `updatedAt` MUST equal `request.time` on create and update. `uid`, `ownerUid`, `id`, `numericId`, and `inviterUid` are immutable.
 7. **Invitation Terminal State & Atomic Linking**:
-   - Plain invitation codes are never stored; only 64-char SHA-256 hex `inviteCodeHash`.
-   - `/familyInvitations/{inviteId}` can only be read or listed by `inviterUid == auth.uid` OR verified invitee (`inviteeEmail == auth.token.email.lower()`).
-   - Once `status` reaches `'accepted'`, `'expired'`, or `'revoked'`, non-admins CANNOT modify the invitation.
-   - Accepting an invitation transitions `status` `'pending' -> 'accepted'` and atomically links `/users/{inviterUid}/familyMembers/{memberId}` ONLY when `getAfter()` proves the matching invitation transitioned to `'accepted'` with `acceptedByUid == request.auth.uid`.
+   - Plain invitation codes are never stored; only 64-char SHA-256 hex `inviteCodeHash` (with deterministic IDs `inv_<sha256>` for share-link lookup).
+   - `/familyInvitations/{inviteId}` can only be listed by `inviterUid == auth.uid`, `acceptedByUid == auth.uid`, `declinedByUid == auth.uid`, OR verified invitee (`inviteeEmail == auth.token.email.lower()`); single-document `allow get` on `shareMode == 'link'` requires a verified user holding the secret invite code.
+   - Once `status` reaches `'accepted'`, `'declined'`, `'expired'`, or `'revoked'`, non-admins CANNOT modify the invitation.
+   - Accepting an invitation transitions `status` `'pending' -> 'accepted'` and atomically links `/users/{inviterUid}/familyMembers/{memberId}` (when targeting a specific placeholder) AND provisions `/branchPermissions/{ownerUid}__{branchId}__{uid}` ONLY when `getAfter()` proves the matching invitation transitioned to `'accepted'` with `acceptedByUid == request.auth.uid`.
+   - Declining an invitation transitions `status` `'pending' -> 'declined'` with `declinedByUid == request.auth.uid`.
 
 8. **Invite-Only Family Groups & Discussions**:
    - Only the group organiser (`organizerUid == request.auth.uid`) or accepted members (`request.auth.uid in memberUids`) can read `/familyGroups/{groupId}`, `/familyGroups/{groupId}/members/{memberUid}`, `/familyGroups/{groupId}/posts/{postId}`, or `/familyGroups/{groupId}/posts/{postId}/comments/{commentId}`.
@@ -21,6 +22,11 @@
    - `/users/{uid}/stories/{storyId}` is strictly owner-only (or admin), and `storagePath` must match `<uid>/<objectId>` (`^[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+$`) and remain immutable.
    - `/sharedFamilyStories/{storyId}` exists ONLY while the owner's `/users/{uid}/stories/{storyId}.visibility == 'family'`, enforced atomically via `getAfter()` on share and `!existsAfter()` when set back to `'private'`. Access is restricted to `allowedUids` (`1 <= size <= 50`).
    - Backend media streaming (`/api/family/stories/:storyId/media`) verifies the caller's Firebase ID token (`email_verified == true`) and checks story access against Firestore Security Rules via the caller's token before signing Supabase Storage URLs.
+10. **Single-Owner Branches, Live Permissions (`view` / `add` / `edit`), and Immutable Audit Trail**:
+   - Each branch has one immutable `ownerUid`. Grantees read ONLY the scoped `/sharedBranches/{ownerUid}__{branchId}` projection when listed in `viewerUids` (never `/users/{ownerUid}/familyMembers`). Living unclaimed relatives in shared branches remain masked to first name + last initial.
+   - Only the branch owner (`ownerUid == request.auth.uid`) can update `/branchPermissions/{permissionId}` (`view` | `add` | `edit`, `active` | `revoked`) and sync `viewerUids` / `contributorUids` / `editorUids` on `/sharedBranches/{branchKey}`.
+   - Contributors (`uid in contributorUids`) can add relatives to `/sharedBranches/{branchKey}/members/{memberId}` only when active `'add'` or `'edit'` permission is proven; editors (`uid in editorUids`) can edit branch members only when active `'edit'` permission is proven.
+   - `/branchAuditLogs/{logId}` is append-only (`update, delete: if false`) and readable only by the branch owner (`ownerUid == request.auth.uid`) or platform admins.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Privilege Escalation (Self-Admin Create)**: Creating `/users/{uid}` with `role: 'admin'` as a normal user → `PERMISSION_DENIED`.

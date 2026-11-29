@@ -19,6 +19,11 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from './firebase.ts';
 import type {
   AdminAccessLogEntry,
+  BranchAuditAction,
+  BranchAuditLogEntry,
+  BranchPermissionLevel,
+  BranchPermissionRecord,
+  BranchScope,
   CommunityConnectionType,
   CommunityType,
   CommunityWithConnection,
@@ -33,12 +38,34 @@ import type {
   FamilyTreeGraph,
   FamilyTreeNode,
   GeoSmartOverview,
+  InvitationShareMode,
   KinshipDiscoveryMatch,
   PlaceConnectionType,
   PlaceWithConnection,
+  RelationshipConfidence,
   RelationshipType,
+  SharedBranchMemberRecord,
+  SharedBranchSummary,
+  StoryItemKind,
+  StoryMediaType,
   VisibilitySetting,
 } from '../types.ts';
+import {
+  DEFAULT_AVATAR_STYLE,
+  isValidAvatarUrlString,
+  normalizeAvatarStyle,
+  type AvatarStyle,
+} from './avatar-presets.ts';
+import {
+  buildInvitationLink,
+  filterMembersForBranch,
+} from './branch-sharing.ts';
+import {
+  getRelationshipGenerationDelta,
+  getGenerationTitle,
+  resolveKinshipForChain,
+  validateFamilyRecordConstraints,
+} from './family-relationships.ts';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'alphaonesolutionsltd@gmail.com';
 const SUPPORTED_GENDERS = new Set(['female', 'male', 'non_binary', 'another', 'unspecified']);
@@ -85,6 +112,10 @@ function safeRelationship(val?: string | null): RelationshipType {
     return val as RelationshipType;
   }
   return 'other';
+}
+
+function safeConfidence(val?: string | null): RelationshipConfidence {
+  return val === 'unconfirmed' ? 'unconfirmed' : 'confirmed';
 }
 
 function generateSafeId(prefix: string): string {
@@ -180,6 +211,8 @@ interface UserAccountDoc {
   bio: string;
   currentResidenceSummary: string;
   originSummary: string;
+  avatarUrl?: string;
+  avatarStyle?: AvatarStyle;
   visibility: VisibilitySetting;
   role: 'user' | 'admin';
   status: 'active' | 'suspended';
@@ -242,6 +275,10 @@ interface FamilyMemberDoc {
   deathDate?: string;
   relationshipType: RelationshipType;
   inverseRelationshipType: RelationshipType;
+  anchorPersonNumericId?: number;
+  anchorRelationshipType?: RelationshipType;
+  coAnchorPersonNumericId?: number;
+  relationshipConfidence?: RelationshipConfidence;
   notes: string;
   visibility: VisibilitySetting;
   originPlaceName: string;
@@ -276,8 +313,34 @@ interface SharedProfileDoc {
   placeOfOriginName: string;
   placeOfOriginCountry: string;
   sharedPlacesCount: number;
+  avatarUrl?: string;
+  avatarStyle?: AvatarStyle;
   visibility: VisibilitySetting;
   updatedAt: unknown;
+}
+
+const SUPPORTED_PERMISSION_LEVELS = new Set<BranchPermissionLevel>(['view', 'add', 'edit']);
+const SUPPORTED_BRANCH_SCOPES = new Set<BranchScope>([
+  'all',
+  'ancestors',
+  'descendants',
+  'siblings',
+  'spouse_children',
+  'person',
+]);
+
+function safePermissionLevel(val?: string | null): BranchPermissionLevel {
+  if (val && SUPPORTED_PERMISSION_LEVELS.has(val as BranchPermissionLevel)) {
+    return val as BranchPermissionLevel;
+  }
+  return 'view';
+}
+
+function safeBranchScope(val?: string | null): BranchScope {
+  if (val && SUPPORTED_BRANCH_SCOPES.has(val as BranchScope)) {
+    return val as BranchScope;
+  }
+  return 'all';
 }
 
 interface FamilyInvitationDoc {
@@ -292,16 +355,108 @@ interface FamilyInvitationDoc {
   memberNumericId: number;
   personName: string;
   inviteeEmail: string;
+  shareMode?: InvitationShareMode;
+  branchId?: string;
+  branchScope?: BranchScope;
+  branchRootPersonId?: number;
+  branchLabel?: string;
+  permissionLevel?: BranchPermissionLevel;
   inviteCodeHash: string;
   relationshipType: RelationshipType;
   gender: string;
   inviterFamilyCount: number;
-  status: 'pending' | 'accepted' | 'expired' | 'revoked';
+  status: 'pending' | 'accepted' | 'declined' | 'expired' | 'revoked';
   acceptedByUid: string;
+  declinedByUid?: string;
   expiresAt: unknown;
   acceptedAt?: unknown;
+  declinedAt?: unknown;
   createdAt: unknown;
   updatedAt: unknown;
+}
+
+interface BranchPermissionDoc {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  ownerName: string;
+  granteeUid: string;
+  granteeName: string;
+  branchId: string;
+  branchScope: BranchScope;
+  branchRootPersonId: number;
+  branchLabel: string;
+  permissionLevel: BranchPermissionLevel;
+  status: 'active' | 'revoked';
+  invitationId: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+  revokedAt?: unknown;
+}
+
+interface SharedBranchDoc {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  ownerName: string;
+  branchId: string;
+  branchScope: BranchScope;
+  branchRootPersonId: number;
+  branchLabel: string;
+  viewerUids: string[];
+  contributorUids: string[];
+  editorUids: string[];
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+interface SharedBranchMemberDoc {
+  id: string;
+  numericId: number;
+  branchKey: string;
+  ownerUid: string;
+  sourceMemberId: string;
+  sourceMemberNumericId: number;
+  linkedUid: string;
+  firstName: string;
+  lastName: string;
+  gender: string;
+  isLiving: boolean;
+  birthDate?: string;
+  deathDate?: string;
+  relationshipType: RelationshipType;
+  relationshipConfidence: RelationshipConfidence;
+  anchorPersonNumericId?: number;
+  anchorRelationshipType?: RelationshipType;
+  coAnchorPersonNumericId?: number;
+  originPlaceName: string;
+  originPlaceCountry: string;
+  notes: string;
+  createdByUid: string;
+  createdByName: string;
+  updatedByUid: string;
+  updatedByName: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+interface BranchAuditLogDoc {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  actorUid: string;
+  actorName: string;
+  action: BranchAuditAction;
+  branchId: string;
+  branchLabel: string;
+  invitationId: string;
+  permissionId: string;
+  targetUid: string;
+  targetName: string;
+  previousPermission: '' | BranchPermissionLevel;
+  newPermission: '' | BranchPermissionLevel;
+  summary: string;
+  createdAt: unknown;
 }
 
 interface StoryDoc {
@@ -311,10 +466,14 @@ interface StoryDoc {
   ownerName: string;
   title: string;
   description: string;
-  mediaType: 'audio' | 'video';
+  itemKind?: StoryItemKind;
+  mediaType: StoryMediaType;
   contentType: string;
   fileSize: number;
   storagePath?: string;
+  personNumericId?: number;
+  personName?: string;
+  language?: string;
   visibility: 'private' | 'family';
   createdAt: unknown;
 }
@@ -326,10 +485,14 @@ interface SharedFamilyStoryDoc {
   ownerName: string;
   title: string;
   description: string;
-  mediaType: 'audio' | 'video';
+  itemKind?: StoryItemKind;
+  mediaType: StoryMediaType;
   contentType: string;
   fileSize: number;
   storagePath: string;
+  personNumericId?: number;
+  personName?: string;
+  language?: string;
   visibility: 'family';
   allowedUids: string[];
   createdAt: unknown;
@@ -487,7 +650,7 @@ async function syncSharedProfileFs(uid: string): Promise<void> {
     (p) => p.connectionType === 'origin' || p.connectionType === 'birthplace' || p.connectionType === 'residence',
   );
 
-  const sharedPayload = {
+  const sharedPayload: Record<string, unknown> = {
     uid: user.uid,
     numericId: user.numericId,
     displayName: clamp(user.displayName, 120),
@@ -500,6 +663,8 @@ async function syncSharedProfileFs(uid: string): Promise<void> {
     placeOfOriginName: clamp(originPlace?.name, 120),
     placeOfOriginCountry: clamp(originPlace?.country, 100),
     sharedPlacesCount: Math.min(sharedPlaces.length, 500),
+    avatarUrl: isValidAvatarUrlString(user.avatarUrl) ? clamp(user.avatarUrl, 500) : '',
+    avatarStyle: normalizeAvatarStyle(user.avatarStyle),
     visibility: user.visibility,
     updatedAt: serverTimestamp(),
   };
@@ -684,7 +849,8 @@ export async function getUserOverviewFs(uid: string): Promise<GeoSmartOverview> 
       bio: userData.bio || null,
       currentResidenceSummary: userData.currentResidenceSummary || null,
       originSummary: userData.originSummary || null,
-      avatarUrl: null,
+      avatarUrl: userData.avatarUrl || null,
+      avatarStyle: userData.avatarStyle ? normalizeAvatarStyle(userData.avatarStyle) : DEFAULT_AVATAR_STYLE,
       visibility: userData.visibility,
     },
     stats: {
@@ -708,6 +874,8 @@ export async function updateUserProfileFs(
     currentResidenceSummary?: string | null;
     originSummary?: string | null;
     visibility?: VisibilitySetting;
+    avatarUrl?: string | null;
+    avatarStyle?: AvatarStyle | null;
   },
 ): Promise<void> {
   requireVerifiedCurrentUser();
@@ -726,7 +894,7 @@ export async function updateUserProfileFs(
   const displayName = clamp(`${firstName} ${lastName}`.trim(), 120) || current.displayName;
   const nextVisibility = data.visibility !== undefined ? safeVisibility(data.visibility) : current.visibility;
 
-  const updates = {
+  const updates: Record<string, unknown> = {
     firstName,
     lastName,
     displayName,
@@ -741,6 +909,18 @@ export async function updateUserProfileFs(
     visibility: nextVisibility,
     updatedAt: serverTimestamp(),
   };
+
+  if (data.avatarUrl !== undefined) {
+    const cleanUrl = clamp(data.avatarUrl, 500);
+    if (!isValidAvatarUrlString(cleanUrl)) {
+      throw new Error('Invalid profile picture URL.');
+    }
+    updates.avatarUrl = cleanUrl;
+  }
+
+  if (data.avatarStyle !== undefined) {
+    updates.avatarStyle = normalizeAvatarStyle(data.avatarStyle);
+  }
 
   try {
     await updateDoc(doc(db, 'users', uid), updates);
@@ -764,6 +944,34 @@ export async function updateUserProfileFs(
       },
     );
   }
+}
+
+export async function updateUserAvatarFs(
+  uid: string,
+  input: {
+    avatarUrl: string | null;
+    avatarStyle: AvatarStyle;
+  },
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const path = `users/${uid}`;
+  const cleanUrl = clamp(input.avatarUrl, 500);
+  if (!isValidAvatarUrlString(cleanUrl)) {
+    throw new Error('Invalid profile picture reference.');
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      avatarUrl: cleanUrl,
+      avatarStyle: normalizeAvatarStyle(input.avatarStyle),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await syncSharedProfileFs(uid);
+  await recordActivityEventFs(uid, 'PROFILE_AVATAR_UPDATED', 'Updated profile picture and avatar look', 'profile');
 }
 
 export async function completeOnboardingFs(uid: string): Promise<void> {
@@ -1059,6 +1267,95 @@ export async function addCommunityConnectionFs(
   await recordActivityEventFs(uid, 'COMMUNITY_ADDED', `Connected to community: ${cleanName} (${humanLabel})`, 'community');
 }
 
+const SUPPORTED_COMMUNITY_TYPES = new Set<string>([
+  'hometown',
+  'village',
+  'town',
+  'local',
+  'diaspora',
+  'cultural_association',
+  'other',
+]);
+
+const SUPPORTED_COMMUNITY_CONNECTIONS = new Set<string>([
+  'resident',
+  'member',
+  'origin',
+  'ancestral',
+  'ancestral_connection',
+  'family',
+  'family_connection',
+  'marriage',
+  'marriage_connection',
+  'professional',
+  'other',
+]);
+
+export async function updateCommunityConnectionFs(
+  uid: string,
+  connectionId: number,
+  data: {
+    name: string;
+    communityType?: CommunityType | string;
+    description?: string | null;
+    connectionType: CommunityConnectionType | string;
+    humanLabel?: string | null;
+    notes?: string | null;
+  },
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const docs = await listOwnerSubcollection<CommunityDoc>(uid, 'communities');
+  const existing = docs.find((c) => c.numericId === connectionId);
+  if (!existing) throw new Error('Community connection not found.');
+
+  const cleanName = clamp(data.name, 140);
+  if (!cleanName) throw new Error('Community name is required.');
+
+  const nextCommunityType =
+    data.communityType && SUPPORTED_COMMUNITY_TYPES.has(data.communityType)
+      ? (data.communityType as CommunityType)
+      : existing.communityType;
+
+  const nextConnectionType =
+    data.connectionType && SUPPORTED_COMMUNITY_CONNECTIONS.has(data.connectionType)
+      ? (data.connectionType as CommunityConnectionType)
+      : existing.connectionType;
+
+  const duplicate = docs.find(
+    (c) =>
+      c.numericId !== connectionId &&
+      c.name.trim().toLowerCase() === cleanName.toLowerCase() &&
+      c.connectionType === nextConnectionType,
+  );
+  if (duplicate) {
+    throw new Error('You already have a connection with this community name and role.');
+  }
+
+  const humanLabel = clamp(data.humanLabel, 120) || defaultCommunityLabel(nextConnectionType);
+  const path = `users/${uid}/communities/${existing.id}`;
+
+  try {
+    await updateDoc(doc(db, 'users', uid, 'communities', existing.id), {
+      name: cleanName,
+      communityType: nextCommunityType,
+      description: clamp(data.description, 600),
+      connectionType: nextConnectionType,
+      humanLabel,
+      notes: clamp(data.notes, 600),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await recordActivityEventFs(
+    uid,
+    'COMMUNITY_UPDATED',
+    `Updated community connection: ${cleanName} (${humanLabel})`,
+    'community',
+  );
+}
+
 export async function removeCommunityConnectionFs(uid: string, connectionId: number): Promise<void> {
   requireVerifiedCurrentUser();
   const docs = await listOwnerSubcollection<CommunityDoc>(uid, 'communities');
@@ -1081,17 +1378,81 @@ export async function getUserFamilyFs(uid: string): Promise<FamilyMemberWithPers
 
   const seenLinkedUids = new Set<string>();
   const seenNameKeys = new Set<string>();
-  const results: FamilyMemberWithPerson[] = [];
+  const dedupedDocs: FamilyMemberDoc[] = [];
 
   for (const m of sorted) {
     if (m.linkedUid) {
       if (seenLinkedUids.has(m.linkedUid)) continue;
       seenLinkedUids.add(m.linkedUid);
     }
-    const nameKey = `${m.firstName.trim().toLowerCase()}_${m.lastName.trim().toLowerCase()}_${m.relationshipType}`;
+    const anchorKey = m.anchorPersonNumericId || 0;
+    const coAnchorKey = m.coAnchorPersonNumericId || 0;
+    const relKey = m.anchorRelationshipType || m.relationshipType;
+    const nameKey = `${m.firstName.trim().toLowerCase()}_${m.lastName.trim().toLowerCase()}_${anchorKey}_${coAnchorKey}_${relKey}`;
     if (seenNameKeys.has(nameKey)) continue;
     seenNameKeys.add(nameKey);
+    dedupedDocs.push(m);
+  }
 
+  const byNumericId = new Map<number, FamilyMemberDoc>();
+  for (const docItem of dedupedDocs) {
+    byNumericId.set(docItem.numericId, docItem);
+  }
+
+  interface ResolvedChain {
+    steps: RelationshipType[];
+    anchorPersonNumericId: number;
+    anchorRelationshipType: RelationshipType;
+    anchorName: string | null;
+  }
+
+  const chainMap = new Map<number, ResolvedChain>();
+  const resolveChain = (member: FamilyMemberDoc, visiting: Set<number>): ResolvedChain => {
+    const cached = chainMap.get(member.numericId);
+    if (cached) return cached;
+
+    const rawAnchorId =
+      typeof member.anchorPersonNumericId === 'number' && member.anchorPersonNumericId > 0
+        ? member.anchorPersonNumericId
+        : 0;
+    const anchorDoc = rawAnchorId ? byNumericId.get(rawAnchorId) : undefined;
+
+    if (!anchorDoc || rawAnchorId === member.numericId || visiting.has(member.numericId)) {
+      const res: ResolvedChain = {
+        steps: [member.relationshipType],
+        anchorPersonNumericId: 0,
+        anchorRelationshipType: member.relationshipType,
+        anchorName: null,
+      };
+      chainMap.set(member.numericId, res);
+      return res;
+    }
+
+    visiting.add(member.numericId);
+    const parentChain = resolveChain(anchorDoc, visiting);
+    visiting.delete(member.numericId);
+
+    const anchorRel = member.anchorRelationshipType || member.relationshipType;
+    const anchorName = `${anchorDoc.firstName} ${anchorDoc.lastName}`.trim();
+
+    const res: ResolvedChain = {
+      steps: [...parentChain.steps, anchorRel],
+      anchorPersonNumericId: anchorDoc.numericId,
+      anchorRelationshipType: anchorRel,
+      anchorName: anchorName || null,
+    };
+    chainMap.set(member.numericId, res);
+    return res;
+  };
+
+  for (const m of dedupedDocs) {
+    resolveChain(m, new Set<number>());
+  }
+
+  const results: FamilyMemberWithPerson[] = [];
+
+  for (const m of dedupedDocs) {
+    const chain = chainMap.get(m.numericId)!;
     let sharedProfile: SharedProfileDoc | null = null;
     if (m.linkedUid && m.linkedUid !== uid) {
       const spPath = `sharedProfiles/${m.linkedUid}`;
@@ -1114,6 +1475,38 @@ export async function getUserFamilyFs(uid: string): Promise<FamilyMemberWithPers
 
     const isLinkedAccount = Boolean(m.linkedUid);
     const canViewSharedDetails = isLinkedAccount ? Boolean(sharedProfile) : !m.isLiving;
+    const effectiveGender = isLinkedAccount
+      ? (sharedProfile?.gender && sharedProfile.gender !== 'unspecified'
+          ? sharedProfile.gender
+          : null)
+      : m.gender && m.gender !== 'unspecified'
+      ? m.gender
+      : null;
+
+    const effectiveAnchorRel = chain.anchorRelationshipType;
+    const rawCoAnchorId =
+      effectiveAnchorRel === 'child' &&
+      typeof m.coAnchorPersonNumericId === 'number' &&
+      m.coAnchorPersonNumericId > 0 &&
+      m.coAnchorPersonNumericId !== m.numericId &&
+      m.coAnchorPersonNumericId !== chain.anchorPersonNumericId
+        ? m.coAnchorPersonNumericId
+        : 0;
+    const coAnchorDoc = rawCoAnchorId ? byNumericId.get(rawCoAnchorId) : undefined;
+    const coAnchorName = coAnchorDoc
+      ? `${coAnchorDoc.firstName} ${coAnchorDoc.lastName}`.trim() || null
+      : null;
+
+    let kinship = resolveKinshipForChain(chain.steps, effectiveGender);
+    if (kinship.isExtended && coAnchorDoc) {
+      const coChain = chainMap.get(coAnchorDoc.numericId);
+      if (coChain) {
+        const coKinship = resolveKinshipForChain([...coChain.steps, effectiveAnchorRel], effectiveGender);
+        if (!coKinship.isExtended) {
+          kinship = coKinship;
+        }
+      }
+    }
 
     results.push({
       relationshipId: m.numericId,
@@ -1121,16 +1514,19 @@ export async function getUserFamilyFs(uid: string): Promise<FamilyMemberWithPers
       firstName: sharedProfile?.firstName || m.firstName,
       lastName: sharedProfile?.lastName || m.lastName,
       otherNames: canViewSharedDetails ? sharedProfile?.otherNames || m.otherNames || null : null,
-      relationshipType: m.relationshipType,
-      inverseRelationshipType: m.inverseRelationshipType,
+      relationshipType: kinship.canonicalRelationship,
+      inverseRelationshipType: getInverseRelationship(kinship.canonicalRelationship),
+      relationshipConfidence: safeConfidence(m.relationshipConfidence),
+      anchorPersonNumericId: chain.anchorPersonNumericId,
+      anchorRelationshipType: chain.anchorRelationshipType,
+      anchorName: chain.anchorName,
+      coAnchorPersonNumericId: coAnchorDoc ? coAnchorDoc.numericId : 0,
+      coAnchorName,
+      displayRelationshipLabel: kinship.displayLabel,
+      generation: kinship.generation,
+      isExtended: kinship.isExtended,
       notes: canViewSharedDetails ? m.notes || null : null,
-      gender: canViewSharedDetails
-        ? (sharedProfile?.gender && sharedProfile.gender !== 'unspecified'
-            ? sharedProfile.gender
-            : m.gender === 'unspecified'
-            ? null
-            : m.gender)
-        : null,
+      gender: effectiveGender,
       isLiving: m.isLiving,
       birthDate: canViewSharedDetails ? m.birthDate || null : null,
       deathDate: !m.isLiving ? m.deathDate || null : null,
@@ -1143,6 +1539,8 @@ export async function getUserFamilyFs(uid: string): Promise<FamilyMemberWithPers
       hasAccount: isLinkedAccount,
       userEmail: null,
       userDisplayName: sharedProfile?.displayName || null,
+      avatarUrl: sharedProfile?.avatarUrl || null,
+      avatarStyle: sharedProfile?.avatarStyle ? normalizeAvatarStyle(sharedProfile.avatarStyle) : null,
       visibility: sharedProfile?.visibility || m.visibility,
       placeOfOrigin: canViewSharedDetails
         ? sharedProfile?.placeOfOriginName
@@ -1174,14 +1572,20 @@ export async function getUserFamilyTreeFs(uid: string): Promise<FamilyTreeGraph>
     otherNames: overview.person.otherNames,
     gender: overview.person.gender,
     relationshipType: 'self',
+    anchorPersonNumericId: 0,
+    anchorRelationshipType: null,
+    anchorName: null,
     generation: 0,
     generationLabel: 'You',
+    isExtended: false,
     isSelf: true,
     isLiving: overview.person.isLiving,
     hasAccount: true,
     userId: overview.user.id,
     userEmail: overview.user.email,
     userDisplayName: overview.user.displayName,
+    avatarUrl: overview.profile.avatarUrl,
+    avatarStyle: overview.profile.avatarStyle || DEFAULT_AVATAR_STYLE,
     notes: null,
     placeOfOrigin: selfOrigin,
     placesCount: places.length,
@@ -1191,12 +1595,7 @@ export async function getUserFamilyTreeFs(uid: string): Promise<FamilyTreeGraph>
   const familyMembers = await getUserFamilyFs(uid);
   const nodes: FamilyTreeNode[] = [selfNode];
   const generations: Record<number, FamilyTreeNode[]> = {
-    2: [],
-    1: [],
     0: [selfNode],
-    [-1]: [],
-    [-2]: [],
-    3: [],
   };
 
   const placeMap = new Map<string, { name: string; country: string }>();
@@ -1208,39 +1607,21 @@ export async function getUserFamilyTreeFs(uid: string): Promise<FamilyTreeGraph>
   }
 
   let membersWithAccounts = 1;
+  let hasExtendedMembers = false;
   for (const member of familyMembers) {
-    let generation = 3;
-    let generationLabel = 'Extended Family';
-    switch (member.relationshipType) {
-      case 'grandparent':
-        generation = 2;
-        generationLabel = 'Grandparents';
-        break;
-      case 'parent':
-        generation = 1;
-        generationLabel = 'Parents';
-        break;
-      case 'spouse':
-        generation = 0;
-        generationLabel = 'Spouses & Partners';
-        break;
-      case 'sibling':
-        generation = 0;
-        generationLabel = 'Siblings';
-        break;
-      case 'child':
-        generation = -1;
-        generationLabel = 'Children';
-        break;
-      case 'grandchild':
-        generation = -2;
-        generationLabel = 'Grandchildren';
-        break;
-      default:
-        generation = 3;
-        generationLabel = 'Extended Family';
-        break;
-    }
+    const isExtended = Boolean(member.isExtended);
+    const generation = typeof member.generation === 'number' ? member.generation : 0;
+    const generationLabel = isExtended
+      ? 'Extended Family'
+      : generation === 0
+      ? member.relationshipType === 'spouse'
+        ? 'Spouses & Partners'
+        : member.relationshipType === 'sibling'
+        ? 'Siblings'
+        : 'Your Generation'
+      : getGenerationTitle(generation);
+
+    if (isExtended) hasExtendedMembers = true;
 
     const placeStr = member.placeOfOrigin
       ? [member.placeOfOrigin.name, member.placeOfOrigin.country].filter(Boolean).join(', ')
@@ -1259,8 +1640,16 @@ export async function getUserFamilyTreeFs(uid: string): Promise<FamilyTreeGraph>
       otherNames: member.otherNames,
       gender: member.gender,
       relationshipType: member.relationshipType,
+      relationshipConfidence: safeConfidence(member.relationshipConfidence),
+      anchorPersonNumericId: member.anchorPersonNumericId || 0,
+      anchorRelationshipType: member.anchorRelationshipType || member.relationshipType,
+      anchorName: member.anchorName || null,
+      coAnchorPersonNumericId: member.coAnchorPersonNumericId || 0,
+      coAnchorName: member.coAnchorName || null,
+      displayRelationshipLabel: member.displayRelationshipLabel || null,
       generation,
       generationLabel,
+      isExtended,
       isSelf: false,
       isLiving: member.isLiving,
       birthDate: member.birthDate || null,
@@ -1269,6 +1658,8 @@ export async function getUserFamilyTreeFs(uid: string): Promise<FamilyTreeGraph>
       userId: member.userId,
       userEmail: member.userEmail,
       userDisplayName: member.userDisplayName,
+      avatarUrl: member.avatarUrl || null,
+      avatarStyle: member.avatarStyle || null,
       notes: member.notes,
       placeOfOrigin: placeStr,
       placesCount: member.placesCount,
@@ -1276,23 +1667,57 @@ export async function getUserFamilyTreeFs(uid: string): Promise<FamilyTreeGraph>
     };
 
     nodes.push(node);
-    if (!generations[generation]) generations[generation] = [];
-    generations[generation].push(node);
+    if (!isExtended) {
+      if (!generations[generation]) generations[generation] = [];
+      generations[generation].push(node);
+    }
   }
 
-  const generationsWithMembers = Object.entries(generations).filter(([, list]) => list.length > 0);
+  const numericGenerationsCount = Object.entries(generations).filter(([, list]) => list.length > 0).length;
+  const generationsCount = numericGenerationsCount + (hasExtendedMembers ? 1 : 0);
   return {
     self: selfNode,
     nodes,
     generations,
     summary: {
       totalMembers: nodes.length,
-      generationsCount: generationsWithMembers.length,
+      generationsCount,
       membersWithAccounts,
       placesCount: placeMap.size,
       placesList: Array.from(placeMap.values()),
     },
   };
+}
+
+function resolveStepsForAnchor(
+  members: FamilyMemberDoc[],
+  anchorPersonNumericId: number,
+  anchorRel: RelationshipType,
+): RelationshipType[] {
+  const byId = new Map<number, FamilyMemberDoc>();
+  for (const m of members) byId.set(m.numericId, m);
+
+  const reverseSteps: RelationshipType[] = [anchorRel];
+  let currentId = anchorPersonNumericId;
+  const visited = new Set<number>();
+
+  while (currentId > 0) {
+    if (visited.has(currentId)) break;
+    visited.add(currentId);
+    const anchor = byId.get(currentId);
+    if (!anchor) break;
+    const nextAnchorId =
+      typeof anchor.anchorPersonNumericId === 'number' && anchor.anchorPersonNumericId > 0
+        ? anchor.anchorPersonNumericId
+        : 0;
+    const rel = nextAnchorId > 0
+      ? (anchor.anchorRelationshipType || anchor.relationshipType)
+      : anchor.relationshipType;
+    reverseSteps.push(rel);
+    currentId = nextAnchorId;
+  }
+
+  return reverseSteps.reverse();
 }
 
 export async function addFamilyMemberFs(
@@ -1306,6 +1731,10 @@ export async function addFamilyMemberFs(
     birthDate?: string | null;
     deathDate?: string | null;
     relationshipType: RelationshipType;
+    relationshipConfidence?: RelationshipConfidence;
+    anchorPersonNumericId?: number | null;
+    anchorRelationshipType?: RelationshipType | null;
+    coAnchorPersonNumericId?: number | null;
     notes?: string | null;
     visibility?: VisibilitySetting;
     originPlace?: { name?: string | null; country?: string | null };
@@ -1317,21 +1746,82 @@ export async function addFamilyMemberFs(
   if (!firstName || !lastName) {
     throw new Error('First name and last name are required.');
   }
-  const relType = safeRelationship(data.relationshipType);
+  const anchorRel = safeRelationship(data.anchorRelationshipType || data.relationshipType);
   const isLiving = data.isLiving !== undefined ? Boolean(data.isLiving) : true;
   const existing = await listOwnerSubcollection<FamilyMemberDoc>(uid, 'familyMembers');
 
-  const duplicate = existing.find(
-    (m) =>
-      m.firstName.trim().toLowerCase() === firstName.toLowerCase() &&
-      m.lastName.trim().toLowerCase() === lastName.toLowerCase() &&
-      m.relationshipType === relType,
+  const anchorId =
+    typeof data.anchorPersonNumericId === 'number' && data.anchorPersonNumericId > 0
+      ? data.anchorPersonNumericId
+      : 0;
+  if (anchorId > 0 && !existing.some((m) => m.numericId === anchorId)) {
+    throw new Error('Selected anchor family member was not found.');
+  }
+
+  const coAnchorId =
+    anchorRel === 'child' &&
+    typeof data.coAnchorPersonNumericId === 'number' &&
+    data.coAnchorPersonNumericId > 0 &&
+    data.coAnchorPersonNumericId !== anchorId
+      ? data.coAnchorPersonNumericId
+      : 0;
+  if (coAnchorId > 0 && !existing.some((m) => m.numericId === coAnchorId)) {
+    throw new Error('Selected second parent was not found.');
+  }
+
+  const validation = validateFamilyRecordConstraints(
+    {
+      firstName,
+      lastName,
+      anchorPersonNumericId: anchorId,
+      coAnchorPersonNumericId: coAnchorId,
+      relationshipType: anchorRel,
+      isLiving,
+      birthDate: isLiving ? null : data.birthDate || null,
+      deathDate: isLiving ? null : data.deathDate || null,
+    },
+    existing.map((m) => ({
+      personId: m.numericId,
+      firstName: m.firstName,
+      lastName: m.lastName,
+      relationshipType: m.relationshipType,
+      anchorPersonNumericId: m.anchorPersonNumericId || 0,
+      anchorRelationshipType: m.anchorRelationshipType || m.relationshipType,
+      coAnchorPersonNumericId: m.coAnchorPersonNumericId || 0,
+      isLiving: m.isLiving,
+      birthDate: m.birthDate || null,
+      deathDate: m.deathDate || null,
+    })),
   );
+  if (validation.errors.length > 0) {
+    throw new Error(validation.errors[0]);
+  }
+
+  const canonicalRel = anchorId > 0
+    ? resolveKinshipForChain(resolveStepsForAnchor(existing, anchorId, anchorRel), data.gender).canonicalRelationship
+    : anchorRel;
+
+  const duplicate = existing.find((m) => {
+    if (
+      m.firstName.trim().toLowerCase() !== firstName.toLowerCase() ||
+      m.lastName.trim().toLowerCase() !== lastName.toLowerCase() ||
+      (m.anchorRelationshipType || m.relationshipType) !== anchorRel
+    ) {
+      return false;
+    }
+    const existingAnchor = m.anchorPersonNumericId || 0;
+    const existingCoAnchor = m.coAnchorPersonNumericId || 0;
+    return (
+      (existingAnchor === anchorId && existingCoAnchor === coAnchorId) ||
+      (coAnchorId > 0 && existingAnchor === coAnchorId && existingCoAnchor === anchorId)
+    );
+  });
   if (duplicate) return { alreadyConnected: true };
 
   const memberId = generateSafeId('mem');
   const path = `users/${uid}/familyMembers/${memberId}`;
   const allowDetails = !isLiving;
+  const confidence = safeConfidence(data.relationshipConfidence);
 
   const payload = {
     id: memberId,
@@ -1346,8 +1836,12 @@ export async function addFamilyMemberFs(
     isLiving,
     birthDate: allowDetails ? clamp(data.birthDate, 32) : '',
     deathDate: allowDetails ? clamp(data.deathDate, 32) : '',
-    relationshipType: relType,
-    inverseRelationshipType: getInverseRelationship(relType),
+    relationshipType: canonicalRel,
+    inverseRelationshipType: getInverseRelationship(canonicalRel),
+    relationshipConfidence: confidence,
+    anchorPersonNumericId: anchorId,
+    anchorRelationshipType: anchorRel,
+    coAnchorPersonNumericId: coAnchorId,
     notes: allowDetails ? clamp(data.notes, 600) : '',
     visibility: safeVisibility(data.visibility),
     originPlaceName: allowDetails ? clamp(data.originPlace?.name, 120) : '',
@@ -1365,9 +1859,10 @@ export async function addFamilyMemberFs(
   await recordActivityEventFs(
     uid,
     'FAMILY_MEMBER_ADDED',
-    `Added ${isLiving ? '' : 'late '}family connection: ${firstName} ${lastName} (${relType})`,
+    `Added ${isLiving ? '' : 'late '}family connection: ${firstName} ${lastName} (${anchorRel}, ${confidence})`,
     'person',
   );
+  await syncAllOwnerSharedBranchesFs(uid).catch(() => {});
   return {};
 }
 
@@ -1383,6 +1878,10 @@ export async function updateFamilyRelationshipFs(
     birthDate?: string | null;
     deathDate?: string | null;
     relationshipType?: RelationshipType;
+    relationshipConfidence?: RelationshipConfidence;
+    anchorPersonNumericId?: number | null;
+    anchorRelationshipType?: RelationshipType | null;
+    coAnchorPersonNumericId?: number | null;
     notes?: string | null;
     originPlace?: { name?: string | null; country?: string | null } | null;
   },
@@ -1412,12 +1911,131 @@ export async function updateFamilyRelationshipFs(
     throw new Error('Relationship notes can be added after this living relative claims their family record, or when marked as deceased.');
   }
 
-  const nextRel = data.relationshipType ? safeRelationship(data.relationshipType) : target.relationshipType;
+  const byId = new Map<number, FamilyMemberDoc>();
+  for (const m of existing) byId.set(m.numericId, m);
+
+  const ensureNoBranchCycle = (startId: number) => {
+    const queue: number[] = [startId];
+    const seen = new Set<number>();
+    while (queue.length > 0) {
+      const cursor = queue.shift()!;
+      if (cursor <= 0) continue;
+      if (cursor === target.numericId) {
+        throw new Error('Cannot connect a relative under their own branch (circular connection).');
+      }
+      if (seen.has(cursor)) continue;
+      seen.add(cursor);
+      const ancestor = byId.get(cursor);
+      if (ancestor?.anchorPersonNumericId && ancestor.anchorPersonNumericId > 0) {
+        queue.push(ancestor.anchorPersonNumericId);
+      }
+      if (ancestor?.coAnchorPersonNumericId && ancestor.coAnchorPersonNumericId > 0) {
+        queue.push(ancestor.coAnchorPersonNumericId);
+      }
+    }
+  };
+
+  const nextAnchorId =
+    data.anchorPersonNumericId !== undefined
+      ? data.anchorPersonNumericId && data.anchorPersonNumericId > 0
+        ? data.anchorPersonNumericId
+        : 0
+      : target.anchorPersonNumericId || 0;
+
+  if (nextAnchorId === target.numericId) {
+    throw new Error('A family member cannot be connected to themselves.');
+  }
+  if (nextAnchorId > 0) {
+    if (!byId.has(nextAnchorId)) {
+      throw new Error('Selected anchor family member was not found.');
+    }
+    ensureNoBranchCycle(nextAnchorId);
+  }
+
+  const nextAnchorRel = data.anchorRelationshipType
+    ? safeRelationship(data.anchorRelationshipType)
+    : data.relationshipType
+    ? safeRelationship(data.relationshipType)
+    : target.anchorRelationshipType || target.relationshipType;
+
+  let nextCoAnchorId =
+    data.coAnchorPersonNumericId !== undefined
+      ? data.coAnchorPersonNumericId && data.coAnchorPersonNumericId > 0
+        ? data.coAnchorPersonNumericId
+        : 0
+      : target.coAnchorPersonNumericId || 0;
+
+  if (nextAnchorRel !== 'child' || nextCoAnchorId === nextAnchorId || nextCoAnchorId === target.numericId) {
+    nextCoAnchorId = 0;
+  }
+  if (nextCoAnchorId > 0) {
+    if (!byId.has(nextCoAnchorId)) {
+      throw new Error('Selected second parent was not found.');
+    }
+    ensureNoBranchCycle(nextCoAnchorId);
+  }
+
+  const nextFirstNameForValidation = !target.linkedUid && data.firstName !== undefined ? clamp(data.firstName, 80) : target.firstName;
+  const nextLastNameForValidation = !target.linkedUid && data.lastName !== undefined ? clamp(data.lastName, 80) : target.lastName;
+  const nextBirthDateForValidation =
+    !target.linkedUid && !nextIsLiving
+      ? data.birthDate !== undefined
+        ? clamp(data.birthDate, 32)
+        : target.birthDate || ''
+      : '';
+  const nextDeathDateForValidation =
+    !target.linkedUid && !nextIsLiving
+      ? data.deathDate !== undefined
+        ? clamp(data.deathDate, 32)
+        : target.deathDate || ''
+      : '';
+
+  const validation = validateFamilyRecordConstraints(
+    {
+      editingPersonId: target.numericId,
+      firstName: nextFirstNameForValidation || target.firstName,
+      lastName: nextLastNameForValidation || target.lastName,
+      anchorPersonNumericId: nextAnchorId,
+      coAnchorPersonNumericId: nextCoAnchorId,
+      relationshipType: nextAnchorRel,
+      isLiving: nextIsLiving,
+      birthDate: nextBirthDateForValidation || null,
+      deathDate: nextDeathDateForValidation || null,
+    },
+    existing.map((m) => ({
+      personId: m.numericId,
+      firstName: m.firstName,
+      lastName: m.lastName,
+      relationshipType: m.relationshipType,
+      anchorPersonNumericId: m.anchorPersonNumericId || 0,
+      anchorRelationshipType: m.anchorRelationshipType || m.relationshipType,
+      coAnchorPersonNumericId: m.coAnchorPersonNumericId || 0,
+      isLiving: m.isLiving,
+      birthDate: m.birthDate || null,
+      deathDate: m.deathDate || null,
+    })),
+  );
+  if (validation.errors.length > 0) {
+    throw new Error(validation.errors[0]);
+  }
+
+  const nextRel = nextAnchorId > 0
+    ? resolveKinshipForChain(resolveStepsForAnchor(existing, nextAnchorId, nextAnchorRel), data.gender || target.gender).canonicalRelationship
+    : nextAnchorRel;
+
   const path = `users/${uid}/familyMembers/${target.id}`;
+  const nextConfidence =
+    data.relationshipConfidence !== undefined
+      ? safeConfidence(data.relationshipConfidence)
+      : safeConfidence(target.relationshipConfidence);
 
   const updatePayload: Record<string, unknown> = {
     relationshipType: nextRel,
     inverseRelationshipType: getInverseRelationship(nextRel),
+    relationshipConfidence: nextConfidence,
+    anchorPersonNumericId: nextAnchorId,
+    anchorRelationshipType: nextAnchorRel,
+    coAnchorPersonNumericId: nextCoAnchorId,
     notes:
       target.linkedUid
         ? data.notes !== undefined
@@ -1473,6 +2091,7 @@ export async function updateFamilyRelationshipFs(
   }
 
   await recordActivityEventFs(uid, 'RELATIONSHIP_UPDATED', `Updated relationship #${target.numericId}`, 'relationship');
+  await syncAllOwnerSharedBranchesFs(uid).catch(() => {});
 }
 
 export async function removeRelationshipFs(uid: string, relationshipIdOrPersonId: number): Promise<void> {
@@ -1481,93 +2100,581 @@ export async function removeRelationshipFs(uid: string, relationshipIdOrPersonId
   const target = existing.find((m) => m.numericId === relationshipIdOrPersonId);
   if (!target) throw new Error('Relationship not found.');
 
-  const path = `users/${uid}/familyMembers/${target.id}`;
-  try {
-    await deleteDoc(doc(db, 'users', uid, 'familyMembers', target.id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-
+  let pendingInv: FamilyInvitationDoc | null = null;
   if (target.pendingInviteId) {
-    const invPath = `familyInvitations/${target.pendingInviteId}`;
     try {
       const invSnap = await getDoc(doc(db, 'familyInvitations', target.pendingInviteId));
-      if (invSnap.exists() && (invSnap.data() as FamilyInvitationDoc).status === 'pending') {
-        await updateDoc(doc(db, 'familyInvitations', target.pendingInviteId), {
-          status: 'revoked',
-          updatedAt: serverTimestamp(),
-        });
+      if (invSnap.exists()) {
+        const candidate = invSnap.data() as FamilyInvitationDoc;
+        if (candidate.inviterUid === uid && candidate.status === 'pending') {
+          pendingInv = { ...candidate, id: candidate.id || invSnap.id };
+        }
       }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, invPath);
+    } catch {
+      // If invitation is no longer accessible or already cleaned up, still delete the relationship record
     }
   }
 
+  const path = `users/${uid}/familyMembers/${target.id}`;
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'users', uid, 'familyMembers', target.id));
+
+  if (pendingInv) {
+    batch.update(doc(db, 'familyInvitations', pendingInv.id), {
+      ...buildInvitationLegacyUpdateCleanup(pendingInv, pendingInv.id, 'revoke'),
+      status: 'revoked',
+      updatedAt: serverTimestamp(),
+    });
+    const logId = generateSafeId('blog');
+    batch.set(
+      doc(db, 'branchAuditLogs', logId),
+      buildBranchAuditPayload({
+        logId,
+        ownerUid: uid,
+        actorUid: uid,
+        actorName: pendingInv.inviterName || 'Branch Owner',
+        action: 'INVITE_REVOKED',
+        branchId: pendingInv.branchId || 'all',
+        branchLabel: pendingInv.branchLabel || 'Whole Family Tree',
+        invitationId: pendingInv.id,
+        targetName: pendingInv.inviteeEmail || pendingInv.personName || 'Invited relative',
+        previousPermission: safePermissionLevel(pendingInv.permissionLevel),
+        newPermission: '',
+        summary: `Revoked pending invitation for "${pendingInv.branchLabel || 'Whole Family Tree'}" after removing ${pendingInv.personName || 'relative'}.`,
+      }),
+    );
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, pendingInv ? OperationType.UPDATE : OperationType.DELETE, pendingInv ? `familyInvitations/${pendingInv.id}` : path);
+  }
+
   await recordActivityEventFs(uid, 'RELATIONSHIP_REMOVED', 'Removed family connection', 'relationship');
+  await syncAllOwnerSharedBranchesFs(uid).catch(() => {});
+}
+
+function sanitizeRuleId(value: string | null | undefined, max: number): string {
+  const cleaned = clamp(value, max).replace(/[^a-zA-Z0-9_-]/g, '_');
+  return cleaned;
+}
+
+const ALLOWED_FAMILY_INVITATION_KEYS = new Set([
+  'id',
+  'numericId',
+  'inviterUid',
+  'inviterName',
+  'inviterFirstName',
+  'inviterLastName',
+  'inviterGender',
+  'memberId',
+  'memberNumericId',
+  'personName',
+  'inviteeEmail',
+  'shareMode',
+  'branchId',
+  'branchScope',
+  'branchRootPersonId',
+  'branchLabel',
+  'permissionLevel',
+  'inviteCodeHash',
+  'relationshipType',
+  'gender',
+  'inviterFamilyCount',
+  'status',
+  'acceptedByUid',
+  'declinedByUid',
+  'expiresAt',
+  'acceptedAt',
+  'declinedAt',
+  'createdAt',
+  'updatedAt',
+]);
+
+function isFirestoreTimestampLike(val: unknown): boolean {
+  return Boolean(
+    val &&
+      (val instanceof Timestamp ||
+        (typeof val === 'object' &&
+          typeof (val as { toDate?: unknown }).toDate === 'function' &&
+          typeof (val as { seconds?: unknown }).seconds === 'number')),
+  );
+}
+
+function buildInvitationLegacyUpdateCleanup(
+  inv: Partial<FamilyInvitationDoc>,
+  inviteId: string,
+  mode: 'revoke' | 'accept' | 'decline',
+  fallbackInviteCodeHash?: string,
+): Record<string, unknown> {
+  const raw = inv as Record<string, unknown>;
+  const patch: Record<string, unknown> = {};
+
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_FAMILY_INVITATION_KEYS.has(key)) {
+      patch[key] = deleteField();
+    }
+  }
+
+  if (raw.id !== inviteId) {
+    patch.id = inviteId;
+  }
+  if (!('numericId' in raw) || typeof raw.numericId !== 'number' || !Number.isSafeInteger(raw.numericId) || raw.numericId < 1) {
+    patch.numericId = toNumericId(inviteId);
+  }
+  if (!('memberId' in raw) || typeof raw.memberId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(raw.memberId)) {
+    patch.memberId = 'branch_invite';
+  }
+  if (!('memberNumericId' in raw) || typeof raw.memberNumericId !== 'number' || !Number.isSafeInteger(raw.memberNumericId) || raw.memberNumericId < 0) {
+    patch.memberNumericId = 0;
+  }
+  if (!('inviterName' in raw) || typeof raw.inviterName !== 'string' || raw.inviterName.length < 1 || raw.inviterName.length > 120) {
+    patch.inviterName = clamp(typeof raw.inviterName === 'string' ? raw.inviterName : '', 120) || 'GeoSmart Member';
+  }
+  if (!('personName' in raw) || typeof raw.personName !== 'string' || raw.personName.length < 1 || raw.personName.length > 160) {
+    patch.personName = clamp(typeof raw.personName === 'string' ? raw.personName : '', 160) || 'Relative';
+  }
+  if (!('inviterFirstName' in raw) || typeof raw.inviterFirstName !== 'string' || raw.inviterFirstName.length < 1 || raw.inviterFirstName.length > 80) {
+    const firstWord = typeof inv.inviterName === 'string' ? inv.inviterName.trim().split(/\s+/)[0] : '';
+    patch.inviterFirstName = clamp(typeof raw.inviterFirstName === 'string' && raw.inviterFirstName.trim() ? raw.inviterFirstName : firstWord, 80) || 'GeoSmart';
+  }
+  if (!('inviterLastName' in raw) || typeof raw.inviterLastName !== 'string' || raw.inviterLastName.length > 80) {
+    patch.inviterLastName = clamp(typeof raw.inviterLastName === 'string' ? raw.inviterLastName : '', 80);
+  }
+  if (!('inviterGender' in raw) || typeof raw.inviterGender !== 'string' || !SUPPORTED_GENDERS.has(raw.inviterGender)) {
+    patch.inviterGender = 'unspecified';
+  }
+  if (!('inviterFamilyCount' in raw) || typeof raw.inviterFamilyCount !== 'number' || !Number.isSafeInteger(raw.inviterFamilyCount) || raw.inviterFamilyCount < 0 || raw.inviterFamilyCount > 5000) {
+    const n = typeof raw.inviterFamilyCount === 'number' && Number.isFinite(raw.inviterFamilyCount) ? Math.trunc(raw.inviterFamilyCount) : 0;
+    patch.inviterFamilyCount = Math.max(0, Math.min(5000, n));
+  }
+
+  const rawEmailStr = typeof raw.inviteeEmail === 'string' ? raw.inviteeEmail : '';
+  const trimmedEmail = rawEmailStr.trim();
+  const hasValidRawEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmailStr) && rawEmailStr.length >= 3 && rawEmailStr.length <= 254;
+  const hasValidTrimmedEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail) && trimmedEmail.length >= 3 && trimmedEmail.length <= 254;
+
+  if (!('inviteeEmail' in raw) || typeof raw.inviteeEmail !== 'string' || (rawEmailStr !== '' && !hasValidRawEmail)) {
+    patch.inviteeEmail = hasValidTrimmedEmail ? trimmedEmail.toLowerCase() : '';
+  }
+
+  const resultingEmail = typeof patch.inviteeEmail === 'string' ? patch.inviteeEmail : rawEmailStr;
+  const resultingEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resultingEmail) && resultingEmail.length >= 3 && resultingEmail.length <= 254;
+
+  if ('shareMode' in raw) {
+    if (raw.shareMode !== 'email' && raw.shareMode !== 'link') {
+      patch.shareMode = resultingEmailValid ? 'email' : 'link';
+    } else if (raw.shareMode === 'email' && !resultingEmailValid) {
+      patch.shareMode = 'link';
+    }
+  } else if (!resultingEmailValid) {
+    patch.shareMode = 'link';
+  }
+
+  if (!('inviteCodeHash' in raw) || typeof raw.inviteCodeHash !== 'string' || !/^[a-f0-9]{64}$/.test(raw.inviteCodeHash)) {
+    if (/^inv_[a-f0-9]{64}$/.test(inviteId)) {
+      patch.inviteCodeHash = inviteId.slice(4);
+    } else if (fallbackInviteCodeHash && /^[a-f0-9]{64}$/.test(fallbackInviteCodeHash)) {
+      patch.inviteCodeHash = fallbackInviteCodeHash;
+    }
+  }
+
+  if ('branchId' in raw && (typeof raw.branchId !== 'string' || !/^[a-zA-Z0-9_-]{1,48}$/.test(raw.branchId))) {
+    patch.branchId = sanitizeRuleId(typeof raw.branchId === 'string' ? raw.branchId : '', 48) || 'all';
+  }
+  if ('branchScope' in raw && (typeof raw.branchScope !== 'string' || !SUPPORTED_BRANCH_SCOPES.has(raw.branchScope as BranchScope))) {
+    patch.branchScope = 'all';
+  }
+  if ('branchRootPersonId' in raw && (typeof raw.branchRootPersonId !== 'number' || !Number.isSafeInteger(raw.branchRootPersonId) || raw.branchRootPersonId < 0)) {
+    patch.branchRootPersonId = 0;
+  }
+  if ('branchLabel' in raw && (typeof raw.branchLabel !== 'string' || raw.branchLabel.length > 120)) {
+    patch.branchLabel = clamp(typeof raw.branchLabel === 'string' ? raw.branchLabel : '', 120);
+  }
+  if ('permissionLevel' in raw && (typeof raw.permissionLevel !== 'string' || !SUPPORTED_PERMISSION_LEVELS.has(raw.permissionLevel as BranchPermissionLevel))) {
+    patch.permissionLevel = 'view';
+  }
+  if (!('relationshipType' in raw) || typeof raw.relationshipType !== 'string' || !SUPPORTED_RELATIONSHIPS.has(raw.relationshipType as RelationshipType)) {
+    patch.relationshipType = 'relative';
+  }
+  if (!('gender' in raw) || typeof raw.gender !== 'string' || !SUPPORTED_GENDERS.has(raw.gender)) {
+    patch.gender = 'unspecified';
+  }
+  if (!('expiresAt' in raw) || !isFirestoreTimestampLike(raw.expiresAt)) {
+    patch.expiresAt = Timestamp.fromDate(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000));
+  }
+  if (!('createdAt' in raw) || !isFirestoreTimestampLike(raw.createdAt)) {
+    patch.createdAt = serverTimestamp();
+  }
+
+  if (mode !== 'accept' && raw.acceptedByUid !== '') {
+    patch.acceptedByUid = '';
+  }
+  if (mode !== 'accept' && 'acceptedAt' in raw) {
+    patch.acceptedAt = deleteField();
+  }
+  if (mode !== 'decline' && 'declinedAt' in raw) {
+    patch.declinedAt = deleteField();
+  }
+  if (mode !== 'decline' && 'declinedByUid' in raw && raw.declinedByUid !== '') {
+    patch.declinedByUid = '';
+  }
+
+  return patch;
+}
+
+function buildBranchAuditPayload(params: {
+  logId: string;
+  ownerUid: string;
+  actorUid: string;
+  actorName: string;
+  action: BranchAuditAction;
+  branchId: string;
+  branchLabel: string;
+  invitationId?: string;
+  permissionId?: string;
+  targetUid?: string;
+  targetName?: string;
+  previousPermission?: '' | BranchPermissionLevel;
+  newPermission?: '' | BranchPermissionLevel;
+  summary: string;
+}) {
+  return {
+    id: params.logId,
+    numericId: toNumericId(params.logId),
+    ownerUid: params.ownerUid,
+    actorUid: params.actorUid,
+    actorName: clamp(params.actorName, 120) || 'GeoSmart Member',
+    action: params.action,
+    branchId: sanitizeRuleId(params.branchId, 48) || 'all',
+    branchLabel: clamp(params.branchLabel, 120) || 'Whole Family Tree',
+    invitationId: sanitizeRuleId(params.invitationId, 128),
+    permissionId: sanitizeRuleId(params.permissionId, 128),
+    targetUid: sanitizeRuleId(params.targetUid, 128),
+    targetName: clamp(params.targetName, 120),
+    previousPermission: params.previousPermission || '',
+    newPermission: params.newPermission || '',
+    summary: clamp(params.summary, 280) || 'Branch sharing updated',
+    createdAt: serverTimestamp(),
+  };
+}
+
+async function syncOwnerSharedBranchFs(
+  ownerUid: string,
+  ownerName: string,
+  branchId: string,
+  branchScope: BranchScope,
+  branchRootPersonId: number,
+  branchLabel: string,
+): Promise<void> {
+  const safeBranchId = clamp(branchId, 48).replace(/[^a-zA-Z0-9_-]/g, '_') || 'all';
+  const branchKey = `${ownerUid}__${safeBranchId}`;
+  const branchRef = doc(db, 'sharedBranches', branchKey);
+
+  let existingBranchSnap;
+  try {
+    existingBranchSnap = await getDoc(branchRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `sharedBranches/${branchKey}`);
+  }
+
+  const allMembers = await getUserFamilyFs(ownerUid);
+  const rawDocs = await listOwnerSubcollection<FamilyMemberDoc>(ownerUid, 'familyMembers');
+  const docIdByNumeric = new Map<number, string>();
+  for (const d of rawDocs) docIdByNumeric.set(d.numericId, d.id);
+
+  const branchMembers = filterMembersForBranch(allMembers, branchScope, branchRootPersonId);
+  const existingSnapshotMap = new Map<string, SharedBranchMemberDoc>();
+  if (existingBranchSnap.exists()) {
+    try {
+      const existingMemberSnap = await getDocs(collection(db, 'sharedBranches', branchKey, 'members'));
+      for (const d of existingMemberSnap.docs) {
+        existingSnapshotMap.set(d.id, d.data() as SharedBranchMemberDoc);
+      }
+    } catch {
+      // Ignore transient subcollection read error
+    }
+  }
+
+  const batch = writeBatch(db);
+  if (!existingBranchSnap.exists()) {
+    batch.set(branchRef, {
+      id: branchKey,
+      numericId: toNumericId(branchKey),
+      ownerUid,
+      ownerName: clamp(ownerName, 120) || 'Branch Owner',
+      branchId: safeBranchId,
+      branchScope,
+      branchRootPersonId: Math.max(0, branchRootPersonId || 0),
+      branchLabel: clamp(branchLabel, 120) || 'Whole Family Tree',
+      viewerUids: [],
+      contributorUids: [],
+      editorUids: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.update(branchRef, {
+      ownerName: clamp(ownerName, 120) || 'Branch Owner',
+      branchLabel: clamp(branchLabel, 120) || 'Whole Family Tree',
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const desiredSourceIds = new Set<string>();
+  for (const m of branchMembers) {
+    const memberDocId = `src_${m.personId}`;
+    desiredSourceIds.add(memberDocId);
+    const existingMember = existingSnapshotMap.get(memberDocId);
+    const rawDoc = rawDocs.find((d) => d.numericId === m.personId);
+    const isClaimedShared = Boolean(m.hasAccount) && m.visibility !== 'private';
+    const allowRicherDetails = !m.isLiving || isClaimedShared;
+    const maskedLastName = m.isLiving && !m.hasAccount
+      ? (m.lastName ? `${m.lastName.trim().charAt(0)}.` : '')
+      : m.lastName;
+
+    const payload: Record<string, unknown> = {
+      id: memberDocId,
+      numericId: m.personId,
+      branchKey,
+      ownerUid,
+      sourceMemberId: docIdByNumeric.get(m.personId) || '',
+      sourceMemberNumericId: m.personId,
+      linkedUid: rawDoc?.linkedUid || '',
+      firstName: clamp(m.firstName, 80) || 'Relative',
+      lastName: clamp(maskedLastName, 80),
+      gender: safeGender(m.gender),
+      isLiving: Boolean(m.isLiving),
+      relationshipType: safeRelationship(m.relationshipType),
+      relationshipConfidence: safeConfidence(m.relationshipConfidence),
+      anchorPersonNumericId: Math.max(0, m.anchorPersonNumericId || 0),
+      anchorRelationshipType: safeRelationship(m.anchorRelationshipType || m.relationshipType),
+      coAnchorPersonNumericId: Math.max(0, m.coAnchorPersonNumericId || 0),
+      originPlaceName: allowRicherDetails ? clamp(m.placeOfOrigin?.name, 120) : '',
+      originPlaceCountry: allowRicherDetails ? clamp(m.placeOfOrigin?.country, 100) : '',
+      notes: allowRicherDetails ? clamp(m.notes, 600) : '',
+      createdByUid: existingMember?.createdByUid || ownerUid,
+      createdByName: existingMember?.createdByName || clamp(ownerName, 120) || 'Branch Owner',
+      updatedByUid: ownerUid,
+      updatedByName: clamp(ownerName, 120) || 'Branch Owner',
+      createdAt: existingMember ? existingMember.createdAt : serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (allowRicherDetails && m.birthDate) payload.birthDate = clamp(m.birthDate, 32);
+    if (!m.isLiving && m.deathDate) payload.deathDate = clamp(m.deathDate, 32);
+
+    batch.set(doc(db, 'sharedBranches', branchKey, 'members', memberDocId), payload);
+  }
+
+  // Remove stale owner-synced src_* entries that no longer belong to the branch (preserving contributor-added bm_* entries)
+  for (const [docId] of existingSnapshotMap.entries()) {
+    if (docId.startsWith('src_') && !desiredSourceIds.has(docId)) {
+      batch.delete(doc(db, 'sharedBranches', branchKey, 'members', docId));
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `sharedBranches/${branchKey}`);
+  }
+}
+
+async function syncAllOwnerSharedBranchesFs(ownerUid: string): Promise<void> {
+  const userSnap = await getDoc(doc(db, 'users', ownerUid));
+  if (!userSnap.exists()) return;
+  const userDoc = userSnap.data() as UserAccountDoc;
+  const ownerName = clamp(userDoc.displayName || `${userDoc.firstName} ${userDoc.lastName}`, 120) || 'Branch Owner';
+  const branchSnap = await getDocs(query(collection(db, 'sharedBranches'), where('ownerUid', '==', ownerUid)));
+  for (const d of branchSnap.docs) {
+    const b = d.data() as SharedBranchDoc;
+    await syncOwnerSharedBranchFs(
+      ownerUid,
+      ownerName,
+      b.branchId,
+      safeBranchScope(b.branchScope),
+      b.branchRootPersonId || 0,
+      b.branchLabel,
+    );
+  }
 }
 
 export async function createFamilyInvitationFs(
   uid: string,
   data: {
-    personId: number;
-    inviteeEmail: string;
-    relationshipType: string;
+    personId?: number;
+    inviteeEmail?: string;
+    relationshipType?: string;
+    shareMode?: InvitationShareMode;
+    branchId?: string;
+    branchScope?: BranchScope;
+    branchRootPersonId?: number;
+    branchLabel?: string;
+    permissionLevel?: BranchPermissionLevel;
   },
-): Promise<{ inviteCode: string }> {
+): Promise<{
+  inviteCode: string;
+  inviteId: string;
+  inviteUrl: string;
+  shareMode: InvitationShareMode;
+  branchId: string;
+  branchLabel: string;
+  permissionLevel: BranchPermissionLevel;
+  inviterName: string;
+  personName: string;
+}> {
   const user = requireVerifiedCurrentUser();
-  const inviteeEmail = data.inviteeEmail.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inviteeEmail) || inviteeEmail.length > 254) {
-    throw new Error('Enter a valid email address for the invited relative.');
-  }
-  if (user.email && inviteeEmail === user.email.trim().toLowerCase()) {
-    throw new Error('You cannot invite your own email address.');
+  const rawEmail = (data.inviteeEmail || '').trim().toLowerCase();
+  const shareMode: InvitationShareMode = data.shareMode
+    ? data.shareMode
+    : rawEmail
+    ? 'email'
+    : 'link';
+
+  if (shareMode === 'email') {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 254) {
+      throw new Error('Enter a valid email address for the invited relative.');
+    }
+    if (user.email && rawEmail === user.email.trim().toLowerCase()) {
+      throw new Error('You cannot invite your own email address.');
+    }
+  } else if (rawEmail && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 254)) {
+    throw new Error('Enter a valid email address or leave email blank to use a share link.');
   }
 
   const members = await listOwnerSubcollection<FamilyMemberDoc>(uid, 'familyMembers');
-  const member = members.find((m) => m.numericId === data.personId);
-  if (!member || member.linkedUid) {
-    throw new Error('Only an unclaimed family record in your tree can be invited.');
-  }
-  if (!member.isLiving) {
-    throw new Error('Deceased family members cannot be invited to claim an account.');
+  const personId = typeof data.personId === 'number' && data.personId > 0 ? data.personId : 0;
+  let member: FamilyMemberDoc | undefined;
+  if (personId > 0) {
+    member = members.find((m) => m.numericId === personId);
+    if (!member || member.linkedUid) {
+      throw new Error('Only an unclaimed living family record in your tree can be linked by invitation.');
+    }
+    if (!member.isLiving) {
+      throw new Error('Deceased family members cannot be invited to claim an account.');
+    }
   }
 
   const userSnap = await getDoc(doc(db, 'users', uid));
   if (!userSnap.exists()) throw new Error('User account record not found.');
   const userDoc = userSnap.data() as UserAccountDoc;
+  const inviterName = clamp(userDoc.displayName || `${userDoc.firstName} ${userDoc.lastName}`, 120) || 'GeoSmart Member';
+
+  const branchScope = safeBranchScope(data.branchScope);
+  const branchRootPersonId = branchScope === 'person' ? Math.max(0, data.branchRootPersonId || personId || 0) : 0;
+  const branchId = clamp(
+    data.branchId || (branchScope === 'person' && branchRootPersonId > 0 ? `person_${branchRootPersonId}` : branchScope),
+    48,
+  ).replace(/[^a-zA-Z0-9_-]/g, '_') || 'all';
+  const branchLabel = clamp(data.branchLabel, 120) || 'Whole Family Tree';
+  const permissionLevel = safePermissionLevel(data.permissionLevel);
+
+  // Sync the owner's branch snapshot before issuing the invitation
+  await syncOwnerSharedBranchFs(uid, inviterName, branchId, branchScope, branchRootPersonId, branchLabel);
 
   const inviteCode = generateInviteCode();
   const inviteCodeHash = await sha256Hex(inviteCode);
-  const inviteId = generateSafeId('inv');
+  const inviteId = `inv_${inviteCodeHash}`;
   const expiresAt = Timestamp.fromDate(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000));
+  const personName = member
+    ? clamp(`${member.firstName} ${member.lastName}`, 160)
+    : branchLabel;
+  const logId = generateSafeId('blog');
+
+  let supersededPendingInv: FamilyInvitationDoc | null = null;
+  if (member?.pendingInviteId) {
+    try {
+      const prevInvSnap = await getDoc(doc(db, 'familyInvitations', member.pendingInviteId));
+      if (prevInvSnap.exists()) {
+        const prevInv = prevInvSnap.data() as FamilyInvitationDoc;
+        if (prevInv.inviterUid === uid && prevInv.status === 'pending') {
+          supersededPendingInv = { ...prevInv, id: prevInv.id || prevInvSnap.id };
+        }
+      }
+    } catch {
+      // Ignore if previous invitation doc no longer exists
+    }
+  }
 
   const batch = writeBatch(db);
-  batch.update(doc(db, 'users', uid, 'familyMembers', member.id), {
-    pendingInviteId: inviteId,
-    updatedAt: serverTimestamp(),
-  });
+  if (supersededPendingInv) {
+    batch.update(doc(db, 'familyInvitations', supersededPendingInv.id), {
+      ...buildInvitationLegacyUpdateCleanup(supersededPendingInv, supersededPendingInv.id, 'revoke'),
+      status: 'revoked',
+      updatedAt: serverTimestamp(),
+    });
+    const revokeLogId = generateSafeId('blog');
+    batch.set(
+      doc(db, 'branchAuditLogs', revokeLogId),
+      buildBranchAuditPayload({
+        logId: revokeLogId,
+        ownerUid: uid,
+        actorUid: uid,
+        actorName: inviterName,
+        action: 'INVITE_REVOKED',
+        branchId: supersededPendingInv.branchId || 'all',
+        branchLabel: supersededPendingInv.branchLabel || 'Whole Family Tree',
+        invitationId: supersededPendingInv.id,
+        targetName: supersededPendingInv.inviteeEmail || supersededPendingInv.personName || 'Invited relative',
+        previousPermission: safePermissionLevel(supersededPendingInv.permissionLevel),
+        newPermission: '',
+        summary: `Superseded previous pending invitation for ${supersededPendingInv.personName} with a newer invitation.`,
+      }),
+    );
+  }
+  if (member) {
+    batch.update(doc(db, 'users', uid, 'familyMembers', member.id), {
+      pendingInviteId: inviteId,
+      updatedAt: serverTimestamp(),
+    });
+  }
   batch.set(doc(db, 'familyInvitations', inviteId), {
     id: inviteId,
     numericId: toNumericId(inviteId),
     inviterUid: uid,
-    inviterName: clamp(userDoc.displayName || `${userDoc.firstName} ${userDoc.lastName}`, 120) || 'GeoSmart Member',
+    inviterName,
     inviterFirstName: clamp(userDoc.firstName, 80) || 'GeoSmart',
     inviterLastName: clamp(userDoc.lastName, 80),
     inviterGender: safeGender(userDoc.gender),
-    memberId: member.id,
-    memberNumericId: member.numericId,
-    personName: clamp(`${member.firstName} ${member.lastName}`, 160),
-    inviteeEmail: clamp(inviteeEmail, 254),
+    memberId: member ? member.id : 'branch_invite',
+    memberNumericId: member ? member.numericId : 0,
+    personName,
+    inviteeEmail: shareMode === 'email' ? clamp(rawEmail, 254) : '',
+    shareMode,
+    branchId,
+    branchScope,
+    branchRootPersonId,
+    branchLabel,
+    permissionLevel,
     inviteCodeHash,
-    relationshipType: member.relationshipType,
-    gender: safeGender(member.gender),
+    relationshipType: member ? member.relationshipType : safeRelationship(data.relationshipType || 'relative'),
+    gender: member ? safeGender(member.gender) : 'unspecified',
     inviterFamilyCount: members.length,
     status: 'pending',
     acceptedByUid: '',
+    declinedByUid: '',
     expiresAt,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+  batch.set(
+    doc(db, 'branchAuditLogs', logId),
+    buildBranchAuditPayload({
+      logId,
+      ownerUid: uid,
+      actorUid: uid,
+      actorName: inviterName,
+      action: 'INVITE_CREATED',
+      branchId,
+      branchLabel,
+      invitationId: inviteId,
+      targetName: member ? personName : rawEmail || 'Share link invitation',
+      previousPermission: '',
+      newPermission: permissionLevel,
+      summary: `Created ${shareMode === 'link' ? 'share-link' : 'email'} invitation for "${branchLabel}" with ${permissionLevel} permission${member ? ` (${personName})` : ''}.`,
+    }),
+  );
 
   try {
     await batch.commit();
@@ -1578,11 +2685,71 @@ export async function createFamilyInvitationFs(
   await recordActivityEventFs(
     uid,
     'FAMILY_INVITATION_CREATED',
-    `Created family invitation for ${member.firstName} ${member.lastName} (${member.relationshipType})`,
-    'person',
+    `Created invitation for "${branchLabel}" (${permissionLevel} access)`,
+    'branch',
   );
 
-  return { inviteCode };
+  return {
+    inviteCode,
+    inviteId,
+    inviteUrl: buildInvitationLink(inviteCode),
+    shareMode,
+    branchId,
+    branchLabel,
+    permissionLevel,
+    inviterName,
+    personName,
+  };
+}
+
+export async function recordBranchShareChannelFs(
+  uid: string,
+  params: {
+    channel: 'link' | 'sms' | 'whatsapp';
+    invitationId: string;
+    branchId: string;
+    branchLabel: string;
+    permissionLevel: BranchPermissionLevel;
+    targetName?: string;
+  },
+): Promise<void> {
+  const user = requireVerifiedCurrentUser();
+  if (user.uid !== uid) return;
+  const userSnap = await getDoc(doc(db, 'users', uid));
+  const userDoc = userSnap.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const actorName = clamp(userDoc?.displayName || `${userDoc?.firstName || ''} ${userDoc?.lastName || ''}`, 120) || 'Branch Owner';
+
+  const action: BranchAuditAction =
+    params.channel === 'whatsapp'
+      ? 'INVITE_SHARED_WHATSAPP'
+      : params.channel === 'sms'
+      ? 'INVITE_SHARED_SMS'
+      : 'INVITE_SHARED_LINK';
+  const channelLabel =
+    params.channel === 'whatsapp' ? 'WhatsApp' : params.channel === 'sms' ? 'SMS' : 'link';
+
+  const logId = generateSafeId('blog');
+  try {
+    await setDoc(
+      doc(db, 'branchAuditLogs', logId),
+      buildBranchAuditPayload({
+        logId,
+        ownerUid: uid,
+        actorUid: uid,
+        actorName,
+        action,
+        branchId: params.branchId,
+        branchLabel: params.branchLabel,
+        invitationId: params.invitationId,
+        targetName: params.targetName || 'Relative',
+        previousPermission: '',
+        newPermission: params.permissionLevel,
+        summary: `Shared invitation via ${channelLabel} for "${params.branchLabel}" (${params.permissionLevel} access).`,
+      }),
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `branchAuditLogs/${logId}`);
+  }
 }
 
 export async function getSentFamilyInvitationsFs(uid: string): Promise<FamilyInvitationRecord[]> {
@@ -1591,7 +2758,7 @@ export async function getSentFamilyInvitationsFs(uid: string): Promise<FamilyInv
   try {
     const q = query(collection(db, path), where('inviterUid', '==', uid));
     const snap = await getDocs(q);
-    docs = snap.docs.map((d) => d.data() as FamilyInvitationDoc);
+    docs = snap.docs.map((d) => ({ ...(d.data() as FamilyInvitationDoc), id: d.id }));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -1599,19 +2766,28 @@ export async function getSentFamilyInvitationsFs(uid: string): Promise<FamilyInv
   return [...docs]
     .sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt))
     .map((inv) => ({
-      id: inv.numericId,
+      id: typeof inv.numericId === 'number' && inv.numericId >= 1 ? inv.numericId : toNumericId(inv.id),
+      inviteId: inv.id,
       inviterUserId: toNumericId(inv.inviterUid),
       inviterName: inv.inviterName,
       personId: inv.memberNumericId,
       personName: inv.personName,
-      inviteeEmail: inv.inviteeEmail,
+      inviteeEmail: inv.inviteeEmail || null,
       inviteCode: null,
+      shareMode: inv.shareMode || (inv.inviteeEmail ? 'email' : 'link'),
+      branchId: inv.branchId || 'all',
+      branchScope: safeBranchScope(inv.branchScope),
+      branchRootPersonId: inv.branchRootPersonId || 0,
+      branchLabel: inv.branchLabel || 'Whole Family Tree',
+      permissionLevel: safePermissionLevel(inv.permissionLevel),
       relationshipType: inv.relationshipType,
       gender: inv.gender === 'unspecified' ? null : inv.gender,
       status: inv.status,
+      acceptedByUid: inv.acceptedByUid || '',
       expiresAt: tsToIso(inv.expiresAt),
       createdAt: tsToIso(inv.createdAt),
       acceptedAt: inv.acceptedAt ? tsToIso(inv.acceptedAt) : null,
+      declinedAt: inv.declinedAt ? tsToIso(inv.declinedAt) : null,
     }));
 }
 
@@ -1622,7 +2798,7 @@ async function listReceivedPendingInvitations(email: string, uid: string): Promi
   try {
     const q = query(collection(db, path), where('inviteeEmail', '==', emailLower));
     const snap = await getDocs(q);
-    docs = snap.docs.map((d) => d.data() as FamilyInvitationDoc);
+    docs = snap.docs.map((d) => ({ ...(d.data() as FamilyInvitationDoc), id: d.id }));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -1652,36 +2828,151 @@ export async function getKinshipDiscoverySuggestionsFs(
     emailVerified: true,
     suggestions: pending.map((inv) => ({
       invitationId: inv.numericId,
+      inviteId: inv.id,
       personId: inv.memberNumericId,
       discoveredByUserId: toNumericId(inv.inviterUid),
       discoveredByName: inv.inviterName || 'A GeoSmart member',
       suggestedRelationship: inv.relationshipType,
       suggestedGender: inv.gender === 'unspecified' ? null : inv.gender,
       personName: inv.personName,
-      matchReason: 'A family invitation was sent to your verified email address.',
+      matchReason: 'A family branch invitation was sent to your verified email address.',
       totalFamilyInNetwork: inv.inviterFamilyCount,
+      shareMode: inv.shareMode || 'email',
+      branchId: inv.branchId || 'all',
+      branchScope: safeBranchScope(inv.branchScope),
+      branchLabel: inv.branchLabel || 'Whole Family Tree',
+      permissionLevel: safePermissionLevel(inv.permissionLevel),
+      expiresAt: tsToIso(inv.expiresAt),
     })),
   };
 }
 
+async function resolveInvitationByCode(uid: string, inviteCode: string): Promise<FamilyInvitationDoc | null> {
+  const cleanCode = inviteCode.trim();
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(cleanCode)) {
+    throw new Error('Invalid invitation code format.');
+  }
+
+  const hash = await sha256Hex(cleanCode);
+  const directInviteId = `inv_${hash}`;
+
+  try {
+    const snap = await getDoc(doc(db, 'familyInvitations', directInviteId));
+    if (snap.exists()) {
+      return { ...(snap.data() as FamilyInvitationDoc), id: snap.id };
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (!msg.includes('permission') && !msg.includes('insufficient')) {
+      handleFirestoreError(err, OperationType.GET, `familyInvitations/${directInviteId}`);
+    }
+  }
+
+  const fbUser = auth.currentUser;
+  if (fbUser?.email && fbUser.emailVerified) {
+    const emailMatches = await listReceivedPendingInvitations(fbUser.email, uid);
+    const legacyMatch = emailMatches.find((inv) => inv.inviteCodeHash === hash);
+    if (legacyMatch) return legacyMatch;
+  }
+
+  return null;
+}
+
+export async function lookupInvitationByCodeFs(
+  uid: string,
+  inviteCode: string,
+): Promise<KinshipDiscoveryMatch | null> {
+  requireVerifiedCurrentUser();
+  const inv = await resolveInvitationByCode(uid, inviteCode);
+  if (!inv) {
+    throw new Error('Invitation link or code was not found, or it is restricted to another email address.');
+  }
+  if (inv.inviterUid === uid) {
+    throw new Error('You created this invitation. Share the link with a relative to let them accept or decline.');
+  }
+  if (inv.status === 'accepted') {
+    throw new Error('This invitation has already been accepted.');
+  }
+  if (inv.status === 'declined') {
+    throw new Error('This invitation was declined.');
+  }
+  if (inv.status === 'revoked') {
+    throw new Error('This invitation has been revoked by the branch owner.');
+  }
+  if (inv.status === 'expired' || tsToMs(inv.expiresAt) <= Date.now()) {
+    throw new Error('This invitation has expired.');
+  }
+
+  return {
+    invitationId: inv.numericId,
+    inviteId: inv.id,
+    inviteCode: inviteCode.trim(),
+    personId: inv.memberNumericId,
+    discoveredByUserId: toNumericId(inv.inviterUid),
+    discoveredByName: inv.inviterName || 'A GeoSmart member',
+    suggestedRelationship: inv.relationshipType,
+    suggestedGender: inv.gender === 'unspecified' ? null : inv.gender,
+    personName: inv.personName,
+    matchReason: `${inv.inviterName || 'A relative'} invited you to join "${inv.branchLabel || 'Whole Family Tree'}".`,
+    totalFamilyInNetwork: inv.inviterFamilyCount,
+    shareMode: inv.shareMode || (inv.inviteeEmail ? 'email' : 'link'),
+    branchId: inv.branchId || 'all',
+    branchScope: safeBranchScope(inv.branchScope),
+    branchLabel: inv.branchLabel || 'Whole Family Tree',
+    permissionLevel: safePermissionLevel(inv.permissionLevel),
+    expiresAt: tsToIso(inv.expiresAt),
+  };
+}
+
 async function acceptInvitationDoc(uid: string, inviteDoc: FamilyInvitationDoc): Promise<void> {
+  if (inviteDoc.inviterUid === uid) {
+    throw new Error('You cannot accept your own invitation.');
+  }
+  if (inviteDoc.status !== 'pending' || tsToMs(inviteDoc.expiresAt) <= Date.now()) {
+    throw new Error('This invitation is no longer pending or has expired.');
+  }
+
+  const userSnap = await getDoc(doc(db, 'users', uid));
+  const userDoc = userSnap.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const granteeName = clamp(
+    userDoc?.displayName || `${userDoc?.firstName || ''} ${userDoc?.lastName || ''}` || auth.currentUser?.displayName || 'Relative',
+    120,
+  ) || 'Relative';
+
   const existingFamily = await listOwnerSubcollection<FamilyMemberDoc>(uid, 'familyMembers');
   const alreadyLinked = existingFamily.find((m) => m.linkedUid === inviteDoc.inviterUid);
 
   const reciprocalType = getInverseRelationship(inviteDoc.relationshipType);
   const newMemberId = generateSafeId('mem');
 
+  const branchId = inviteDoc.branchId || 'all';
+  const branchScope = safeBranchScope(inviteDoc.branchScope);
+  const branchRootPersonId = inviteDoc.branchRootPersonId || 0;
+  const branchLabel = inviteDoc.branchLabel || 'Whole Family Tree';
+  const permissionLevel = safePermissionLevel(inviteDoc.permissionLevel);
+  const permId = `${inviteDoc.inviterUid}__${branchId}__${uid}`;
+  const branchKey = `${inviteDoc.inviterUid}__${branchId}`;
+
+  let existingPermSnap = null;
+  if (inviteDoc.branchId) {
+    existingPermSnap = await getDoc(doc(db, 'branchPermissions', permId)).catch(() => null);
+  }
+
   const batch = writeBatch(db);
   batch.update(doc(db, 'familyInvitations', inviteDoc.id), {
+    ...buildInvitationLegacyUpdateCleanup(inviteDoc, inviteDoc.id, 'accept'),
     status: 'accepted',
     acceptedByUid: uid,
     acceptedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
-  batch.update(doc(db, 'users', inviteDoc.inviterUid, 'familyMembers', inviteDoc.memberId), {
-    linkedUid: uid,
-    updatedAt: serverTimestamp(),
-  });
+
+  if (inviteDoc.memberId && inviteDoc.memberId !== 'branch_invite') {
+    batch.update(doc(db, 'users', inviteDoc.inviterUid, 'familyMembers', inviteDoc.memberId), {
+      linkedUid: uid,
+      updatedAt: serverTimestamp(),
+    });
+  }
 
   if (!alreadyLinked) {
     batch.set(doc(db, 'users', uid, 'familyMembers', newMemberId), {
@@ -1697,6 +2988,7 @@ async function acceptInvitationDoc(uid: string, inviteDoc: FamilyInvitationDoc):
       isLiving: true,
       relationshipType: reciprocalType,
       inverseRelationshipType: inviteDoc.relationshipType,
+      relationshipConfidence: 'confirmed',
       notes: '',
       visibility: 'private',
       originPlaceName: '',
@@ -1706,13 +2998,85 @@ async function acceptInvitationDoc(uid: string, inviteDoc: FamilyInvitationDoc):
     });
   }
 
+  if (inviteDoc.branchId) {
+    if (existingPermSnap && existingPermSnap.exists()) {
+      batch.update(doc(db, 'branchPermissions', permId), {
+        ownerName: clamp(inviteDoc.inviterName, 120) || 'Branch Owner',
+        granteeName,
+        branchLabel,
+        permissionLevel,
+        status: 'active',
+        invitationId: inviteDoc.id,
+        revokedAt: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(doc(db, 'branchPermissions', permId), {
+        id: permId,
+        numericId: toNumericId(permId),
+        ownerUid: inviteDoc.inviterUid,
+        ownerName: clamp(inviteDoc.inviterName, 120) || 'Branch Owner',
+        granteeUid: uid,
+        granteeName,
+        branchId,
+        branchScope,
+        branchRootPersonId,
+        branchLabel,
+        permissionLevel,
+        status: 'active',
+        invitationId: inviteDoc.id,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.update(doc(db, 'sharedBranches', branchKey), {
+      viewerUids: arrayUnion(uid),
+      contributorUids:
+        permissionLevel === 'add' || permissionLevel === 'edit'
+          ? arrayUnion(uid)
+          : arrayRemove(uid),
+      editorUids:
+        permissionLevel === 'edit'
+          ? arrayUnion(uid)
+          : arrayRemove(uid),
+      updatedAt: serverTimestamp(),
+    });
+
+    const logId = generateSafeId('blog');
+    batch.set(
+      doc(db, 'branchAuditLogs', logId),
+      buildBranchAuditPayload({
+        logId,
+        ownerUid: inviteDoc.inviterUid,
+        actorUid: uid,
+        actorName: granteeName,
+        action: 'INVITE_ACCEPTED',
+        branchId,
+        branchLabel,
+        invitationId: inviteDoc.id,
+        permissionId: permId,
+        targetUid: uid,
+        targetName: granteeName,
+        previousPermission: '',
+        newPermission: permissionLevel,
+        summary: `${granteeName} accepted invitation to "${branchLabel}" with ${permissionLevel} access.`,
+      }),
+    );
+  }
+
   try {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `familyInvitations/${inviteDoc.id}`);
   }
 
-  await recordActivityEventFs(uid, 'FAMILY_INVITATION_ACCEPTED', 'Accepted a family invitation', 'person');
+  await recordActivityEventFs(
+    uid,
+    'FAMILY_INVITATION_ACCEPTED',
+    `Accepted invitation from ${inviteDoc.inviterName} for "${branchLabel}" (${permissionLevel})`,
+    'branch',
+  );
 }
 
 export async function claimDiscoveredPersonFs(uid: string, invitationNumericId: number): Promise<void> {
@@ -1729,22 +3093,717 @@ export async function claimDiscoveredPersonFs(uid: string, invitationNumericId: 
 }
 
 export async function acceptFamilyInvitationByCodeFs(uid: string, inviteCode: string): Promise<void> {
-  const user = requireVerifiedCurrentUser();
-  if (!user.email) throw new Error('A verified email is required to accept this invitation.');
-
-  const cleanCode = inviteCode.trim();
-  if (!/^[A-Za-z0-9_-]{8,64}$/.test(cleanCode)) {
-    throw new Error('Invalid or expired invitation code.');
+  requireVerifiedCurrentUser();
+  const match = await resolveInvitationByCode(uid, inviteCode);
+  if (!match || match.status !== 'pending' || tsToMs(match.expiresAt) <= Date.now()) {
+    throw new Error('This invitation link or code is invalid, already used, or expired.');
   }
-
-  const hash = await sha256Hex(cleanCode);
-  const pending = await listReceivedPendingInvitations(user.email, uid);
-  const match = pending.find((inv) => inv.inviteCodeHash === hash);
-  if (!match) {
-    throw new Error('Invalid or expired invitation code for this email address.');
-  }
-
   await acceptInvitationDoc(uid, match);
+}
+
+export async function declineFamilyInvitationFs(
+  uid: string,
+  params: { inviteId?: string; invitationNumericId?: number; inviteCode?: string },
+): Promise<void> {
+  const user = requireVerifiedCurrentUser();
+  let match: FamilyInvitationDoc | null = null;
+
+  if (params.inviteCode) {
+    match = await resolveInvitationByCode(uid, params.inviteCode);
+  } else if (params.inviteId) {
+    const snap = await getDoc(doc(db, 'familyInvitations', params.inviteId));
+    if (snap.exists()) match = { ...(snap.data() as FamilyInvitationDoc), id: snap.id };
+  } else if (typeof params.invitationNumericId === 'number' && user.email) {
+    const pending = await listReceivedPendingInvitations(user.email, uid);
+    match = pending.find((inv) => inv.numericId === params.invitationNumericId) || null;
+  }
+
+  if (!match || match.status !== 'pending' || tsToMs(match.expiresAt) <= Date.now()) {
+    throw new Error('This invitation is no longer pending or has expired.');
+  }
+  if (match.inviterUid === uid) {
+    throw new Error('You cannot decline your own invitation.');
+  }
+
+  const userSnap = await getDoc(doc(db, 'users', uid));
+  const userDoc = userSnap.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const recipientName = clamp(
+    userDoc?.displayName || `${userDoc?.firstName || ''} ${userDoc?.lastName || ''}` || user.displayName || 'Invited Relative',
+    120,
+  ) || 'Invited Relative';
+
+  const branchId = match.branchId || 'all';
+  const branchLabel = match.branchLabel || 'Whole Family Tree';
+  const permissionLevel = safePermissionLevel(match.permissionLevel);
+  const logId = generateSafeId('blog');
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'familyInvitations', match.id), {
+    ...buildInvitationLegacyUpdateCleanup(match, match.id, 'decline'),
+    status: 'declined',
+    declinedByUid: uid,
+    declinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(
+    doc(db, 'branchAuditLogs', logId),
+    buildBranchAuditPayload({
+      logId,
+      ownerUid: match.inviterUid,
+      actorUid: uid,
+      actorName: recipientName,
+      action: 'INVITE_DECLINED',
+      branchId,
+      branchLabel,
+      invitationId: match.id,
+      targetUid: uid,
+      targetName: recipientName,
+      previousPermission: '',
+      newPermission: permissionLevel,
+      summary: `${recipientName} declined the invitation to "${branchLabel}" (${permissionLevel}).`,
+    }),
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `familyInvitations/${match.id}`);
+  }
+}
+
+export async function revokeFamilyInvitationFs(uid: string, inviteId: string): Promise<void> {
+  requireVerifiedCurrentUser();
+  const invRef = doc(db, 'familyInvitations', inviteId);
+  const snap = await getDoc(invRef);
+  if (!snap.exists()) throw new Error('Invitation not found.');
+  const inv = snap.data() as FamilyInvitationDoc;
+  if (inv.inviterUid !== uid) throw new Error('Only the branch owner can revoke this invitation.');
+  if (inv.status !== 'pending') throw new Error('Only pending invitations can be revoked.');
+
+  let clearMemberPendingInvite = false;
+  if (inv.memberId && inv.memberId !== 'branch_invite') {
+    try {
+      const memSnap = await getDoc(doc(db, 'users', uid, 'familyMembers', inv.memberId));
+      if (memSnap.exists() && (memSnap.data() as FamilyMemberDoc).pendingInviteId === inviteId) {
+        clearMemberPendingInvite = true;
+      }
+    } catch {
+      // Ignore if member doc was already removed
+    }
+  }
+
+  const raw = inv as unknown as Record<string, unknown>;
+  const logId = generateSafeId('blog');
+  const resolvedInvId = inviteId;
+  const fallbackHash = /^inv_[a-f0-9]{64}$/.test(resolvedInvId)
+    ? resolvedInvId.slice(4)
+    : await sha256Hex(resolvedInvId);
+  const updatePayload = {
+    ...buildInvitationLegacyUpdateCleanup(inv, resolvedInvId, 'revoke', fallbackHash),
+    numericId:
+      typeof raw.numericId === 'number' && Number.isFinite(raw.numericId) && Math.trunc(raw.numericId) >= 1
+        ? Math.trunc(raw.numericId)
+        : toNumericId(resolvedInvId),
+    memberNumericId:
+      typeof raw.memberNumericId === 'number' && Number.isFinite(raw.memberNumericId) && Math.trunc(raw.memberNumericId) >= 0
+        ? Math.trunc(raw.memberNumericId)
+        : 0,
+    inviterFamilyCount:
+      typeof raw.inviterFamilyCount === 'number' && Number.isFinite(raw.inviterFamilyCount)
+        ? Math.max(0, Math.min(5000, Math.trunc(raw.inviterFamilyCount)))
+        : 0,
+    ...('branchRootPersonId' in raw
+      ? {
+          branchRootPersonId:
+            typeof raw.branchRootPersonId === 'number' && Number.isFinite(raw.branchRootPersonId) && Math.trunc(raw.branchRootPersonId) >= 0
+              ? Math.trunc(raw.branchRootPersonId)
+              : 0,
+        }
+      : {}),
+    status: 'revoked',
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await updateDoc(invRef, updatePayload);
+  } catch (error) {
+    const isPermDenied =
+      (error as { code?: string })?.code === 'permission-denied' ||
+      (error instanceof Error && /insufficient permissions/i.test(error.message));
+    if (isPermDenied) {
+      try {
+        await deleteDoc(invRef);
+      } catch (deleteErr) {
+        handleFirestoreError(deleteErr, OperationType.UPDATE, `familyInvitations/${inviteId}`);
+      }
+    } else {
+      handleFirestoreError(error, OperationType.UPDATE, `familyInvitations/${inviteId}`);
+    }
+  }
+
+  try {
+    await setDoc(
+      doc(db, 'branchAuditLogs', logId),
+      buildBranchAuditPayload({
+        logId,
+        ownerUid: uid,
+        actorUid: uid,
+        actorName: inv.inviterName || 'Branch Owner',
+        action: 'INVITE_REVOKED',
+        branchId: inv.branchId || 'all',
+        branchLabel: inv.branchLabel || 'Whole Family Tree',
+        invitationId: resolvedInvId,
+        targetName: inv.inviteeEmail || inv.personName || 'Invited relative',
+        previousPermission: safePermissionLevel(inv.permissionLevel),
+        newPermission: '',
+        summary: `Revoked pending invitation for "${inv.branchLabel || 'Whole Family Tree'}" (${inv.personName || 'relative'}).`,
+      }),
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `branchAuditLogs/${logId}`);
+  }
+
+  if (clearMemberPendingInvite) {
+    try {
+      await updateDoc(doc(db, 'users', uid, 'familyMembers', inv.memberId), {
+        pendingInviteId: '',
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-blocking cleanup after invitation revocation
+    }
+  }
+
+  await recordActivityEventFs(uid, 'FAMILY_INVITATION_REVOKED', `Revoked invitation for ${inv.personName || 'relative'}`, 'branch');
+}
+
+export async function getOwnerBranchPermissionsFs(uid: string): Promise<BranchPermissionRecord[]> {
+  requireVerifiedCurrentUser();
+  const path = 'branchPermissions';
+  let docs: BranchPermissionDoc[] = [];
+  try {
+    const q = query(collection(db, path), where('ownerUid', '==', uid));
+    const snap = await getDocs(q);
+    docs = snap.docs.map((d) => d.data() as BranchPermissionDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+
+  return [...docs]
+    .sort((a, b) => tsToMs(b.updatedAt) - tsToMs(a.updatedAt))
+    .map((p) => ({
+      id: p.id,
+      numericId: p.numericId,
+      ownerUid: p.ownerUid,
+      ownerName: p.ownerName,
+      granteeUid: p.granteeUid,
+      granteeName: p.granteeName,
+      branchId: p.branchId,
+      branchScope: safeBranchScope(p.branchScope),
+      branchRootPersonId: p.branchRootPersonId || 0,
+      branchLabel: p.branchLabel,
+      permissionLevel: safePermissionLevel(p.permissionLevel),
+      status: p.status,
+      invitationId: p.invitationId,
+      createdAt: tsToIso(p.createdAt),
+      updatedAt: tsToIso(p.updatedAt),
+      revokedAt: p.revokedAt ? tsToIso(p.revokedAt) : null,
+    }));
+}
+
+async function computeBranchAccessLists(
+  ownerUid: string,
+  branchId: string,
+  override?: { granteeUid: string; status: 'active' | 'revoked'; permissionLevel: BranchPermissionLevel },
+): Promise<{ viewerUids: string[]; contributorUids: string[]; editorUids: string[] }> {
+  const q = query(collection(db, 'branchPermissions'), where('ownerUid', '==', ownerUid));
+  const snap = await getDocs(q);
+  const perms = snap.docs
+    .map((d) => d.data() as BranchPermissionDoc)
+    .filter((p) => p.branchId === branchId);
+
+  const byGrantee = new Map<string, { status: 'active' | 'revoked'; permissionLevel: BranchPermissionLevel }>();
+  for (const p of perms) {
+    byGrantee.set(p.granteeUid, {
+      status: p.status,
+      permissionLevel: safePermissionLevel(p.permissionLevel),
+    });
+  }
+  if (override) {
+    byGrantee.set(override.granteeUid, {
+      status: override.status,
+      permissionLevel: override.permissionLevel,
+    });
+  }
+
+  const viewerUids: string[] = [];
+  const contributorUids: string[] = [];
+  const editorUids: string[] = [];
+
+  for (const [granteeUid, entry] of byGrantee.entries()) {
+    if (entry.status !== 'active') continue;
+    viewerUids.push(granteeUid);
+    if (entry.permissionLevel === 'add' || entry.permissionLevel === 'edit') {
+      contributorUids.push(granteeUid);
+    }
+    if (entry.permissionLevel === 'edit') {
+      editorUids.push(granteeUid);
+    }
+  }
+  return { viewerUids, contributorUids, editorUids };
+}
+
+export async function updateBranchPermissionLevelFs(
+  uid: string,
+  permissionId: string,
+  nextLevel: BranchPermissionLevel,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const permRef = doc(db, 'branchPermissions', permissionId);
+  const snap = await getDoc(permRef);
+  if (!snap.exists()) throw new Error('Permission record not found.');
+  const perm = snap.data() as BranchPermissionDoc;
+  if (perm.ownerUid !== uid) throw new Error('Only the branch owner can change permissions.');
+
+  const prevLevel = safePermissionLevel(perm.permissionLevel);
+  if (perm.status === 'active' && prevLevel === nextLevel) return;
+
+  const branchKey = `${perm.ownerUid}__${perm.branchId}`;
+  const lists = await computeBranchAccessLists(uid, perm.branchId, {
+    granteeUid: perm.granteeUid,
+    status: 'active',
+    permissionLevel: nextLevel,
+  });
+
+  const logId = generateSafeId('blog');
+  const batch = writeBatch(db);
+  batch.update(permRef, {
+    permissionLevel: nextLevel,
+    status: 'active',
+    revokedAt: deleteField(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'sharedBranches', branchKey), {
+    viewerUids: lists.viewerUids,
+    contributorUids: lists.contributorUids,
+    editorUids: lists.editorUids,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(
+    doc(db, 'branchAuditLogs', logId),
+    buildBranchAuditPayload({
+      logId,
+      ownerUid: uid,
+      actorUid: uid,
+      actorName: perm.ownerName || 'Branch Owner',
+      action: 'PERMISSION_CHANGED',
+      branchId: perm.branchId,
+      branchLabel: perm.branchLabel,
+      invitationId: perm.invitationId,
+      permissionId: perm.id,
+      targetUid: perm.granteeUid,
+      targetName: perm.granteeName,
+      previousPermission: perm.status === 'active' ? prevLevel : '',
+      newPermission: nextLevel,
+      summary:
+        perm.status === 'revoked'
+          ? `Restored ${perm.granteeName}'s access to "${perm.branchLabel}" as ${nextLevel}.`
+          : `Changed ${perm.granteeName}'s permission on "${perm.branchLabel}" from ${prevLevel} to ${nextLevel}.`,
+    }),
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `branchPermissions/${permissionId}`);
+  }
+
+  await recordActivityEventFs(
+    uid,
+    'BRANCH_PERMISSION_UPDATED',
+    `Updated ${perm.granteeName}'s access on "${perm.branchLabel}" to ${nextLevel}`,
+    'branch',
+  );
+}
+
+export async function revokeBranchPermissionFs(uid: string, permissionId: string): Promise<void> {
+  requireVerifiedCurrentUser();
+  const permRef = doc(db, 'branchPermissions', permissionId);
+  const snap = await getDoc(permRef);
+  if (!snap.exists()) throw new Error('Permission record not found.');
+  const perm = snap.data() as BranchPermissionDoc;
+  if (perm.ownerUid !== uid) throw new Error('Only the branch owner can revoke permissions.');
+  if (perm.status === 'revoked') return;
+
+  const prevLevel = safePermissionLevel(perm.permissionLevel);
+  const branchKey = `${perm.ownerUid}__${perm.branchId}`;
+  const lists = await computeBranchAccessLists(uid, perm.branchId, {
+    granteeUid: perm.granteeUid,
+    status: 'revoked',
+    permissionLevel: prevLevel,
+  });
+
+  const logId = generateSafeId('blog');
+  const batch = writeBatch(db);
+  batch.update(permRef, {
+    status: 'revoked',
+    revokedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'sharedBranches', branchKey), {
+    viewerUids: lists.viewerUids,
+    contributorUids: lists.contributorUids,
+    editorUids: lists.editorUids,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(
+    doc(db, 'branchAuditLogs', logId),
+    buildBranchAuditPayload({
+      logId,
+      ownerUid: uid,
+      actorUid: uid,
+      actorName: perm.ownerName || 'Branch Owner',
+      action: 'PERMISSION_REVOKED',
+      branchId: perm.branchId,
+      branchLabel: perm.branchLabel,
+      invitationId: perm.invitationId,
+      permissionId: perm.id,
+      targetUid: perm.granteeUid,
+      targetName: perm.granteeName,
+      previousPermission: prevLevel,
+      newPermission: '',
+      summary: `Revoked ${perm.granteeName}'s ${prevLevel} access on "${perm.branchLabel}".`,
+    }),
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `branchPermissions/${permissionId}`);
+  }
+
+  await recordActivityEventFs(
+    uid,
+    'BRANCH_PERMISSION_REVOKED',
+    `Revoked ${perm.granteeName}'s access on "${perm.branchLabel}"`,
+    'branch',
+  );
+}
+
+export async function getBranchAuditLogsFs(uid: string): Promise<BranchAuditLogEntry[]> {
+  requireVerifiedCurrentUser();
+  const path = 'branchAuditLogs';
+  let docs: BranchAuditLogDoc[] = [];
+  try {
+    const q = query(collection(db, path), where('ownerUid', '==', uid));
+    const snap = await getDocs(q);
+    docs = snap.docs.map((d) => d.data() as BranchAuditLogDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+
+  return [...docs]
+    .sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt))
+    .map((entry) => ({
+      id: entry.id,
+      numericId: entry.numericId,
+      ownerUid: entry.ownerUid,
+      actorUid: entry.actorUid,
+      actorName: entry.actorName,
+      action: entry.action,
+      branchId: entry.branchId,
+      branchLabel: entry.branchLabel,
+      invitationId: entry.invitationId,
+      permissionId: entry.permissionId,
+      targetUid: entry.targetUid,
+      targetName: entry.targetName,
+      previousPermission: entry.previousPermission || '',
+      newPermission: entry.newPermission || '',
+      summary: entry.summary,
+      createdAt: tsToIso(entry.createdAt),
+    }));
+}
+
+export async function getBranchesSharedWithMeFs(uid: string): Promise<SharedBranchSummary[]> {
+  requireVerifiedCurrentUser();
+  let permDocs: BranchPermissionDoc[] = [];
+  try {
+    const q = query(collection(db, 'branchPermissions'), where('granteeUid', '==', uid));
+    const snap = await getDocs(q);
+    permDocs = snap.docs
+      .map((d) => d.data() as BranchPermissionDoc)
+      .filter((p) => p.status === 'active');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'branchPermissions');
+  }
+
+  const summaries: SharedBranchSummary[] = [];
+  for (const perm of permDocs) {
+    const branchKey = `${perm.ownerUid}__${perm.branchId}`;
+    try {
+      const [branchSnap, membersSnap] = await Promise.all([
+        getDoc(doc(db, 'sharedBranches', branchKey)),
+        getDocs(collection(db, 'sharedBranches', branchKey, 'members')),
+      ]);
+      if (!branchSnap.exists()) continue;
+      const b = branchSnap.data() as SharedBranchDoc;
+      if (!(b.viewerUids || []).includes(uid)) continue;
+
+      const members: SharedBranchMemberRecord[] = membersSnap.docs
+        .map((d) => d.data() as SharedBranchMemberDoc)
+        .sort((a, bMem) => a.firstName.localeCompare(bMem.firstName))
+        .map((m) => ({
+          id: m.id,
+          numericId: m.numericId,
+          branchKey: m.branchKey,
+          ownerUid: m.ownerUid,
+          sourceMemberId: m.sourceMemberId,
+          sourceMemberNumericId: m.sourceMemberNumericId,
+          linkedUid: m.linkedUid,
+          firstName: m.firstName,
+          lastName: m.lastName,
+          gender: m.gender,
+          isLiving: m.isLiving,
+          birthDate: m.birthDate || null,
+          deathDate: m.deathDate || null,
+          relationshipType: m.relationshipType,
+          relationshipConfidence: safeConfidence(m.relationshipConfidence),
+          anchorPersonNumericId: m.anchorPersonNumericId || 0,
+          anchorRelationshipType: m.anchorRelationshipType,
+          coAnchorPersonNumericId: m.coAnchorPersonNumericId || 0,
+          originPlaceName: m.originPlaceName || '',
+          originPlaceCountry: m.originPlaceCountry || '',
+          notes: m.notes || '',
+          createdByUid: m.createdByUid,
+          createdByName: m.createdByName,
+          updatedByUid: m.updatedByUid,
+          updatedByName: m.updatedByName,
+          createdAt: tsToIso(m.createdAt),
+          updatedAt: tsToIso(m.updatedAt),
+        }));
+
+      summaries.push({
+        branchKey,
+        ownerUid: perm.ownerUid,
+        ownerName: b.ownerName || perm.ownerName,
+        branchId: perm.branchId,
+        branchScope: safeBranchScope(b.branchScope || perm.branchScope),
+        branchRootPersonId: b.branchRootPersonId || perm.branchRootPersonId || 0,
+        branchLabel: b.branchLabel || perm.branchLabel,
+        myPermission: safePermissionLevel(perm.permissionLevel),
+        permissionId: perm.id,
+        members,
+        updatedAt: tsToIso(b.updatedAt),
+      });
+    } catch {
+      // Skip if access was just revoked mid-fetch
+    }
+  }
+
+  return summaries.sort((a, b) => a.ownerName.localeCompare(b.ownerName));
+}
+
+export async function addMemberToSharedBranchFs(
+  uid: string,
+  params: {
+    branchKey: string;
+    permissionId: string;
+    firstName: string;
+    lastName?: string;
+    gender?: string;
+    isLiving?: boolean;
+    birthDate?: string | null;
+    deathDate?: string | null;
+    relationshipType: RelationshipType;
+    relationshipConfidence?: RelationshipConfidence;
+    originPlaceName?: string;
+    originPlaceCountry?: string;
+    notes?: string;
+  },
+): Promise<void> {
+  const user = requireVerifiedCurrentUser();
+  const firstName = clamp(params.firstName, 80);
+  if (!firstName) throw new Error('First name is required.');
+
+  const permSnap = await getDoc(doc(db, 'branchPermissions', params.permissionId));
+  if (!permSnap.exists()) throw new Error('Branch permission record not found.');
+  const perm = permSnap.data() as BranchPermissionDoc;
+  if (perm.granteeUid !== uid || perm.status !== 'active') {
+    throw new Error('Your permission on this branch is not active.');
+  }
+  if (perm.permissionLevel !== 'add' && perm.permissionLevel !== 'edit') {
+    throw new Error('You currently have View-only access on this branch.');
+  }
+
+  const userSnap = await getDoc(doc(db, 'users', uid));
+  const userDoc = userSnap.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const actorName = clamp(
+    userDoc?.displayName || `${userDoc?.firstName || ''} ${userDoc?.lastName || ''}` || user.displayName || 'Relative',
+    120,
+  ) || 'Relative';
+
+  const isLiving = params.isLiving !== false;
+  const rawLastName = clamp(params.lastName, 80);
+  const safeLast = isLiving ? (rawLastName ? `${rawLastName.charAt(0)}.` : '') : rawLastName;
+  const memberId = generateSafeId('bm');
+  const logId = generateSafeId('blog');
+  const relType = safeRelationship(params.relationshipType);
+  const confidence = safeConfidence(params.relationshipConfidence);
+
+  const memberPayload: Record<string, unknown> = {
+    id: memberId,
+    numericId: toNumericId(memberId),
+    branchKey: params.branchKey,
+    ownerUid: perm.ownerUid,
+    sourceMemberId: '',
+    sourceMemberNumericId: 0,
+    linkedUid: '',
+    firstName,
+    lastName: safeLast,
+    gender: safeGender(params.gender),
+    isLiving,
+    relationshipType: relType,
+    relationshipConfidence: confidence,
+    anchorPersonNumericId: 0,
+    anchorRelationshipType: relType,
+    coAnchorPersonNumericId: 0,
+    originPlaceName: !isLiving ? clamp(params.originPlaceName, 120) : '',
+    originPlaceCountry: !isLiving ? clamp(params.originPlaceCountry, 100) : '',
+    notes: !isLiving ? clamp(params.notes, 600) : '',
+    createdByUid: uid,
+    createdByName: actorName,
+    updatedByUid: uid,
+    updatedByName: actorName,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (!isLiving && params.birthDate) memberPayload.birthDate = clamp(params.birthDate, 32);
+  if (!isLiving && params.deathDate) memberPayload.deathDate = clamp(params.deathDate, 32);
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'sharedBranches', params.branchKey, 'members', memberId), memberPayload);
+  batch.set(
+    doc(db, 'branchAuditLogs', logId),
+    buildBranchAuditPayload({
+      logId,
+      ownerUid: perm.ownerUid,
+      actorUid: uid,
+      actorName,
+      action: 'BRANCH_MEMBER_ADDED',
+      branchId: perm.branchId,
+      branchLabel: perm.branchLabel,
+      permissionId: perm.id,
+      targetUid: uid,
+      targetName: `${firstName} ${safeLast}`.trim(),
+      previousPermission: perm.permissionLevel,
+      newPermission: perm.permissionLevel,
+      summary: `${actorName} added ${firstName} ${safeLast}`.trim() + ` (${relType}) to "${perm.branchLabel}".`,
+    }),
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `sharedBranches/${params.branchKey}/members/${memberId}`);
+  }
+}
+
+export async function updateMemberInSharedBranchFs(
+  uid: string,
+  params: {
+    branchKey: string;
+    permissionId: string;
+    memberId: string;
+    firstName?: string;
+    lastName?: string;
+    gender?: string;
+    relationshipType?: RelationshipType;
+    relationshipConfidence?: RelationshipConfidence;
+    originPlaceName?: string;
+    originPlaceCountry?: string;
+    notes?: string;
+  },
+): Promise<void> {
+  const user = requireVerifiedCurrentUser();
+  const [permSnap, memberSnap, userSnap] = await Promise.all([
+    getDoc(doc(db, 'branchPermissions', params.permissionId)),
+    getDoc(doc(db, 'sharedBranches', params.branchKey, 'members', params.memberId)),
+    getDoc(doc(db, 'users', uid)),
+  ]);
+  if (!permSnap.exists()) throw new Error('Branch permission record not found.');
+  const perm = permSnap.data() as BranchPermissionDoc;
+  if (perm.granteeUid !== uid || perm.status !== 'active' || perm.permissionLevel !== 'edit') {
+    throw new Error('Edit permission is required to modify members in this branch.');
+  }
+  if (!memberSnap.exists()) throw new Error('Branch member not found.');
+  const existing = memberSnap.data() as SharedBranchMemberDoc;
+  const userDoc = userSnap.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const actorName = clamp(
+    userDoc?.displayName || `${userDoc?.firstName || ''} ${userDoc?.lastName || ''}` || user.displayName || 'Relative',
+    120,
+  ) || 'Relative';
+
+  const isClaimedAccount = Boolean(existing.linkedUid);
+  const relType = params.relationshipType ? safeRelationship(params.relationshipType) : existing.relationshipType;
+  const confidence = params.relationshipConfidence
+    ? safeConfidence(params.relationshipConfidence)
+    : safeConfidence(existing.relationshipConfidence);
+
+  const updateFields: Record<string, unknown> = {
+    relationshipType: relType,
+    relationshipConfidence: confidence,
+    updatedByUid: uid,
+    updatedByName: actorName,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (!isClaimedAccount) {
+    if (params.firstName !== undefined) {
+      const fn = clamp(params.firstName, 80);
+      if (!fn) throw new Error('First name is required.');
+      updateFields.firstName = fn;
+    }
+    if (params.lastName !== undefined) {
+      const ln = clamp(params.lastName, 80);
+      updateFields.lastName = existing.isLiving ? (ln ? `${ln.charAt(0)}.` : '') : ln;
+    }
+    if (params.gender !== undefined) updateFields.gender = safeGender(params.gender);
+    if (!existing.isLiving) {
+      if (params.originPlaceName !== undefined) updateFields.originPlaceName = clamp(params.originPlaceName, 120);
+      if (params.originPlaceCountry !== undefined) updateFields.originPlaceCountry = clamp(params.originPlaceCountry, 100);
+      if (params.notes !== undefined) updateFields.notes = clamp(params.notes, 600);
+    }
+  } else if (params.notes !== undefined) {
+    updateFields.notes = clamp(params.notes, 600);
+  }
+
+  const logId = generateSafeId('blog');
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'sharedBranches', params.branchKey, 'members', params.memberId), updateFields);
+  batch.set(
+    doc(db, 'branchAuditLogs', logId),
+    buildBranchAuditPayload({
+      logId,
+      ownerUid: perm.ownerUid,
+      actorUid: uid,
+      actorName,
+      action: 'BRANCH_MEMBER_EDITED',
+      branchId: perm.branchId,
+      branchLabel: perm.branchLabel,
+      permissionId: perm.id,
+      targetUid: uid,
+      targetName: `${(updateFields.firstName as string) || existing.firstName} ${(updateFields.lastName as string) ?? existing.lastName}`.trim(),
+      previousPermission: perm.permissionLevel,
+      newPermission: perm.permissionLevel,
+      summary: `${actorName} updated ${existing.firstName} in "${perm.branchLabel}".`,
+    }),
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `sharedBranches/${params.branchKey}/members/${params.memberId}`);
+  }
 }
 
 export async function getFamilyInvitationNotificationStateFs(
@@ -1802,7 +3861,9 @@ export async function getFamilyInvitationNotificationStateFs(
   const pendingCount = sentPendingCount + receivedPending.length;
 
   const hasUnreadClaimed = sentInvites.some(
-    (inv) => inv.status === 'accepted' && inv.acceptedAt && tsToMs(inv.acceptedAt) > readMs,
+    (inv) =>
+      (inv.status === 'accepted' && inv.acceptedAt && tsToMs(inv.acceptedAt) > readMs) ||
+      (inv.status === 'declined' && inv.declinedAt && tsToMs(inv.declinedAt) > readMs),
   );
   const hasUnreadReceived = receivedPending.some((inv) => tsToMs(inv.createdAt) > readMs);
 
@@ -2608,16 +4669,38 @@ async function getConnectedFamilyUidsFs(uid: string): Promise<string[]> {
   return Array.from(unique);
 }
 
+function deriveItemKind(
+  itemKind: StoryItemKind | undefined,
+  mediaType: StoryMediaType,
+): StoryItemKind {
+  if (
+    itemKind === 'story' ||
+    itemKind === 'photo' ||
+    itemKind === 'voice_note' ||
+    itemKind === 'video'
+  ) {
+    return itemKind;
+  }
+  if (mediaType === 'photo') return 'photo';
+  if (mediaType === 'text') return 'story';
+  if (mediaType === 'audio') return 'voice_note';
+  return 'video';
+}
+
 export async function createFamilyStoryFs(
   uid: string,
   input: {
     title: string;
     description?: string | null;
-    storagePath: string;
+    storagePath?: string | null;
     contentType: string;
-    mediaType: 'audio' | 'video';
+    mediaType: StoryMediaType;
+    itemKind?: StoryItemKind;
     fileSize: number;
-    visibility: 'private' | 'family';
+    personNumericId?: number;
+    personName?: string | null;
+    language?: string | null;
+    visibility?: 'private' | 'family';
   },
 ): Promise<{ id: number; storyId: string }> {
   requireVerifiedCurrentUser();
@@ -2625,11 +4708,30 @@ export async function createFamilyStoryFs(
   const numericId = toNumericId(storyId);
   const ownerName = await getStoryOwnerDisplayNameFs(uid);
   const cleanTitle = clamp(input.title, 120);
-  const cleanDescription = clamp(input.description, 1200);
+  const cleanDescription = clamp(input.description, 5000);
+  const cleanMediaType: StoryMediaType = input.mediaType;
+  const cleanItemKind = deriveItemKind(input.itemKind, cleanMediaType);
+  const cleanVisibility: 'private' | 'family' = input.visibility === 'family' ? 'family' : 'private';
   const cleanContentType =
-    clamp(input.contentType, 80) || (input.mediaType === 'audio' ? 'audio/mp4' : 'video/mp4');
-  const cleanStoragePath = input.storagePath.trim();
-  const cleanFileSize = Math.max(1, Math.min(52428800, Math.floor(input.fileSize)));
+    cleanMediaType === 'text'
+      ? 'text/plain'
+      : clamp(input.contentType, 80) ||
+        (cleanMediaType === 'photo'
+          ? 'image/jpeg'
+          : cleanMediaType === 'audio'
+            ? 'audio/mp4'
+            : 'video/mp4');
+  const cleanStoragePath = cleanMediaType === 'text' ? '' : (input.storagePath || '').trim();
+  const cleanFileSize =
+    cleanMediaType === 'text'
+      ? 0
+      : Math.max(1, Math.min(52428800, Math.floor(input.fileSize)));
+  const cleanPersonNumericId =
+    typeof input.personNumericId === 'number' && Number.isFinite(input.personNumericId) && input.personNumericId >= 0
+      ? Math.floor(input.personNumericId)
+      : 0;
+  const cleanPersonName = clamp(input.personName, 120) || (cleanPersonNumericId === 0 ? 'You' : '');
+  const cleanLanguage = clamp(input.language, 60);
 
   const storyPayload = {
     id: storyId,
@@ -2638,18 +4740,22 @@ export async function createFamilyStoryFs(
     ownerName,
     title: cleanTitle,
     description: cleanDescription,
-    mediaType: input.mediaType,
+    itemKind: cleanItemKind,
+    mediaType: cleanMediaType,
     contentType: cleanContentType,
     fileSize: cleanFileSize,
     storagePath: cleanStoragePath,
-    visibility: input.visibility,
+    personNumericId: cleanPersonNumericId,
+    personName: cleanPersonName,
+    language: cleanLanguage,
+    visibility: cleanVisibility,
     createdAt: serverTimestamp(),
   };
 
   const batch = writeBatch(db);
   batch.set(doc(db, 'users', uid, 'stories', storyId), storyPayload);
 
-  if (input.visibility === 'family') {
+  if (cleanVisibility === 'family') {
     const allowedUids = await getConnectedFamilyUidsFs(uid);
     batch.set(doc(db, 'sharedFamilyStories', storyId), {
       ...storyPayload,
@@ -2666,17 +4772,26 @@ export async function createFamilyStoryFs(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
+  const kindLabel =
+    cleanItemKind === 'voice_note'
+      ? 'voice note'
+      : cleanItemKind === 'photo'
+        ? 'photo'
+        : cleanItemKind === 'story'
+          ? 'story'
+          : 'video story';
+
   await recordActivityEventFs(
     uid,
     'FAMILY_STORY_CREATED',
-    input.visibility === 'family'
-      ? `Added and shared a family ${input.mediaType} story`
-      : `Saved a private ${input.mediaType} story`,
+    cleanVisibility === 'family'
+      ? `Added and shared a family ${kindLabel}`
+      : `Saved a private ${kindLabel}`,
     'family_story',
     {
       scope: 'family_story',
       previous: 'private',
-      selected: input.visibility === 'family' ? 'shared' : 'private',
+      selected: cleanVisibility === 'family' ? 'shared' : 'private',
     },
   );
 
@@ -2701,7 +4816,7 @@ export async function getFamilyStoriesFs(uid: string): Promise<FamilyStorySummar
   // Keep audience synced if owner's direct family connections changed since sharing.
   const ownerSharedMap = new Map(sharedDocs.filter((d) => d.ownerUid === uid).map((d) => [d.id, d]));
   const storiesNeedingAudienceSync = ownerDocs.filter(
-    (s) => s.visibility === 'family' && Boolean(s.storagePath),
+    (s) => s.visibility === 'family' && (s.mediaType === 'text' || Boolean(s.storagePath)),
   );
   if (storiesNeedingAudienceSync.length > 0) {
     const currentAllowed = await getConnectedFamilyUidsFs(uid);
@@ -2736,10 +4851,14 @@ export async function getFamilyStoriesFs(uid: string): Promise<FamilyStorySummar
       ownerName: s.ownerName,
       title: s.title,
       description: s.description || null,
+      itemKind: deriveItemKind(s.itemKind, s.mediaType),
       mediaType: s.mediaType,
       contentType: s.contentType,
       fileSize: s.fileSize,
       storagePath: s.storagePath,
+      personNumericId: typeof s.personNumericId === 'number' ? s.personNumericId : 0,
+      personName: s.personName || 'You',
+      language: s.language || null,
       visibility: s.visibility,
       createdAt: tsToIso(s.createdAt),
       isOwner: s.ownerUid === uid,
@@ -2755,7 +4874,7 @@ export async function updateFamilyStorySharingFs(
   const docs = await listOwnerSubcollection<StoryDoc>(uid, 'stories');
   const target = docs.find((s) => s.numericId === storyNumericId);
   if (!target) throw new Error('Story not found or permission denied.');
-  if (visibility === 'family' && !target.storagePath) {
+  if (visibility === 'family' && target.mediaType !== 'text' && !target.storagePath) {
     throw new Error('This legacy story has no stored media file to share. Please re-upload it.');
   }
 
@@ -2787,11 +4906,21 @@ export async function updateFamilyStorySharingFs(
         ownerUid: uid,
         ownerName,
         title: clamp(target.title, 120),
-        description: clamp(target.description, 1200),
+        description: clamp(target.description, 5000),
+        itemKind: deriveItemKind(target.itemKind, target.mediaType),
         mediaType: target.mediaType,
-        contentType: clamp(target.contentType, 80) || 'application/octet-stream',
-        fileSize: Math.max(1, Math.min(52428800, Math.floor(target.fileSize || 1))),
-        storagePath: target.storagePath!,
+        contentType:
+          target.mediaType === 'text'
+            ? 'text/plain'
+            : clamp(target.contentType, 80) || 'application/octet-stream',
+        fileSize:
+          target.mediaType === 'text'
+            ? 0
+            : Math.max(1, Math.min(52428800, Math.floor(target.fileSize || 1))),
+        storagePath: target.mediaType === 'text' ? '' : target.storagePath!,
+        personNumericId: typeof target.personNumericId === 'number' ? target.personNumericId : 0,
+        personName: clamp(target.personName, 120) || 'You',
+        language: clamp(target.language, 60),
         visibility: 'family',
         allowedUids,
         createdAt: serverTimestamp(),
@@ -2940,6 +5069,32 @@ export async function deleteUserAccountFs(uid: string): Promise<void> {
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'sharedFamilyStories');
+  }
+
+  // Delete owned sharedBranches (+ members), branchPermissions, and familyInvitations
+  try {
+    const [ownedBranches, ownedPerms, ownedInvites] = await Promise.all([
+      getDocs(query(collection(db, 'sharedBranches'), where('ownerUid', '==', uid))),
+      getDocs(query(collection(db, 'branchPermissions'), where('ownerUid', '==', uid))),
+      getDocs(query(collection(db, 'familyInvitations'), where('inviterUid', '==', uid))),
+    ]);
+    for (const bDoc of ownedBranches.docs) {
+      const membersSnap = await getDocs(collection(db, 'sharedBranches', bDoc.id, 'members'));
+      if (membersSnap.docs.length > 0) {
+        const bBatch = writeBatch(db);
+        for (const mDoc of membersSnap.docs) bBatch.delete(mDoc.ref);
+        await bBatch.commit();
+      }
+      await deleteDoc(bDoc.ref);
+    }
+    if (ownedPerms.docs.length > 0 || ownedInvites.docs.length > 0) {
+      const cleanupBatch = writeBatch(db);
+      for (const pDoc of ownedPerms.docs) cleanupBatch.delete(pDoc.ref);
+      for (const iDoc of ownedInvites.docs) cleanupBatch.delete(iDoc.ref);
+      await cleanupBatch.commit();
+    }
+  } catch {
+    // Continue deletion of private account records
   }
 
   const subcollections = ['places', 'communities', 'familyMembers', 'activityEvents', 'stories'] as const;

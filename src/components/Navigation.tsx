@@ -4,50 +4,61 @@ import {
   ChevronDown,
   Edit3,
   Settings,
-  Download,
-  Trash2,
-  Check,
-  AlertCircle,
-  Loader2,
 } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
-import { exportUserDataFs } from '../lib/firestore-repo.ts';
+import { UserAvatar } from './UserAvatar.tsx';
 
 interface NavigationProps {
   onNavigate: (tab: 'home' | 'profile') => void;
   onOpenEditProfile: () => void;
   onOpenSettings: () => void;
-  onOpenDeleteAccount: () => void;
 }
 
 export const Navigation: React.FC<NavigationProps> = ({
   onNavigate,
   onOpenEditProfile,
   onOpenSettings,
-  onOpenDeleteAccount,
 }) => {
   const { currentUser, userOverview, signOut } = useAuth();
 
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
-  const [isExporting, setIsExporting] = useState(false);
-  const [exportFeedback, setExportFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Close dropdown when clicking outside
+  // Close dropdown when clicking outside or pressing Escape
   useEffect(() => {
+    if (!isProfileMenuOpen) return;
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setIsProfileMenuOpen(false);
       }
     };
-    if (isProfileMenuOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isProfileMenuOpen]);
+
+  // Close logout confirmation modal on Escape
+  useEffect(() => {
+    if (!showLogoutConfirm) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !loggingOut) {
+        setShowLogoutConfirm(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showLogoutConfirm, loggingOut]);
 
   const firstName = userOverview?.person?.firstName || '';
   const lastName = userOverview?.person?.lastName || '';
@@ -59,36 +70,20 @@ export const Navigation: React.FC<NavigationProps> = ({
     ? `${firstName.charAt(0)}${lastName.charAt(0)}`.toUpperCase()
     : displayName.substring(0, 2).toUpperCase();
 
-  const handleExportData = async () => {
-    if (!currentUser?.uid) return;
-    setIsExporting(true);
-    setExportFeedback(null);
+  const handleConfirmLogout = async () => {
+    setLoggingOut(true);
     try {
-      const exportData = await exportUserDataFs(currentUser.uid);
-      const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `geosmart-archive-${userOverview?.user.id || 'export'}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-      setExportFeedback({ type: 'success', message: 'Data archive downloaded.' });
-      setTimeout(() => setExportFeedback(null), 3500);
-    } catch (err) {
-      console.error('Error exporting data:', err);
-      setExportFeedback({ type: 'error', message: 'Failed to generate archive.' });
-      setTimeout(() => setExportFeedback(null), 4000);
+      await signOut();
+      setShowLogoutConfirm(false);
     } finally {
-      setIsExporting(false);
+      setLoggingOut(false);
     }
   };
 
   return (
-    <header className="relative z-30 shrink-0 bg-[#05224C] text-white shadow-md">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex h-16 items-center justify-between">
+    <header className="relative z-30 shrink-0 bg-[#05224C] text-white shadow-sm">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+        <div className="flex h-14 sm:h-16 items-center justify-between">
           {/* Logo & Brand */}
           <div className="flex items-center space-x-6">
             <button
@@ -100,13 +95,12 @@ export const Navigation: React.FC<NavigationProps> = ({
                 GS
               </div>
               <div>
-                <span className="text-xl font-bold tracking-tight text-white">GeoSmart</span>
+                <span className="text-lg sm:text-xl font-bold tracking-tight text-white">GeoSmart</span>
                 <span className="hidden sm:inline-block ml-2 text-xs text-sky-200 font-medium px-2 py-0.5 rounded bg-white/15">
                   Relationship Foundation
                 </span>
               </div>
             </button>
-
           </div>
 
           {/* Right Action Items */}
@@ -118,16 +112,24 @@ export const Navigation: React.FC<NavigationProps> = ({
                   onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
                   aria-expanded={isProfileMenuOpen}
                   aria-label="User Profile and Account Menu"
-                  className={`flex items-center space-x-2.5 py-1.5 px-2.5 sm:px-3 rounded-xl border transition ${
+                  className={`flex items-center space-x-2 py-1.5 px-2 sm:px-3 rounded-xl border transition min-h-10 ${
                     isProfileMenuOpen
                       ? 'bg-white/20 border-white/30 text-white shadow-inner'
                       : 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-100'
                   }`}
                 >
-                  {/* Initials Avatar */}
-                  <div className="w-7 h-7 rounded-lg bg-sky-300 text-[#05224C] font-bold text-xs flex items-center justify-center shadow-xs">
-                    {initials}
-                  </div>
+                  {/* Profile Avatar */}
+                  <UserAvatar
+                    firstName={firstName}
+                    lastName={lastName}
+                    displayName={displayName}
+                    avatarUrl={userOverview?.profile?.avatarUrl}
+                    avatarStyle={userOverview?.profile?.avatarStyle}
+                    size="xs"
+                    showFrame={false}
+                    showFlair={false}
+                    fallbackClassName="bg-sky-300 text-[#05224C] font-bold"
+                  />
 
                   {/* Profile Label */}
                   <span className="text-xs font-semibold max-w-[120px] truncate hidden sm:inline">
@@ -143,12 +145,17 @@ export const Navigation: React.FC<NavigationProps> = ({
 
                 {/* Dropdown Menu */}
                 {isProfileMenuOpen && (
-                  <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-2xl border border-slate-200 py-2 z-50 text-slate-800 animate-in fade-in zoom-in-95">
+                  <div className="absolute right-0 mt-2 w-64 sm:w-72 bg-white rounded-2xl shadow-2xl border border-slate-200 py-2 z-50 text-slate-800 animate-in fade-in zoom-in-95">
                     {/* User Profile Header */}
                     <div className="px-4 py-3 border-b border-slate-100 flex items-center space-x-3">
-                      <div className="w-10 h-10 rounded-full bg-[#05224C] text-white font-bold text-sm flex items-center justify-center shadow-xs flex-shrink-0">
-                        {initials}
-                      </div>
+                      <UserAvatar
+                        firstName={firstName}
+                        lastName={lastName}
+                        displayName={displayName}
+                        avatarUrl={userOverview?.profile?.avatarUrl}
+                        avatarStyle={userOverview?.profile?.avatarStyle}
+                        size="md"
+                      />
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-bold text-slate-900 truncate">
                           {displayName}
@@ -168,81 +175,41 @@ export const Navigation: React.FC<NavigationProps> = ({
                       </div>
                     </div>
 
-                    {/* Feedback message if exporting */}
-                    {exportFeedback && (
-                      <div className="mx-3 my-2 p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center space-x-2">
-                        {exportFeedback.type === 'success' ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
-                        ) : (
-                          <AlertCircle className="w-3.5 h-3.5 text-red-600 flex-shrink-0" />
-                        )}
-                        <span className="text-[11px] font-medium">{exportFeedback.message}</span>
-                      </div>
-                    )}
-
                     {/* Menu Items */}
                     <div className="py-1">
-                      {/* 1. Edit Profile */}
                       <button
                         onClick={() => {
                           setIsProfileMenuOpen(false);
                           onOpenEditProfile();
                         }}
-                        className="w-full px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 flex items-center space-x-2.5 transition"
+                        className="w-full min-h-10 px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 flex items-center space-x-2.5 transition"
                       >
                         <Edit3 className="w-4 h-4 text-slate-500" />
                         <span>Edit Profile</span>
                       </button>
 
-                      {/* 2. Settings */}
                       <button
                         onClick={() => {
                           setIsProfileMenuOpen(false);
                           onOpenSettings();
                         }}
-                        className="w-full px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 flex items-center space-x-2.5 transition"
+                        className="w-full min-h-10 px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 flex items-center space-x-2.5 transition"
                       >
                         <Settings className="w-4 h-4 text-slate-500" />
                         <span>Settings</span>
-                      </button>
-
-                      {/* 3. Export My Data */}
-                      <button
-                        disabled={isExporting}
-                        onClick={handleExportData}
-                        className="w-full px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 flex items-center justify-between transition disabled:opacity-60"
-                      >
-                        <div className="flex items-center space-x-2.5">
-                          <Download className="w-4 h-4 text-slate-500" />
-                          <span>Export My Data</span>
-                        </div>
-                        {isExporting && <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-600" />}
                       </button>
                     </div>
 
                     <div className="border-t border-slate-100 my-1" />
 
-                    {/* Destructive & Session Actions */}
+                    {/* Session Action */}
                     <div className="py-1">
-                      {/* 4. Delete My Data */}
                       <button
                         onClick={() => {
                           setIsProfileMenuOpen(false);
-                          onOpenDeleteAccount();
+                          setShowLogoutConfirm(true);
                         }}
-                        className="w-full px-4 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50 hover:text-red-700 flex items-center space-x-2.5 transition"
-                      >
-                        <Trash2 className="w-4 h-4 text-red-500" />
-                        <span>Delete My Data</span>
-                      </button>
-
-                      {/* 5. Log Out */}
-                      <button
-                        onClick={() => {
-                          setIsProfileMenuOpen(false);
-                          signOut();
-                        }}
-                        className="w-full px-4 py-2 text-left text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 flex items-center space-x-2.5 transition"
+                        className="w-full min-h-10 px-4 py-2 text-left text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 flex items-center space-x-2.5 transition"
                       >
                         <LogOut className="w-4 h-4 text-slate-500" />
                         <span>Log Out</span>
@@ -256,6 +223,54 @@ export const Navigation: React.FC<NavigationProps> = ({
         </div>
       </div>
 
+      {/* Log Out Confirmation Modal */}
+      {showLogoutConfirm && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !loggingOut) {
+              setShowLogoutConfirm(false);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="logout-confirm-title"
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-slate-800 shadow-2xl space-y-4"
+          >
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-[#05224C]">
+              <LogOut className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-1.5 text-center">
+              <h2 id="logout-confirm-title" className="text-base font-bold text-slate-900">
+                Log out of GeoSmart?
+              </h2>
+              <p className="text-xs leading-relaxed text-slate-600">
+                Are you sure you want to log out? You can sign back in anytime to view your family tree and connections.
+              </p>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => setShowLogoutConfirm(false)}
+                className="flex-1 min-h-10 rounded-xl bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 transition disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => void handleConfirmLogout()}
+                className="flex-1 min-h-10 rounded-xl bg-[#05224C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#07306b] transition disabled:opacity-50"
+              >
+                {loggingOut ? 'Logging out…' : 'Log Out'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   );
 };

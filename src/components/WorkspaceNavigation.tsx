@@ -22,18 +22,18 @@ const icons = {
   place: MapPin,
 };
 
-const sectionTabs: Record<WorkspaceSection, Array<{ id: FamilySubView; label: string; hint: string }>> = {
-  overview: [{ id: 'overview', label: 'Summary', hint: 'Your relationship overview' }],
-  profile: [{ id: 'overview', label: 'Profile details', hint: 'Your personal profile' }],
+const sectionTabs: Record<WorkspaceSection, Array<{ id: FamilySubView; label: string; shortLabel: string; hint: string }>> = {
+  overview: [{ id: 'overview', label: 'Summary', shortLabel: 'Summary', hint: 'Your relationship overview' }],
+  profile: [{ id: 'overview', label: 'Profile details', shortLabel: 'Profile', hint: 'Your personal profile' }],
   family: [
-    { id: 'overview', label: 'Family overview', hint: 'Connections and relatives' },
-    { id: 'tree', label: 'Family tree', hint: 'Explore your family tree' },
-    { id: 'groups', label: 'Groups', hint: 'Organise relatives into family groups' },
-    { id: 'invitations', label: 'Invitations', hint: 'Pending invitations and recent activity' },
-    { id: 'stories', label: 'Family stories', hint: 'Private voice and video memories' },
+    { id: 'overview', label: 'Family overview', shortLabel: 'Overview', hint: 'Connections and relatives' },
+    { id: 'tree', label: 'Family tree', shortLabel: 'Tree', hint: 'Explore your family tree' },
+    { id: 'groups', label: 'Groups', shortLabel: 'Groups', hint: 'Organise relatives into family groups' },
+    { id: 'invitations', label: 'Invitations', shortLabel: 'Invites', hint: 'Pending invitations and recent activity' },
+    { id: 'stories', label: 'Family stories', shortLabel: 'Stories', hint: 'Private voice and video memories' },
   ],
-  community: [{ id: 'overview', label: 'Communities', hint: 'Your connected communities' }],
-  place: [{ id: 'overview', label: 'Places', hint: 'Your geographic story' }],
+  community: [{ id: 'overview', label: 'Communities', shortLabel: 'Communities', hint: 'Your connected communities' }],
+  place: [{ id: 'overview', label: 'Places', shortLabel: 'Places', hint: 'Your geographic story' }],
 };
 
 const followLink = (
@@ -59,13 +59,8 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
     setIsSecondaryOpen((isOpen) => (sameSection ? !isOpen : true));
   };
 
-  const renderPrimaryLinks = (compact = false) => (
-    <nav
-      aria-label="Primary menu"
-      className={compact
-        ? 'flex min-w-max items-center gap-1 px-2 py-2'
-        : 'space-y-1'}
-    >
+  const renderDesktopPrimaryLinks = () => (
+    <nav aria-label="Primary menu" className="space-y-1">
       {workspaceSections.map((section) => {
         const Icon = icons[section.id];
         const selected = route.section === section.id;
@@ -76,13 +71,11 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
             href={href}
             aria-current={selected ? 'page' : undefined}
             aria-expanded={selected ? isSecondaryOpen : undefined}
-            aria-controls={selected && isSecondaryOpen
-              ? compact ? 'secondary-menu-compact' : 'secondary-menu-desktop'
-              : undefined}
+            aria-controls={selected && isSecondaryOpen ? 'secondary-menu-desktop' : undefined}
             onClick={(event) => followLink(event, () => navigateFromPrimary(section.id))}
-            className={compact
-              ? `flex min-w-[68px] flex-col items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-[11px] font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300 ${selected ? 'bg-white/15 text-white' : 'text-slate-200 hover:bg-white/10 hover:text-white'}`
-              : `flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${selected ? 'bg-[#05224C] text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'}`}
+            className={`flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${
+              selected ? 'bg-[#05224C] text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'
+            }`}
           >
             <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="relative inline-flex items-center gap-1.5">
@@ -100,13 +93,11 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
     </nav>
   );
 
-  const renderSecondaryLinks = (compact = false) => (
+  const renderDesktopSecondaryLinks = () => (
     <nav
-      id={compact ? 'secondary-menu-compact' : 'secondary-menu-desktop'}
-      aria-label={`${workspaceSections.find((item) => item.id === route.section)?.label} menu`}
-      className={compact
-        ? 'flex min-w-max items-center gap-2 px-3 py-2'
-        : 'space-y-1'}
+      id="secondary-menu-desktop"
+      aria-label={`${activeSectionLabel} menu`}
+      className="space-y-1"
     >
       {tabs.map((tab) => {
         const selected = activeFamilyView === tab.id;
@@ -117,9 +108,9 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
             href={href}
             aria-current={selected ? 'page' : undefined}
             onClick={(event) => followLink(event, () => onNavigate(route.section, tab.id))}
-            className={compact
-              ? `whitespace-nowrap rounded-full border px-4 py-2 text-xs font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C] ${selected ? 'border-[#05224C] bg-[#05224C] text-white' : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'}`
-              : `block rounded-xl px-3 py-3 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C] ${selected ? 'bg-sky-50 text-[#05224C] ring-1 ring-sky-200' : 'text-slate-700 hover:bg-white'}`}
+            className={`block rounded-xl px-3 py-3 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C] ${
+              selected ? 'bg-sky-50 text-[#05224C] ring-1 ring-sky-200' : 'text-slate-700 hover:bg-white'
+            }`}
           >
             <span className="flex items-center justify-between gap-2">
               <span className="block text-sm font-semibold">{tab.label}</span>
@@ -145,7 +136,7 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
                 </span>
               )}
             </span>
-            {!compact && <span className="mt-1 block text-xs text-slate-500">{tab.hint}</span>}
+            <span className="mt-1 block text-xs text-slate-500">{tab.hint}</span>
           </a>
         );
       })}
@@ -154,33 +145,91 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
 
   return (
     <>
-      {/* Compact navigation for phones and tablets. Each row can scroll without forcing page overflow. */}
-      <div className="border-b border-slate-200 bg-[#05224C] lg:hidden">
-        <div className="overflow-x-auto overscroll-x-contain">
-          {renderPrimaryLinks(true)}
-        </div>
-      </div>
-      <div className="border-b border-slate-200 bg-white lg:hidden">
-        <div className="flex min-h-12 items-center gap-2 px-2">
-          {isSecondaryOpen && (
-            <div className="min-w-0 flex-1 overflow-x-auto overscroll-x-contain">
-              {renderSecondaryLinks(true)}
-            </div>
-          )}
-          <button
-            type="button"
-            aria-expanded={isSecondaryOpen}
-            aria-controls={isSecondaryOpen ? 'secondary-menu-compact' : undefined}
-            onClick={() => setIsSecondaryOpen((isOpen) => !isOpen)}
-            className="ml-auto inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[#05224C] hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C]"
+      {/* Mobile contextual sub-navigation: only shown for multi-view sections (Family), using a clean underline strip instead of pill buttons */}
+      {tabs.length > 1 && (
+        <div className="border-b border-slate-200 bg-white lg:hidden">
+          <nav
+            id="secondary-menu-compact"
+            aria-label={`${activeSectionLabel} menu`}
+            className="flex overflow-x-auto overscroll-x-contain px-3"
           >
-            {isSecondaryOpen ? <ChevronLeft className="h-4 w-4" aria-hidden="true" /> : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
-            <span>{isSecondaryOpen ? 'Hide' : `Show ${activeSectionLabel} tabs`}</span>
-          </button>
+            {tabs.map((tab) => {
+              const selected = activeFamilyView === tab.id;
+              const href = getWorkspacePath(route.section, tab.id);
+              const badgeCount =
+                tab.id === 'invitations'
+                  ? pendingCount
+                  : tab.id === 'groups'
+                    ? groupsPendingCount
+                    : 0;
+              return (
+                <a
+                  key={tab.id}
+                  href={href}
+                  aria-current={selected ? 'page' : undefined}
+                  onClick={(event) => followLink(event, () => onNavigate(route.section, tab.id))}
+                  className={`relative inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3.5 text-xs transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C] ${
+                    selected
+                      ? 'border-[#05224C] font-semibold text-[#05224C]'
+                      : 'border-transparent font-medium text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <span>{tab.shortLabel}</span>
+                  {tab.id === 'invitations' && showInvitationActivity && (
+                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                  )}
+                  {badgeCount > 0 && (
+                    <span className="text-[11px] font-semibold text-sky-700">
+                      {badgeCount > 99 ? '99+' : badgeCount}
+                    </span>
+                  )}
+                </a>
+              );
+            })}
+          </nav>
         </div>
-      </div>
+      )}
 
-      {/* The primary menu stays visible while the contextual secondary pane expands beside it. */}
+      {/* Mobile thumb-first bottom navigation bar */}
+      <nav
+        aria-label="Primary menu"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] lg:hidden"
+      >
+        <div className="mx-auto flex h-15 max-w-lg items-stretch justify-around px-1">
+          {workspaceSections.map((section) => {
+            const Icon = icons[section.id];
+            const selected = route.section === section.id;
+            const href = getWorkspacePath(section.id);
+            return (
+              <a
+                key={section.id}
+                href={href}
+                aria-current={selected ? 'page' : undefined}
+                onClick={(event) => followLink(event, () => onNavigate(section.id))}
+                className={`relative flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[11px] transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C] ${
+                  selected ? 'font-semibold text-[#05224C]' : 'font-medium text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {selected && (
+                  <span aria-hidden="true" className="absolute top-0 h-0.5 w-7 rounded-full bg-[#05224C]" />
+                )}
+                <span className="relative">
+                  <Icon className="h-5 w-5" strokeWidth={selected ? 2.2 : 1.8} aria-hidden="true" />
+                  {section.id === 'family' && showInvitationActivity && (
+                    <>
+                      <span aria-hidden="true" className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white" />
+                      <span className="sr-only">New invitation activity</span>
+                    </>
+                  )}
+                </span>
+                <span className="truncate">{section.label}</span>
+              </a>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Desktop workspace sidebar: primary menu stays visible while the contextual secondary pane expands beside it. */}
       <div className="hidden shrink-0 lg:flex">
         <aside className="w-56 border-r border-slate-200 bg-white px-4 py-6">
           <div className="mb-4 flex items-center justify-between px-3">
@@ -196,7 +245,7 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
               {isSecondaryOpen ? <ChevronLeft className="h-4 w-4" aria-hidden="true" /> : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
             </button>
           </div>
-          {renderPrimaryLinks()}
+          {renderDesktopPrimaryLinks()}
         </aside>
         {isSecondaryOpen && (
           <aside className="w-56 border-r border-slate-200 bg-slate-50/80 px-4 py-6">
@@ -212,7 +261,7 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
               </button>
             </div>
             <p className="mb-4 px-3 text-xs text-slate-500">Choose a view</p>
-            {renderSecondaryLinks()}
+            {renderDesktopSecondaryLinks()}
           </aside>
         )}
       </div>

@@ -4,16 +4,13 @@ import {
   ZoomOut,
   RotateCcw,
   Compass,
-  Users,
-  Layers,
-  CheckCircle,
-  MapPin,
   Search,
   Maximize2,
   SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import { FamilyTreeNodeCard } from './FamilyTreeNodeCard.tsx';
-import { getRelationshipLabel } from '../lib/family-relationships.ts';
+import { getDisplayRelationshipLabel, getGenerationTitle } from '../lib/family-relationships.ts';
 import { FamilyLineageHierarchy } from './FamilyLineageHierarchy.tsx';
 import type { FamilyTreeGraph, FamilyTreeNode } from '../types.ts';
 
@@ -23,7 +20,23 @@ interface FamilyTreeCanvasProps {
   layoutStyle: 'canvas' | 'hierarchy';
   density: 'compact' | 'comfortable';
   onDensityChange: (density: 'compact' | 'comfortable') => void;
+  mobileSearchOpen?: boolean;
+  onMobileSearchOpenChange?: (open: boolean) => void;
+  fitTrigger?: number;
 }
+
+const GenerationDivider: React.FC<{ label: string; accentClass?: string }> = ({
+  label,
+  accentClass = 'text-slate-500',
+}) => (
+  <div className="flex w-full max-w-md items-center gap-3 px-2">
+    <div className="h-px flex-1 bg-slate-200/90" />
+    <span className={`shrink-0 text-[10px] font-bold uppercase tracking-[0.12em] ${accentClass}`}>
+      {label}
+    </span>
+    <div className="h-px flex-1 bg-slate-200/90" />
+  </div>
+);
 
 export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
   tree,
@@ -31,6 +44,9 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
   layoutStyle,
   density,
   onDensityChange,
+  mobileSearchOpen = false,
+  onMobileSearchOpenChange,
+  fitTrigger = 0,
 }) => {
   const [zoom, setZoom] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
@@ -49,23 +65,21 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
     const contentWidth = contentRef.current.scrollWidth;
 
     if (containerWidth > 0 && contentWidth > 0) {
-      // Leave generous 40px margin
-      const available = containerWidth - 40;
+      const available = containerWidth - 24;
       const fitRatio = available / contentWidth;
-      // Clamp between 0.45 and 1.05
       const newZoom = Math.min(1.0, Math.max(0.45, Math.round(fitRatio * 100) / 100));
       setZoom(newZoom);
     }
   }, []);
 
-  // On mount and tree updates, fit the diagram to the available width.
+  // On mount, tree updates, or external fit requests, fit the diagram to the available width.
   useEffect(() => {
     const timer = setTimeout(() => {
       handleFitToScreen();
     }, 150);
 
     return () => clearTimeout(timer);
-  }, [tree, handleFitToScreen]);
+  }, [tree, fitTrigger, handleFitToScreen]);
 
   const handleCenterOnMe = () => {
     const el = document.getElementById(`family-node-${tree.self.personId}`);
@@ -74,65 +88,93 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
     }
   };
 
-  // Group nodes into generational bands
-  const grandparents = tree.nodes.filter((n) => n.generation === 2);
-  const parents = tree.nodes.filter((n) => n.generation === 1);
+  // Group nodes into dynamic generational bands
   const selfNode = tree.self;
-  const spouses = tree.nodes.filter((n) => n.relationshipType === 'spouse' && !n.isSelf);
-  const siblings = tree.nodes.filter((n) => n.relationshipType === 'sibling');
-  const children = tree.nodes.filter((n) => n.generation === -1);
-  const grandchildren = tree.nodes.filter((n) => n.generation === -2);
-  const extended = tree.nodes.filter((n) => n.generation === 3);
+  const extended = tree.nodes.filter((n) => Boolean(n.isExtended));
+  const spouses = tree.nodes.filter(
+    (n) =>
+      !n.isSelf &&
+      !n.isExtended &&
+      n.generation === 0 &&
+      (n.anchorRelationshipType || n.relationshipType) === 'spouse' &&
+      (!n.anchorPersonNumericId || n.anchorPersonNumericId === 0),
+  );
+  const spouseIds = new Set(spouses.map((n) => n.personId));
+  const siblings = tree.nodes.filter(
+    (n) => !n.isSelf && !n.isExtended && n.generation === 0 && !spouseIds.has(n.personId),
+  );
+  const ancestorGenerations = Array.from(
+    new Set<number>(tree.nodes.filter((n) => !n.isExtended && n.generation > 0).map((n) => n.generation)),
+  ).sort((a, b) => b - a);
+  const descendantGenerations = Array.from(
+    new Set<number>(tree.nodes.filter((n) => !n.isExtended && n.generation < 0).map((n) => n.generation)),
+  ).sort((a, b) => b - a);
 
   // Filtered by search if any
   const matchesSearch = (node: FamilyTreeNode) => {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
-    const name = `${node.firstName} ${node.lastName} ${node.otherNames || ''}`.toLowerCase();
-    const rel = getRelationshipLabel(node.relationshipType, node.gender).toLowerCase();
+    const name = `${node.firstName} ${node.lastName} ${node.otherNames || ''} ${node.anchorName || ''} ${node.coAnchorName || ''}`.toLowerCase();
+    const rel = getDisplayRelationshipLabel(node).toLowerCase();
     const origin = (node.placeOfOrigin || '').toLowerCase();
     return name.includes(q) || rel.includes(q) || origin.includes(q);
   };
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
-      {/* Top Toolbar & Controls */}
-      <div className="px-4 sm:px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        {/* Family tree summary */}
-        <div className="flex items-center flex-wrap gap-2">
-          {/* Quick Metrics */}
-          <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-medium text-slate-700 text-xs">
-            <Users className="w-3.5 h-3.5 text-[#05224C]" />
-            <span>{tree.summary.totalMembers} Members</span>
-          </div>
-
-          <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-medium text-slate-700 text-xs">
-            <Layers className="w-3.5 h-3.5 text-sky-600" />
-            <span>{tree.summary.generationsCount} Generations</span>
-          </div>
-
-          {tree.summary.placesCount > 0 && (
-            <div className="hidden sm:flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-medium text-slate-700 text-xs">
-              <MapPin className="w-3.5 h-3.5 text-amber-600" />
-              <span>{tree.summary.placesCount} Origins</span>
+      {layoutStyle === 'canvas' && (
+        <>
+          {/* Mobile search bar: only rendered when toggled via the header 3-dot menu */}
+          {(mobileSearchOpen || searchQuery.trim().length > 0) && (
+            <div className="sm:hidden border-b border-slate-200 bg-slate-50/80 px-3 py-2">
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search relatives by name, role, or origin..."
+                    aria-label="Search relatives"
+                    className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] bg-white min-h-10"
+                  />
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close search"
+                  onClick={() => {
+                    setSearchQuery('');
+                    onMobileSearchOpenChange?.(false);
+                  }}
+                  className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           )}
-        </div>
 
-        {/* Search and tree display controls */}
-        <div className="flex items-center flex-wrap gap-2">
-          {layoutStyle === 'canvas' && <>
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search relatives..."
-              aria-label="Search relatives"
-              className="pl-8 pr-2.5 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] bg-white w-36 sm:w-40 lg:w-48 min-h-10"
-            />
-          </div>
+          {/* Tablet & Desktop inline toolbar */}
+          <div className="hidden sm:flex px-5 py-3 bg-slate-50 border-b border-slate-200 flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <p className="text-xs font-medium text-slate-600">
+              {tree.summary.totalMembers} {tree.summary.totalMembers === 1 ? 'member' : 'members'} · {tree.summary.generationsCount}{' '}
+              {tree.summary.generationsCount === 1 ? 'generation' : 'generations'}
+              {tree.summary.placesCount > 0 ? ` · ${tree.summary.placesCount} ${tree.summary.placesCount === 1 ? 'origin' : 'origins'}` : ''}
+            </p>
+
+            <div className="flex items-center flex-wrap gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search relatives..."
+                  aria-label="Search relatives"
+                  className="pl-8 pr-2.5 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] bg-white w-40 lg:w-48 min-h-10"
+                />
+              </div>
 
               <button
                 type="button"
@@ -146,7 +188,6 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                 <span className="capitalize">{density}</span>
               </button>
 
-              {/* Fit to Screen (1-click auto-scaler) */}
               <button
                 type="button"
                 onClick={handleFitToScreen}
@@ -155,10 +196,9 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                 className="min-h-10 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center gap-1 transition shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#05224C]"
               >
                 <Maximize2 className="w-3.5 h-3.5 text-slate-600" />
-                <span className="hidden sm:inline">Fit</span>
+                <span>Fit</span>
               </button>
 
-              {/* Zoom Controls */}
               <div className="flex items-center bg-white border border-slate-300 rounded-lg overflow-hidden shadow-2xs">
                 <button
                   type="button"
@@ -192,7 +232,6 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                 </button>
               </div>
 
-              {/* Center on Me */}
               <button
                 type="button"
                 onClick={handleCenterOnMe}
@@ -203,126 +242,178 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                 <Compass className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">Center</span>
               </button>
-          </>}
-        </div>
-      </div>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Main Content Area */}
       {layoutStyle === 'hierarchy' ? (
-        <div className="p-4 sm:p-6 bg-white overflow-auto max-h-[75vh]">
+        <div className="p-3 sm:p-6 bg-white overflow-auto max-h-[75vh]">
           <FamilyLineageHierarchy
             tree={tree}
             onSelectNode={onSelectNode}
           />
         </div>
       ) : (
-        /* Interactive Diagram Canvas */
-        <div
-          ref={canvasRef}
-          className="relative overflow-auto p-4 sm:p-8 min-h-[520px] max-h-[75vh] bg-gradient-to-b from-slate-50/80 via-white to-slate-50/50"
-        >
-          {/* Visual Canvas Inner Container */}
+        /* Interactive Diagram Canvas with floating mobile controls inside canvas */
+        <div className="relative">
+          {/* Mobile quick tip inside diagram */}
+          <div className="sm:hidden border-b border-slate-100 bg-slate-50/60 px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-slate-600">
+            <span className="truncate">Tap any card to view or grow that branch</span>
+            <span className="shrink-0 font-mono text-[10px] font-semibold text-slate-500 tabular-nums">
+              {Math.round(zoom * 100)}%
+            </span>
+          </div>
+
           <div
-            ref={contentRef}
-            style={{
-              transform: `scale(${zoom})`,
-              transformOrigin: 'top center',
-              transition: 'transform 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
-            }}
-            className="flex flex-col items-center space-y-6 sm:space-y-8 py-4 mx-auto w-fit min-w-[280px] max-w-full"
+            ref={canvasRef}
+            className="relative overflow-auto p-3 pb-20 sm:p-8 min-h-[55dvh] sm:min-h-[520px] max-h-[75dvh] bg-gradient-to-b from-slate-50/70 via-white to-slate-50/40"
           >
-            {/* TIER +2: GRANDPARENTS */}
-            {grandparents.length > 0 && (
-              <div className="flex flex-col items-center space-y-2.5">
-                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-slate-200/80 border border-slate-300/60">
-                  Generation +2 · Grandparents & Ancestors
-                </div>
-                <div className="flex items-center justify-center gap-2.5 sm:gap-3.5 flex-wrap max-w-3xl">
-                  {grandparents.filter(matchesSearch).map((node) => (
-                    <FamilyTreeNodeCard
-                      key={node.personId}
-                      node={node}
-                      onClick={onSelectNode}
-                      density={density}
+            {/* Visual Canvas Inner Container */}
+            <div
+              ref={contentRef}
+              style={{
+                transform: `scale(${zoom})`,
+                transformOrigin: 'top center',
+                transition: 'transform 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
+              }}
+              className="flex flex-col items-center space-y-5 sm:space-y-8 py-2 sm:py-4 mx-auto w-full sm:w-fit min-w-0 max-w-full"
+            >
+              {/* DYNAMIC ANCESTOR TIERS (+N ... +2, +1) */}
+              {ancestorGenerations.map((gen) => {
+                const tierNodes = tree.nodes
+                  .filter((n) => !n.isExtended && n.generation === gen)
+                  .filter(matchesSearch);
+                if (tierNodes.length === 0 && searchQuery.trim()) return null;
+                const tierTitle =
+                  gen === 1 && tierNodes.some((n) => n.relationshipType !== 'parent')
+                    ? 'Parents, Aunts & Uncles'
+                    : getGenerationTitle(gen);
+                return (
+                  <div key={`gen-anc-${gen}`} className="flex flex-col items-center space-y-2.5 w-full">
+                    <GenerationDivider
+                      label={`Generation +${gen} · ${tierTitle}`}
+                      accentClass={gen === 1 ? 'text-sky-800' : 'text-slate-500'}
                     />
-                  ))}
-                </div>
-
-                {/* Pedigree Branch Drop */}
-                <div className="flex flex-col items-center pt-1">
-                  <div className="w-0.5 h-5 bg-slate-300"></div>
-                  <div className="w-2 h-2 rounded-full bg-slate-400"></div>
-                </div>
-              </div>
-            )}
-
-            {/* TIER +1: PARENTS */}
-            {parents.length > 0 && (
-              <div className="flex flex-col items-center space-y-2.5">
-                <div className="text-[10px] font-bold text-sky-800 uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-sky-100 border border-sky-200">
-                  Generation +1 · Parents
-                </div>
-                <div className="flex items-center justify-center gap-2.5 sm:gap-3.5 flex-wrap max-w-2xl">
-                  {parents.filter(matchesSearch).map((node) => (
-                    <FamilyTreeNodeCard
-                      key={node.personId}
-                      node={node}
-                      onClick={onSelectNode}
-                      density={density}
-                    />
-                  ))}
-                </div>
-
-                {/* Pedigree Branch Drop down to Generation 0 */}
-                <div className="flex flex-col items-center pt-1">
-                  <div className="w-0.5 h-6 bg-slate-300"></div>
-                  <div className="w-2 h-2 rounded-full bg-sky-600"></div>
-                </div>
-              </div>
-            )}
-
-            {/* TIER 0: YOU (SELF) + SPOUSE/PARTNER + SIBLINGS */}
-            <div className="flex flex-col items-center space-y-4">
-              <div className="text-[10px] font-extrabold text-[#05224C] uppercase tracking-wider px-3 py-0.5 rounded-full bg-sky-100 border border-sky-200 flex items-center space-x-1.5 shadow-2xs">
-                <span>Generation 0 · You & Immediate Family</span>
-              </div>
-
-              {/* Central Couple Anchor: You + Spouse/Partner */}
-              <div className="flex items-center justify-center gap-3 sm:gap-4 flex-wrap">
-                {matchesSearch(selfNode) && (
-                  <FamilyTreeNodeCard
-                    node={selfNode}
-                    onClick={onSelectNode}
-                    isFocused
-                    density={density}
-                  />
-                )}
-
-                {spouses.length > 0 && (
-                  <>
-                    <div className="flex items-center px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-bold">
-                      Partner
+                    <div className="flex w-full sm:w-auto items-center justify-center gap-2.5 sm:gap-3.5 flex-wrap max-w-4xl">
+                      {tierNodes.map((node) => (
+                        <FamilyTreeNodeCard
+                          key={node.personId}
+                          node={node}
+                          onClick={onSelectNode}
+                          density={density}
+                        />
+                      ))}
                     </div>
-                    {spouses.filter(matchesSearch).map((node) => (
-                      <FamilyTreeNodeCard
-                        key={node.personId}
-                        node={node}
-                        onClick={onSelectNode}
-                        density={density}
-                      />
-                    ))}
-                  </>
+
+                    {/* Pedigree Branch Drop */}
+                    <div className="flex flex-col items-center pt-1">
+                      <div className="w-0.5 h-5 sm:h-6 bg-slate-300" />
+                      <div className={`w-2 h-2 rounded-full ${gen === 1 ? 'bg-sky-600' : 'bg-slate-400'}`} />
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* TIER 0: YOU (SELF) + SPOUSE/PARTNER + SIBLINGS */}
+              <div className="flex flex-col items-center space-y-3.5 w-full">
+                <GenerationDivider label="Generation 0 · You & Immediate" accentClass="text-[#05224C]" />
+
+                {/* Central Couple Anchor: You + Spouse/Partner */}
+                {(() => {
+                  const visibleSpouses = spouses.filter(matchesSearch);
+                  const showSelf = matchesSearch(selfNode);
+                  return (
+                    <div className="flex w-full sm:w-auto items-stretch justify-center gap-2 sm:gap-3 flex-wrap">
+                      {showSelf && (
+                        <FamilyTreeNodeCard
+                          node={selfNode}
+                          onClick={onSelectNode}
+                          isFocused
+                          density={density}
+                        />
+                      )}
+
+                      {showSelf && visibleSpouses.length > 0 && (
+                        <div aria-hidden="true" className="flex items-center self-center">
+                          <div className="h-0.5 w-2 sm:w-4 rounded-full bg-rose-300" />
+                        </div>
+                      )}
+
+                      {visibleSpouses.map((node) => (
+                        <FamilyTreeNodeCard
+                          key={node.personId}
+                          node={node}
+                          onClick={onSelectNode}
+                          density={density}
+                        />
+                      ))}
+                    </div>
+                  );
+                })()}
+
+                {/* Siblings & Same-Generation Peers Pod */}
+                {siblings.length > 0 && (
+                  <div className="flex flex-col items-center space-y-2 pt-1">
+                    <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                      {siblings.every((s) => s.relationshipType === 'sibling') ? 'Siblings' : 'Siblings & Peers'} · {siblings.length}
+                    </span>
+                    <div className="flex w-full sm:w-auto items-center justify-center gap-2.5 sm:gap-3 flex-wrap max-w-3xl">
+                      {siblings.filter(matchesSearch).map((node) => (
+                        <FamilyTreeNodeCard
+                          key={node.personId}
+                          node={node}
+                          onClick={onSelectNode}
+                          density={density}
+                        />
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
 
-              {/* Siblings Pod: Grouped neatly with wrap-friendly constraint */}
-              {siblings.length > 0 && (
-                <div className="flex flex-col items-center space-y-2 pt-1">
-                  <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                    Siblings ({siblings.length})
-                  </span>
-                  <div className="flex items-center justify-center gap-2.5 sm:gap-3 flex-wrap max-w-2xl">
-                    {siblings.filter(matchesSearch).map((node) => (
+              {/* DYNAMIC DESCENDANT TIERS (-1, -2, -3 ... -N) */}
+              {descendantGenerations.map((gen) => {
+                const tierNodes = tree.nodes
+                  .filter((n) => !n.isExtended && n.generation === gen)
+                  .filter(matchesSearch);
+                if (tierNodes.length === 0 && searchQuery.trim()) return null;
+                const tierTitle =
+                  gen === -1 && tierNodes.some((n) => n.relationshipType !== 'child')
+                    ? 'Children, Nieces & Nephews'
+                    : getGenerationTitle(gen);
+                return (
+                  <div key={`gen-desc-${gen}`} className="flex flex-col items-center space-y-2.5 w-full">
+                    <div className="flex flex-col items-center">
+                      <div className="w-0.5 h-5 sm:h-6 bg-slate-300" />
+                      <div className={`w-2 h-2 rounded-full ${gen === -1 ? 'bg-emerald-500' : 'bg-teal-500'}`} />
+                    </div>
+
+                    <GenerationDivider
+                      label={`Generation ${gen} · ${tierTitle}`}
+                      accentClass={gen === -1 ? 'text-emerald-800' : 'text-teal-800'}
+                    />
+                    <div className="flex w-full sm:w-auto items-center justify-center gap-2.5 sm:gap-3.5 flex-wrap max-w-4xl">
+                      {tierNodes.map((node) => (
+                        <FamilyTreeNodeCard
+                          key={node.personId}
+                          node={node}
+                          onClick={onSelectNode}
+                          density={density}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* EXTENDED RELATIVES */}
+              {extended.length > 0 && (
+                <div className="flex flex-col items-center space-y-2.5 pt-3 w-full">
+                  <GenerationDivider label="Extended Kinship" accentClass="text-purple-800" />
+                  <div className="flex w-full sm:w-auto items-center justify-center gap-2.5 sm:gap-3.5 flex-wrap max-w-4xl">
+                    {extended.filter(matchesSearch).map((node) => (
                       <FamilyTreeNodeCard
                         key={node.personId}
                         node={node}
@@ -334,74 +425,42 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                 </div>
               )}
             </div>
+          </div>
 
-            {/* TIER -1: CHILDREN */}
-            {children.length > 0 && (
-              <div className="flex flex-col items-center space-y-2.5">
-                {/* Branch connector from Generation 0 */}
-                <div className="flex flex-col items-center">
-                  <div className="w-0.5 h-6 bg-slate-300"></div>
-                  <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
-                </div>
-
-                <div className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-100 border border-emerald-200">
-                  Generation -1 · Children & Descendants
-                </div>
-                <div className="flex items-center justify-center gap-2.5 sm:gap-3.5 flex-wrap max-w-3xl">
-                  {children.filter(matchesSearch).map((node) => (
-                    <FamilyTreeNodeCard
-                      key={node.personId}
-                      node={node}
-                      onClick={onSelectNode}
-                      density={density}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* TIER -2: GRANDCHILDREN */}
-            {grandchildren.length > 0 && (
-              <div className="flex flex-col items-center space-y-2.5">
-                <div className="flex flex-col items-center">
-                  <div className="w-0.5 h-5 bg-slate-300"></div>
-                  <div className="w-2 h-2 rounded-full bg-teal-500"></div>
-                </div>
-
-                <div className="text-[10px] font-bold text-teal-800 uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-teal-100 border border-teal-200">
-                  Generation -2 · Grandchildren
-                </div>
-                <div className="flex items-center justify-center gap-2.5 sm:gap-3.5 flex-wrap max-w-3xl">
-                  {grandchildren.filter(matchesSearch).map((node) => (
-                    <FamilyTreeNodeCard
-                      key={node.personId}
-                      node={node}
-                      onClick={onSelectNode}
-                      density={density}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* EXTENDED RELATIVES (Aunts, Uncles, Cousins) */}
-            {extended.length > 0 && (
-              <div className="flex flex-col items-center space-y-2.5 pt-4 border-t border-slate-200/80 w-full">
-                <div className="text-[10px] font-bold text-purple-800 uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-purple-100 border border-purple-200">
-                  Extended Kinship & Relatives
-                </div>
-                <div className="flex items-center justify-center gap-2.5 sm:gap-3.5 flex-wrap max-w-4xl">
-                  {extended.filter(matchesSearch).map((node) => (
-                    <FamilyTreeNodeCard
-                      key={node.personId}
-                      node={node}
-                      onClick={onSelectNode}
-                      density={density}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
+          {/* Floating compact canvas HUD on mobile with >=44px touch targets */}
+          <div className="sm:hidden absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-xl border border-slate-200/90 bg-white/95 p-1 shadow-md backdrop-blur-sm">
+            <button
+              type="button"
+              onClick={handleZoomOut}
+              aria-label="Zoom out"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 active:bg-slate-100"
+            >
+              <ZoomOut className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomIn}
+              aria-label="Zoom in"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 active:bg-slate-100"
+            >
+              <ZoomIn className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleFitToScreen}
+              aria-label="Fit tree to viewport"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-600 active:bg-slate-100"
+            >
+              <Maximize2 className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleCenterOnMe}
+              aria-label="Center tree on you"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-[#05224C] text-white active:bg-[#07306b]"
+            >
+              <Compass className="h-4 w-4" />
+            </button>
           </div>
         </div>
       )}

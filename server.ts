@@ -46,11 +46,20 @@ import { CountryStateCity } from '@tansuasici/country-state-city';
 import firebaseConfig from './firebase-applet-config.json';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import {
+  ALLOWED_STORY_PHOTO_MIME_TYPES,
   deleteFamilyStoryObject,
   fetchFamilyStoryObject,
   getFamilyStoryStorageStatus,
+  STORY_MIME_TYPES,
   uploadFamilyStoryObject,
 } from './src/lib/family-story-storage.ts';
+import {
+  ALLOWED_AVATAR_MIME_TYPES,
+  deleteProfileAvatar,
+  detectImageMimeFromMagic,
+  readProfileAvatar,
+  saveProfileAvatar,
+} from './src/lib/avatar-storage.ts';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -439,16 +448,7 @@ app.get('/api/family/tree', requireAuth, async (req: AuthRequest, res) => {
 
 const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const SAFE_STORAGE_PATH_RE = /^[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9_-]{1,128}$/;
-const ALLOWED_STORY_MIME_TYPES = new Set([
-  'audio/mp4',
-  'audio/mpeg',
-  'audio/ogg',
-  'audio/webm',
-  'audio/x-m4a',
-  'video/mp4',
-  'video/quicktime',
-  'video/webm',
-]);
+const ALLOWED_STORY_MIME_TYPES = new Set(STORY_MIME_TYPES);
 
 interface FirebaseAuthRequest extends express.Request {
   firebaseUid?: string;
@@ -511,6 +511,77 @@ async function fetchFirestoreDocAsCaller(
   return { status: response.status, doc: data };
 }
 
+app.post(
+  '/api/profile/avatar',
+  requireFirebaseVerifiedAuth,
+  express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '1mb' }),
+  async (req: FirebaseAuthRequest, res) => {
+    try {
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return res.status(400).json({ error: 'Choose an image file to upload.' });
+      }
+      if (req.body.length > 512 * 1024) {
+        return res.status(400).json({ error: 'Profile image must be 512 KB or smaller.' });
+      }
+      const detectedMime = detectImageMimeFromMagic(req.body);
+      const headerMime = String(req.header('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!detectedMime || !ALLOWED_AVATAR_MIME_TYPES.has(headerMime) || detectedMime !== headerMime) {
+        return res.status(400).json({ error: 'Please upload a valid JPEG, PNG, or WebP image.' });
+      }
+
+      const uid = req.firebaseUid!;
+      await saveProfileAvatar(uid, detectedMime, req.body);
+      return res.status(201).json({
+        avatarUrl: `/api/profile/avatar/${encodeURIComponent(uid)}?v=${Date.now()}`,
+      });
+    } catch (error) {
+      console.error('Error in POST /api/profile/avatar:', error);
+      return res.status(500).json({ error: 'Could not save your profile photo right now.' });
+    }
+  },
+);
+
+app.get('/api/profile/avatar/:uid', requireFirebaseVerifiedAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const targetUid = String(req.params.uid || '').trim();
+    if (!SAFE_DOC_ID_RE.test(targetUid)) {
+      return res.status(400).json({ error: 'Invalid user identifier.' });
+    }
+
+    const callerUid = req.firebaseUid!;
+    if (callerUid !== targetUid) {
+      const spResult = await fetchFirestoreDocAsCaller(`sharedProfiles/${targetUid}`, req.firebaseToken!);
+      const visibility = spResult.doc?.fields?.visibility?.stringValue?.trim();
+      if (!spResult.doc || (visibility !== 'shared' && visibility !== 'public')) {
+        return res.status(403).json({ error: 'You do not have access to this profile picture.' });
+      }
+    }
+
+    const avatar = await readProfileAvatar(targetUid);
+    if (!avatar) {
+      return res.status(404).json({ error: 'Profile picture not found.' });
+    }
+
+    res.setHeader('Content-Type', avatar.contentType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(avatar.bytes);
+  } catch (error) {
+    console.error('Error in GET /api/profile/avatar/:uid:', error);
+    return res.status(500).json({ error: 'Could not load profile picture.' });
+  }
+});
+
+app.delete('/api/profile/avatar', requireFirebaseVerifiedAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    await deleteProfileAvatar(req.firebaseUid!);
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('Error in DELETE /api/profile/avatar:', error);
+    return res.status(500).json({ error: 'Could not delete profile picture.' });
+  }
+});
+
 app.get('/api/family/stories/storage-status', requireFirebaseVerifiedAuth, async (_req: FirebaseAuthRequest, res) => {
   try {
     const status = await getFamilyStoryStorageStatus();
@@ -528,7 +599,7 @@ app.get('/api/family/stories/storage-status', requireFirebaseVerifiedAuth, async
 app.post(
   '/api/family/stories/media',
   requireFirebaseVerifiedAuth,
-  express.raw({ type: ['audio/*', 'video/*'], limit: '50mb' }),
+  express.raw({ type: ['audio/*', 'video/*', 'image/*'], limit: '50mb' }),
   async (req: FirebaseAuthRequest, res) => {
     let storagePath: string | null = null;
     try {
@@ -537,7 +608,7 @@ app.post(
         return res.status(503).json({ error: storage.message || 'Private media storage is unavailable.' });
       }
       if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-        return res.status(400).json({ error: 'Choose an audio or video file to upload.' });
+        return res.status(400).json({ error: 'Choose an audio, video, or photo file to upload.' });
       }
       if (req.body.length > 50 * 1024 * 1024) {
         return res.status(400).json({ error: 'Choose a file smaller than 50 MB.' });
@@ -545,8 +616,22 @@ app.post(
       const contentType = String(req.header('content-type') || '').split(';')[0].trim().toLowerCase();
       if (!ALLOWED_STORY_MIME_TYPES.has(contentType)) {
         return res.status(400).json({
-          error: 'Use an MP4, WebM, MP3, OGG, M4A, or QuickTime audio/video file.',
+          error: 'Use a supported JPEG/PNG/WebP photo, MP4/WebM/MP3/OGG/M4A/AAC/WAV voice note, or video file.',
         });
+      }
+
+      let mediaType: 'audio' | 'video' | 'photo' = 'video';
+      if (ALLOWED_STORY_PHOTO_MIME_TYPES.has(contentType)) {
+        if (req.body.length > 15 * 1024 * 1024) {
+          return res.status(400).json({ error: 'Photos must be 15 MB or smaller.' });
+        }
+        const detectedPhotoMime = detectImageMimeFromMagic(req.body);
+        if (!detectedPhotoMime || detectedPhotoMime !== contentType) {
+          return res.status(400).json({ error: 'Please upload a valid JPEG, PNG, or WebP photo.' });
+        }
+        mediaType = 'photo';
+      } else if (contentType.startsWith('audio/')) {
+        mediaType = 'audio';
       }
 
       const uid = req.firebaseUid!;
@@ -559,7 +644,7 @@ app.post(
       res.status(201).json({
         storagePath,
         contentType,
-        mediaType: contentType.startsWith('audio/') ? 'audio' : 'video',
+        mediaType,
         fileSize: req.body.length,
       });
     } catch (error) {
@@ -636,24 +721,29 @@ app.get('/api/family/stories/:storyDocId/media', requireFirebaseVerifiedAuth, as
 
     const media = await fetchFamilyStoryObject(storagePath, req.header('range') || undefined);
     if (!media.ok && media.status !== 206) {
-      return res.status(502).json({ error: 'Story media could not be loaded.' });
+      const status = media.status === 404 ? 404 : 502;
+      return res.status(status).json({ error: 'Story media could not be loaded.' });
     }
 
     const firestoreContentType = fields?.contentType?.stringValue?.trim() || '';
     const responseContentType = ALLOWED_STORY_MIME_TYPES.has(firestoreContentType)
       ? firestoreContentType
-      : media.headers.get('content-type') || 'application/octet-stream';
+      : media.contentType || 'application/octet-stream';
 
     res.setHeader('Content-Type', responseContentType);
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    for (const header of ['content-length', 'content-range', 'accept-ranges']) {
-      const value = media.headers.get(header);
-      if (value) res.setHeader(header, value);
-    }
+    if (media.contentLength) res.setHeader('content-length', media.contentLength);
+    if (media.contentRange) res.setHeader('content-range', media.contentRange);
+    if (media.acceptRanges) res.setHeader('accept-ranges', media.acceptRanges);
     res.status(media.status);
-    if (media.body) Readable.fromWeb(media.body as any).pipe(res);
-    else res.end();
+    if (media.stream) {
+      media.stream.pipe(res);
+    } else if (media.webBody) {
+      Readable.fromWeb(media.webBody as any).pipe(res);
+    } else {
+      res.end();
+    }
   } catch (error) {
     console.error('Error in GET /api/family/stories/:storyDocId/media:', error);
     res.status(500).json({ error: 'Story media could not be loaded.' });

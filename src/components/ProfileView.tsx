@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useAuth } from './AuthContext.tsx';
 import {
   MapPin,
@@ -8,14 +8,22 @@ import {
   Globe,
   Share2,
   Settings,
+  Sparkles,
+  CheckCircle2,
 } from 'lucide-react';
+import { UserAvatar } from './UserAvatar.tsx';
+import { AvatarStudioModal } from './AvatarStudioModal.tsx';
+import { updateUserAvatarFs } from '../lib/firestore-repo.ts';
+import type { AvatarStyle } from '../lib/avatar-presets.ts';
 
 interface ProfileViewProps {
   onNavigate: (tab: 'family' | 'community' | 'place') => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({ onNavigate }) => {
-  const { userOverview } = useAuth();
+  const { currentUser, userOverview, refreshOverview } = useAuth();
+  const [showAvatarStudio, setShowAvatarStudio] = useState(false);
+  const [avatarNotice, setAvatarNotice] = useState<string | null>(null);
 
   const visibility = userOverview?.profile?.visibility || 'private';
   const firstName = userOverview?.person?.firstName || 'User';
@@ -26,10 +34,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onNavigate }) => {
   const bio = userOverview?.profile?.bio;
   const residenceSummary = userOverview?.profile?.currentResidenceSummary;
   const originSummary = userOverview?.profile?.originSummary;
-
-  const initials = firstName && lastName
-    ? `${firstName.charAt(0)}${lastName.charAt(0)}`.toUpperCase()
-    : firstName.charAt(0).toUpperCase();
+  const avatarUrl = userOverview?.profile?.avatarUrl || null;
+  const avatarStyle = userOverview?.profile?.avatarStyle || null;
 
   const stats = userOverview?.stats || {
     countriesCount: 0,
@@ -38,28 +44,56 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onNavigate }) => {
     familyCount: 0,
   };
 
+  const handleSaveAvatar = async (result: { avatarUrl: string | null; avatarStyle: AvatarStyle }) => {
+    if (!currentUser?.uid) return;
+    await updateUserAvatarFs(currentUser.uid, result);
+    await refreshOverview();
+    setAvatarNotice('Your new profile picture is live across GeoSmart.');
+    setTimeout(() => setAvatarNotice(null), 4000);
+  };
+
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 sm:py-10 space-y-6">
+    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-10 space-y-4 sm:space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
+        <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
           My Profile
         </h1>
-        <p className="text-sm text-slate-500 mt-1">
+        <p className="text-xs sm:text-sm text-slate-500 mt-0.5 sm:mt-1">
           Who am I? Your personal identity, biography, and lineage foundation.
         </p>
       </div>
 
+      {avatarNotice && (
+        <div role="status" className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{avatarNotice}</span>
+        </div>
+      )}
+
       {/* Main Profile Card */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="p-6 sm:p-8 space-y-6">
+        <div className="p-4 sm:p-8 space-y-5 sm:space-y-6">
           {/* Identity badge row */}
-          <div className="flex items-start justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div className="flex items-center space-x-4">
-              <div className="w-16 h-16 rounded-full bg-[#05224C] text-white flex items-center justify-center text-xl font-bold tracking-wider shadow-sm">
-                {initials}
-              </div>
-              <div>
+              <button
+                type="button"
+                onClick={() => setShowAvatarStudio(true)}
+                aria-label="Open Avatar and Photo Studio"
+                title="Click to customize your profile picture"
+                className="group relative rounded-full shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#05224C] focus-visible:ring-offset-2 transition hover:scale-[1.03] active:scale-95"
+              >
+                <UserAvatar
+                  firstName={firstName}
+                  lastName={lastName}
+                  displayName={fullName}
+                  avatarUrl={avatarUrl}
+                  avatarStyle={avatarStyle}
+                  size="xl"
+                />
+              </button>
+              <div className="min-w-0">
                 <h2 className="text-xl font-bold text-slate-900">
                   {fullName}
                   {otherNames && (
@@ -68,12 +102,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onNavigate }) => {
                     </span>
                   )}
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">{email}</p>
+                <p className="text-xs text-slate-500 mt-0.5 truncate">{email}</p>
+                <button
+                  type="button"
+                  onClick={() => setShowAvatarStudio(true)}
+                  className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-sky-700 hover:text-[#05224C] transition"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Change photo or character</span>
+                </button>
               </div>
             </div>
 
             {/* Privacy badge */}
-            <div className="flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold border capitalize bg-slate-50 text-slate-700 border-slate-200">
+            <div className="flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-semibold border capitalize bg-slate-50 text-slate-700 border-slate-200 self-start">
               {visibility === 'private' ? (
                 <Lock className="w-3.5 h-3.5 text-slate-500" />
               ) : visibility === 'shared' ? (
@@ -164,10 +206,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onNavigate }) => {
         <div className="flex items-center space-x-2.5">
           <Settings className="w-4 h-4 text-sky-700 flex-shrink-0" />
           <span>
-            Looking for account controls? <strong>Edit Profile</strong>, <strong>Settings</strong>, <strong>Export My Data</strong>, and <strong>Delete My Data</strong> are available in your <strong>Profile button</strong> at the top right.
+            Looking for account controls? <strong>Edit Profile</strong> and <strong>Settings</strong> (including <strong>Export My Data</strong> and <strong>Delete My Data</strong>) are available in your <strong>Profile button</strong> at the top right.
           </span>
         </div>
       </div>
+
+      <AvatarStudioModal
+        isOpen={showAvatarStudio}
+        onClose={() => setShowAvatarStudio(false)}
+        firstName={firstName}
+        lastName={lastName}
+        displayName={fullName}
+        initialAvatarUrl={avatarUrl}
+        initialAvatarStyle={avatarStyle}
+        onSave={handleSaveAvatar}
+      />
     </div>
   );
 };

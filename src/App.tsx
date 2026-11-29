@@ -24,12 +24,21 @@ import {
   WorkspaceSection,
 } from './lib/workspace-routes.ts';
 import { ShieldCheck, Database, MailCheck } from 'lucide-react';
+import {
+  extractInviteCodeFromLocation,
+  getPendingInviteCode,
+  setPendingInviteCode,
+} from './lib/branch-sharing.ts';
 
 const readLocation = () => {
+  const urlInvite = extractInviteCodeFromLocation();
+  if (urlInvite) {
+    setPendingInviteCode(urlInvite);
+  }
   let pathname = window.location.pathname.replace(/\/+$/, '') || '/';
   const knownRoutes = new Set(['/', '/profile', '/family', '/family/tree', '/family/groups', '/family/invitations', '/family/stories', '/community', '/place', '/admin']);
   if (!knownRoutes.has(pathname)) {
-    window.history.replaceState(null, '', '/');
+    window.history.replaceState(null, '', `/${window.location.search || ''}`);
     pathname = '/';
   }
   return {
@@ -81,6 +90,17 @@ const MainAppContent: React.FC = () => {
     setVisitedSections((visited) => new Set(visited).add(section));
   };
 
+  useEffect(() => {
+    if (loading || !currentUser || emailVerificationRequired || isAdminRoute) return;
+    const pendingInvite = getPendingInviteCode();
+    if (
+      pendingInvite &&
+      (workspaceRoute.section !== 'family' || workspaceRoute.familyView !== 'invitations')
+    ) {
+      navigateTo('family', 'invitations');
+    }
+  }, [loading, currentUser, emailVerificationRequired, isAdminRoute, workspaceRoute.section, workspaceRoute.familyView]);
+
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center space-y-4">
@@ -108,6 +128,11 @@ const MainAppContent: React.FC = () => {
             We sent a verification link to <span className="font-semibold text-slate-800">{currentUser.email}</span>.
             Please verify your email to unlock your GeoSmart relationship records.
           </p>
+          {getPendingInviteCode() && (
+            <p className="text-xs rounded-lg bg-sky-50 border border-sky-200 text-[#05224C] px-3 py-2 text-left">
+              Your family branch invitation is saved. Once your email is verified, you can review the branch and permission level and choose to accept or decline.
+            </p>
+          )}
           {verificationNotice && (
             <p className="text-xs rounded-lg bg-sky-50 border border-sky-200 text-sky-900 px-3 py-2">
               {verificationNotice}
@@ -239,7 +264,6 @@ const MainAppContent: React.FC = () => {
         onNavigate={(tab) => navigateTo(tab === 'home' ? 'overview' : 'profile')}
         onOpenEditProfile={() => setIsEditProfileModalOpen(true)}
         onOpenSettings={() => setIsSettingsModalOpen(true)}
-        onOpenDeleteAccount={() => setIsDeleteModalOpen(true)}
       />
 
       {/* Progressive 9-Step Onboarding Modal if user hasn't completed it yet */}
@@ -254,7 +278,7 @@ const MainAppContent: React.FC = () => {
         <main
           id="workspace-preview"
           aria-label="Selected workspace preview"
-          className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pb-6 lg:pb-0"
+          className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pb-8 lg:pb-0"
         >
           {visitedSections.has('overview') && (
             <section hidden={workspaceRoute.section !== 'overview'} aria-label="Overview preview" className="min-h-full">
@@ -271,6 +295,7 @@ const MainAppContent: React.FC = () => {
               <FamilyView
                 activeSubView={workspaceRoute.familyView}
                 onSubViewChange={(view) => navigateTo('family', view)}
+                onNavigateToPlaces={() => navigateTo('place')}
               />
             </section>
           )}
@@ -312,7 +337,7 @@ const MainAppContent: React.FC = () => {
       />
 
       {/* Subdued Footer */}
-      <footer className="shrink-0 border-t border-slate-200 bg-white py-6 text-xs text-slate-500">
+      <footer className="shrink-0 border-t border-slate-200 bg-white pt-5 pb-24 lg:py-6 text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center space-x-2">
             <span className="font-bold text-[#05224C]">GeoSmart</span>

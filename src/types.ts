@@ -1,3 +1,7 @@
+import type { AvatarStyle } from './lib/avatar-presets.ts';
+
+export type { AvatarStyle };
+
 export type RelationshipType = 
   | 'parent' 
   | 'child' 
@@ -7,6 +11,8 @@ export type RelationshipType =
   | 'grandchild' 
   | 'relative' 
   | 'other';
+
+export type RelationshipConfidence = 'confirmed' | 'unconfirmed';
 
 export type PlaceConnectionType = 
   | 'residence' 
@@ -38,6 +44,9 @@ export type CommunityConnectionType =
 
 export type VisibilitySetting = 'private' | 'shared' | 'public';
 
+export type StoryMediaType = 'text' | 'audio' | 'photo' | 'video';
+export type StoryItemKind = 'story' | 'photo' | 'voice_note' | 'video';
+
 export interface FamilyStorySummary {
   id: number;
   storyId?: string;
@@ -46,10 +55,14 @@ export interface FamilyStorySummary {
   ownerName: string;
   title: string;
   description: string | null;
-  mediaType: 'audio' | 'video';
+  itemKind: StoryItemKind;
+  mediaType: StoryMediaType;
   contentType: string;
   fileSize: number;
   storagePath?: string;
+  personNumericId: number;
+  personName: string;
+  language: string | null;
   visibility: 'private' | 'family';
   createdAt: string;
   isOwner: boolean;
@@ -85,6 +98,7 @@ export interface ProfileRecord {
   currentResidenceSummary: string | null;
   originSummary: string | null;
   avatarUrl: string | null;
+  avatarStyle?: AvatarStyle | null;
   visibility: VisibilitySetting;
 }
 
@@ -96,6 +110,15 @@ export interface FamilyMemberWithPerson {
   otherNames?: string | null;
   relationshipType: RelationshipType;
   inverseRelationshipType?: string | null;
+  relationshipConfidence?: RelationshipConfidence;
+  anchorPersonNumericId?: number | null;
+  anchorRelationshipType?: RelationshipType | null;
+  anchorName?: string | null;
+  coAnchorPersonNumericId?: number | null;
+  coAnchorName?: string | null;
+  displayRelationshipLabel?: string | null;
+  generation?: number;
+  isExtended?: boolean;
   notes?: string | null;
   gender?: string | null;
   isLiving: boolean;
@@ -106,6 +129,8 @@ export interface FamilyMemberWithPerson {
   hasAccount?: boolean;
   userEmail?: string | null;
   userDisplayName?: string | null;
+  avatarUrl?: string | null;
+  avatarStyle?: AvatarStyle | null;
   visibility?: VisibilitySetting;
   placeOfOrigin?: { name: string; country: string } | null;
   originSummary?: string | null;
@@ -120,8 +145,16 @@ export interface FamilyTreeNode {
   otherNames?: string | null;
   gender?: string | null;
   relationshipType: RelationshipType | 'self';
+  relationshipConfidence?: RelationshipConfidence;
+  anchorPersonNumericId?: number | null;
+  anchorRelationshipType?: RelationshipType | null;
+  anchorName?: string | null;
+  coAnchorPersonNumericId?: number | null;
+  coAnchorName?: string | null;
+  displayRelationshipLabel?: string | null;
   generation: number;
   generationLabel: string;
+  isExtended?: boolean;
   isSelf: boolean;
   isLiving: boolean;
   birthDate?: string | null;
@@ -130,6 +163,8 @@ export interface FamilyTreeNode {
   userId?: number | null;
   userEmail?: string | null;
   userDisplayName?: string | null;
+  avatarUrl?: string | null;
+  avatarStyle?: AvatarStyle | null;
   notes?: string | null;
   placeOfOrigin?: string | null;
   placesCount?: number;
@@ -151,24 +186,142 @@ export interface FamilyTreeGraph {
   summary: FamilyTreeSummary;
 }
 
+export type BranchPermissionLevel = 'view' | 'add' | 'edit';
+export type BranchScope = 'all' | 'ancestors' | 'descendants' | 'siblings' | 'spouse_children' | 'person';
+export type InvitationShareMode = 'email' | 'link';
+
+export interface BranchOption {
+  branchId: string;
+  branchScope: BranchScope;
+  branchRootPersonId: number;
+  branchLabel: string;
+  description: string;
+  memberCount?: number;
+}
+
+export interface BranchPermissionRecord {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  ownerName: string;
+  granteeUid: string;
+  granteeName: string;
+  branchId: string;
+  branchScope: BranchScope;
+  branchRootPersonId: number;
+  branchLabel: string;
+  permissionLevel: BranchPermissionLevel;
+  status: 'active' | 'revoked';
+  invitationId: string;
+  createdAt: string;
+  updatedAt: string;
+  revokedAt?: string | null;
+}
+
+export interface SharedBranchMemberRecord {
+  id: string;
+  numericId: number;
+  branchKey: string;
+  ownerUid: string;
+  sourceMemberId: string;
+  sourceMemberNumericId: number;
+  linkedUid: string;
+  firstName: string;
+  lastName: string;
+  gender: string;
+  isLiving: boolean;
+  birthDate?: string | null;
+  deathDate?: string | null;
+  relationshipType: RelationshipType;
+  relationshipConfidence: RelationshipConfidence;
+  anchorPersonNumericId: number;
+  anchorRelationshipType?: RelationshipType;
+  coAnchorPersonNumericId: number;
+  originPlaceName: string;
+  originPlaceCountry: string;
+  notes: string;
+  createdByUid: string;
+  createdByName: string;
+  updatedByUid: string;
+  updatedByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SharedBranchSummary {
+  branchKey: string;
+  ownerUid: string;
+  ownerName: string;
+  branchId: string;
+  branchScope: BranchScope;
+  branchRootPersonId: number;
+  branchLabel: string;
+  myPermission: BranchPermissionLevel;
+  permissionId: string;
+  members: SharedBranchMemberRecord[];
+  updatedAt: string;
+}
+
+export type BranchAuditAction =
+  | 'INVITE_CREATED'
+  | 'INVITE_SHARED_LINK'
+  | 'INVITE_SHARED_SMS'
+  | 'INVITE_SHARED_WHATSAPP'
+  | 'INVITE_ACCEPTED'
+  | 'INVITE_DECLINED'
+  | 'INVITE_REVOKED'
+  | 'PERMISSION_CHANGED'
+  | 'PERMISSION_REVOKED'
+  | 'BRANCH_MEMBER_ADDED'
+  | 'BRANCH_MEMBER_EDITED';
+
+export interface BranchAuditLogEntry {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  actorUid: string;
+  actorName: string;
+  action: BranchAuditAction;
+  branchId: string;
+  branchLabel: string;
+  invitationId: string;
+  permissionId: string;
+  targetUid: string;
+  targetName: string;
+  previousPermission: '' | BranchPermissionLevel;
+  newPermission: '' | BranchPermissionLevel;
+  summary: string;
+  createdAt: string;
+}
+
 export interface FamilyInvitationRecord {
   id: number;
+  inviteId?: string;
   inviterUserId: number;
   inviterName?: string;
   personId: number;
   personName: string;
   inviteeEmail: string | null;
   inviteCode: string | null;
+  shareMode?: InvitationShareMode;
+  branchId?: string;
+  branchScope?: BranchScope;
+  branchRootPersonId?: number;
+  branchLabel?: string;
+  permissionLevel?: BranchPermissionLevel;
   relationshipType: string;
   gender?: string | null;
-  status: 'pending' | 'accepted' | 'expired' | 'revoked';
+  status: 'pending' | 'accepted' | 'declined' | 'expired' | 'revoked';
+  acceptedByUid?: string;
   expiresAt: string;
   createdAt: string;
   acceptedAt?: string | null;
+  declinedAt?: string | null;
 }
 
 export interface KinshipDiscoveryMatch {
   invitationId: number;
+  inviteId?: string;
   inviteCode?: string;
   personId: number;
   discoveredByUserId: number;
@@ -178,6 +331,12 @@ export interface KinshipDiscoveryMatch {
   personName: string;
   matchReason: string;
   totalFamilyInNetwork: number;
+  shareMode?: InvitationShareMode;
+  branchId?: string;
+  branchScope?: BranchScope;
+  branchLabel?: string;
+  permissionLevel?: BranchPermissionLevel;
+  expiresAt?: string;
 }
 
 export interface PlaceWithConnection {

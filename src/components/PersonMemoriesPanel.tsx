@@ -1,0 +1,1744 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  BookOpen,
+  Camera,
+  Image as ImageIcon,
+  Lock,
+  Mic,
+  Play,
+  Plus,
+  RefreshCw,
+  Square,
+  Trash2,
+  Upload,
+  Users,
+  Video,
+  X,
+} from 'lucide-react';
+import { useAuth } from './AuthContext.tsx';
+import { OverflowMenu } from './OverflowMenu.tsx';
+import type {
+  FamilyMemberWithPerson,
+  FamilyStorySummary,
+  StoryItemKind,
+  StoryMediaType,
+} from '../types.ts';
+import {
+  deleteFamilyStoryFs,
+  getFamilyStoriesFs,
+  updateFamilyStorySharingFs,
+} from '../lib/firestore-repo.ts';
+import {
+  formatCompactFileSize,
+  formatDurationSeconds,
+  MAX_STORY_MEDIA_BYTES,
+  MAX_STORY_PHOTO_BYTES,
+  optimizePhotoForLowBandwidth,
+  pickSupportedAudioRecorderMime,
+  resolveStoryUploadContentType,
+  STORY_LANGUAGE_OPTIONS,
+} from '../lib/story-media-utils.ts';
+import {
+  deletePendingStoryUpload,
+  enqueuePendingStoryUpload,
+  listPendingStoryUploads,
+  processPendingStoryUpload,
+  type PendingStoryUploadItem,
+} from '../lib/story-upload-queue.ts';
+
+type ComposerKind = 'voice_note' | 'photo' | 'story' | 'video';
+
+interface PersonOption {
+  personNumericId: number;
+  label: string;
+  shortName: string;
+}
+
+interface PersonMemoriesPanelProps {
+  /** Lock panel to one person (used inside FamilyMemberDetailModal). Omit for full Stories Hub. */
+  lockedPersonNumericId?: number;
+  lockedPersonName?: string;
+  /** Optional tree personId for Self so legacy/self items match both 0 and selfPersonId */
+  selfTreePersonId?: number;
+  /** Available family members when not locked */
+  members?: FamilyMemberWithPerson[];
+  selfDisplayName?: string;
+  /** Pre-loaded stories or optional change callback */
+  onStoriesChanged?: (stories: FamilyStorySummary[]) => void;
+  /** Compact embedding inside a modal vs full page view */
+  variant?: 'modal' | 'page';
+}
+
+export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
+  lockedPersonNumericId,
+  lockedPersonName,
+  selfTreePersonId,
+  members = [],
+  selfDisplayName = 'You',
+  onStoriesChanged,
+  variant = 'page',
+}) => {
+  const { currentUser, idToken } = useAuth();
+  const isPersonLocked = typeof lockedPersonNumericId === 'number';
+
+  // Data state
+  const [stories, setStories] = useState<FamilyStorySummary[]>([]);
+  const [pendingItems, setPendingItems] = useState<PendingStoryUploadItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Composer state
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [composerKind, setComposerKind] = useState<ComposerKind>('voice_note');
+  const [selectedPersonId, setSelectedPersonId] = useState<number>(
+    isPersonLocked ? lockedPersonNumericId! : 0,
+  );
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [languageChoice, setLanguageChoice] = useState<string>('');
+  const [customLanguage, setCustomLanguage] = useState<string>('');
+  const [visibility, setVisibility] = useState<'private' | 'family'>('private');
+  const [consentConfirmed, setConsentConfirmed] = useState(false);
+
+  // File / Voice recording state
+  const [selectedBlob, setSelectedBlob] = useState<Blob | null>(null);
+  const [selectedFileName, setSelectedFileName] = useState('');
+  const [selectedContentType, setSelectedContentType] = useState('');
+  const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null);
+  const [optimizingPhoto, setOptimizingPhoto] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // Lightweight 1-tap voice note recorder (minimal CPU/memory for low-end phones)
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recorderError, setRecorderError] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recorderChunksRef = useRef<Blob[]>([]);
+  const recorderTimerRef = useRef<number | null>(null);
+  const recorderStartMsRef = useRef<number>(0);
+
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const audioVideoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Filter state (when page variant)
+  const [filterPersonId, setFilterPersonId] = useState<'all' | number>('all');
+  const [filterKind, setFilterKind] = useState<'all' | StoryItemKind>('all');
+
+  // Playback & image preview state
+  const [activeMediaStoryId, setActiveMediaStoryId] = useState<number | null>(null);
+  const [loadedMediaMap, setLoadedMediaMap] = useState<Record<number, string>>({});
+  const [mediaLoadingId, setMediaLoadingId] = useState<number | null>(null);
+  const [pendingLocalPreviewId, setPendingLocalPreviewId] = useState<string | null>(null);
+  const [pendingLocalPreviewUrl, setPendingLocalPreviewUrl] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null);
+
+  // Item actions
+  const [sharingId, setSharingId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [retryingQueueId, setRetryingQueueId] = useState<string | null>(null);
+  const [pendingShareStory, setPendingShareStory] = useState<FamilyStorySummary | null>(null);
+  const [pendingDeleteStory, setPendingDeleteStory] = useState<FamilyStorySummary | null>(null);
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  );
+
+  const personOptions = useMemo<PersonOption[]>(() => {
+    if (isPersonLocked) {
+      return [
+        {
+          personNumericId: lockedPersonNumericId!,
+          label: lockedPersonName || (lockedPersonNumericId === 0 ? 'You' : 'Selected person'),
+          shortName: lockedPersonName || (lockedPersonNumericId === 0 ? 'You' : 'Relative'),
+        },
+      ];
+    }
+    const list: PersonOption[] = [
+      {
+        personNumericId: 0,
+        label: `You (${selfDisplayName})`,
+        shortName: 'You',
+      },
+    ];
+    for (const m of members) {
+      const full = `${m.firstName} ${m.lastName}`.trim();
+      if (!full) continue;
+      list.push({
+        personNumericId: m.personId,
+        label: full,
+        shortName: m.firstName || full,
+      });
+    }
+    return list;
+  }, [isPersonLocked, lockedPersonNumericId, lockedPersonName, members, selfDisplayName]);
+
+  useEffect(() => {
+    if (isPersonLocked && typeof lockedPersonNumericId === 'number') {
+      setSelectedPersonId(lockedPersonNumericId);
+    }
+  }, [isPersonLocked, lockedPersonNumericId]);
+
+  const getFreshToken = async (): Promise<string> => {
+    const token = (await currentUser?.getIdToken?.()) || idToken;
+    if (!token) {
+      throw new Error('Your session expired. Sign in again to continue.');
+    }
+    return token;
+  };
+
+  const loadAll = async () => {
+    if (!currentUser?.uid) return;
+    setLoading(true);
+    try {
+      const [remoteStories, queued] = await Promise.all([
+        getFamilyStoriesFs(currentUser.uid),
+        listPendingStoryUploads(currentUser.uid),
+      ]);
+      setStories(remoteStories);
+      setPendingItems(queued);
+      onStoriesChanged?.(remoteStories);
+    } catch (loadErr: any) {
+      setError(loadErr?.message || 'Could not load saved memories.');
+      if (currentUser?.uid) {
+        const queued = await listPendingStoryUploads(currentUser.uid);
+        setPendingItems(queued);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAll();
+  }, [currentUser?.uid]);
+
+  // Network listeners so user gets immediate connectivity awareness & retry option
+  useEffect(() => {
+    const onOffline = () => setIsOffline(true);
+    const onOnline = () => {
+      setIsOffline(false);
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
+
+  // Clean up preview URLs & microphone streams on unmount
+  useEffect(() => {
+    return () => {
+      if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+    };
+  }, [previewObjectUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingLocalPreviewUrl) URL.revokeObjectURL(pendingLocalPreviewUrl);
+    };
+  }, [pendingLocalPreviewUrl]);
+
+  useEffect(() => {
+    return () => {
+      (Object.values(loadedMediaMap) as string[]).forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
+
+  const stopRecorderTracks = () => {
+    if (recorderTimerRef.current !== null) {
+      window.clearInterval(recorderTimerRef.current);
+      recorderTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // Ignore track stop errors
+        }
+      });
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore
+        }
+      }
+      stopRecorderTracks();
+    };
+  }, []);
+
+  const clearDraftMedia = () => {
+    if (previewObjectUrl) {
+      URL.revokeObjectURL(previewObjectUrl);
+      setPreviewObjectUrl(null);
+    }
+    setSelectedBlob(null);
+    setSelectedFileName('');
+    setSelectedContentType('');
+    if (photoInputRef.current) photoInputRef.current.value = '';
+    if (audioVideoInputRef.current) audioVideoInputRef.current.value = '';
+  };
+
+  const resetComposer = () => {
+    clearDraftMedia();
+    setTitle('');
+    setDescription('');
+    setLanguageChoice('');
+    setCustomLanguage('');
+    setVisibility('private');
+    setConsentConfirmed(false);
+    setRecorderError(null);
+    setRecordingSeconds(0);
+  };
+
+  const activePersonName = useMemo(() => {
+    if (isPersonLocked) {
+      return lockedPersonName || (lockedPersonNumericId === 0 ? 'You' : 'Selected relative');
+    }
+    const found = personOptions.find((p) => p.personNumericId === selectedPersonId);
+    return found?.label || 'You';
+  }, [isPersonLocked, lockedPersonName, lockedPersonNumericId, personOptions, selectedPersonId]);
+
+  const activeShortPersonName = useMemo(() => {
+    if (isPersonLocked) {
+      return (lockedPersonName || 'You').split(' ')[0];
+    }
+    const found = personOptions.find((p) => p.personNumericId === selectedPersonId);
+    return found?.shortName || 'You';
+  }, [isPersonLocked, lockedPersonName, personOptions, selectedPersonId]);
+
+  // ONE-TAP voice recording optimized for low-end phones (mono, 24kbps, 1s chunked, zero heavy canvas loops)
+  const handleOneTapRecordToggle = async () => {
+    setRecorderError(null);
+    setError(null);
+
+    if (isRecording && mediaRecorderRef.current) {
+      try {
+        if (mediaRecorderRef.current.state !== 'inactive') {
+          mediaRecorderRef.current.stop();
+        }
+      } catch {
+        stopRecorderTracks();
+        setIsRecording(false);
+      }
+      return;
+    }
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setRecorderError(
+        'Live microphone recording is not supported on this browser. Choose an existing audio file below instead.',
+      );
+      setComposerKind('voice_note');
+      setComposerOpen(true);
+      return;
+    }
+
+    try {
+      clearDraftMedia();
+      setComposerKind('voice_note');
+      setComposerOpen(true);
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
+      mediaStreamRef.current = stream;
+
+      const preferredMime = pickSupportedAudioRecorderMime();
+      const recorderOptions: MediaRecorderOptions = {
+        audioBitsPerSecond: 24000,
+      };
+      if (preferredMime) {
+        recorderOptions.mimeType = preferredMime;
+      }
+
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream, recorderOptions);
+      } catch {
+        // Ultra-safe fallback for older Android browsers rejecting bitrate/mime options
+        recorder = new MediaRecorder(stream);
+      }
+
+      recorderChunksRef.current = [];
+      mediaRecorderRef.current = recorder;
+      recorderStartMsRef.current = Date.now();
+      setRecordingSeconds(0);
+      setIsRecording(true);
+
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (event.data && event.data.size > 0) {
+          recorderChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onerror = () => {
+        stopRecorderTracks();
+        setIsRecording(false);
+        setRecorderError('Recording stopped unexpectedly. Try again or upload an audio file.');
+      };
+
+      recorder.onstop = () => {
+        const rawMime =
+          recorder.mimeType ||
+          preferredMime ||
+          recorderChunksRef.current[0]?.type ||
+          'audio/webm';
+        const cleanMime = rawMime.split(';')[0].trim().toLowerCase() || 'audio/webm';
+        const finalMime = cleanMime === 'video/webm' ? 'audio/webm' : cleanMime;
+        const blob = new Blob(recorderChunksRef.current, { type: finalMime });
+        recorderChunksRef.current = [];
+        stopRecorderTracks();
+        setIsRecording(false);
+
+        if (blob.size === 0) {
+          setRecorderError('No audio was captured. Tap Record and speak near the microphone.');
+          return;
+        }
+
+        const ext = finalMime.includes('mp4')
+          ? 'm4a'
+          : finalMime.includes('ogg')
+            ? 'ogg'
+            : finalMime.includes('wav')
+              ? 'wav'
+              : 'webm';
+        const fileName = `voice-note-${Date.now()}.${ext}`;
+        const localUrl = URL.createObjectURL(blob);
+        if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+        setPreviewObjectUrl(localUrl);
+        setSelectedBlob(blob);
+        setSelectedFileName(fileName);
+        setSelectedContentType(finalMime);
+
+        setTitle((prev) => {
+          if (prev.trim()) return prev;
+          const dateLabel = new Date().toLocaleDateString(undefined, {
+            month: 'short',
+            day: 'numeric',
+          });
+          return selectedPersonId === 0
+            ? `Voice note · ${dateLabel}`
+            : `Voice note for ${activeShortPersonName} · ${dateLabel}`;
+        });
+      };
+
+      // Chunk every 1000ms so low-RAM devices do not buffer everything in memory
+      recorder.start(1000);
+      recorderTimerRef.current = window.setInterval(() => {
+        const elapsed = Math.floor((Date.now() - recorderStartMsRef.current) / 1000);
+        setRecordingSeconds(elapsed);
+        if (elapsed >= 600 && mediaRecorderRef.current?.state === 'recording') {
+          mediaRecorderRef.current.stop();
+        }
+      }, 1000);
+    } catch (err: any) {
+      stopRecorderTracks();
+      setIsRecording(false);
+      const msg = String(err?.name || err?.message || '').toLowerCase();
+      if (msg.includes('notallowed') || msg.includes('permission') || msg.includes('denied')) {
+        setRecorderError('Microphone permission was blocked. Allow mic access or upload an audio file.');
+      } else {
+        setRecorderError('Could not start microphone. You can still attach an audio file below.');
+      }
+      setComposerKind('voice_note');
+      setComposerOpen(true);
+    }
+  };
+
+  const handlePhotoSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setRecorderError(null);
+    setOptimizingPhoto(true);
+    try {
+      const optimized = await optimizePhotoForLowBandwidth(file);
+      if (optimized.blob.size > MAX_STORY_PHOTO_BYTES) {
+        setError('Please choose a photo smaller than 15 MB.');
+        return;
+      }
+      if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+      const localUrl = URL.createObjectURL(optimized.blob);
+      setPreviewObjectUrl(localUrl);
+      setSelectedBlob(optimized.blob);
+      setSelectedFileName(optimized.fileName);
+      setSelectedContentType(optimized.contentType);
+      setTitle((prev) => {
+        if (prev.trim()) return prev;
+        const dateLabel = new Date().toLocaleDateString(undefined, {
+          month: 'short',
+          day: 'numeric',
+        });
+        return selectedPersonId === 0
+          ? `Family photo · ${dateLabel}`
+          : `Photo of ${activeShortPersonName} · ${dateLabel}`;
+      });
+    } finally {
+      setOptimizingPhoto(false);
+    }
+  };
+
+  const handleAudioOrVideoFileSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setRecorderError(null);
+    if (file.size === 0 || file.size > MAX_STORY_MEDIA_BYTES) {
+      setError('Choose a non-empty file smaller than 50 MB.');
+      return;
+    }
+    const contentType = resolveStoryUploadContentType(file, file.name);
+    if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+    const localUrl = URL.createObjectURL(file);
+    setPreviewObjectUrl(localUrl);
+    setSelectedBlob(file);
+    setSelectedFileName(file.name);
+    setSelectedContentType(contentType);
+    if (contentType.startsWith('video/')) {
+      setComposerKind('video');
+    } else if (contentType.startsWith('audio/')) {
+      setComposerKind('voice_note');
+    }
+  };
+
+  const resolvedLanguage = useMemo(() => {
+    if (languageChoice === '__custom__') return customLanguage.trim().slice(0, 60);
+    return languageChoice.trim().slice(0, 60);
+  }, [languageChoice, customLanguage]);
+
+  const handleSaveItem = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!currentUser?.uid) return;
+
+    const cleanTitle = title.trim();
+    if (!cleanTitle || cleanTitle.length > 120) {
+      setError('Enter a short title (up to 120 characters).');
+      return;
+    }
+
+    const cleanDescription = description.trim();
+    let mediaType: StoryMediaType = 'text';
+    let itemKind: StoryItemKind = 'story';
+
+    if (composerKind === 'story') {
+      if (!cleanDescription) {
+        setError('Write the story or memory before saving.');
+        return;
+      }
+      mediaType = 'text';
+      itemKind = 'story';
+    } else if (composerKind === 'photo') {
+      if (!selectedBlob) {
+        setError('Choose or take a photo first.');
+        return;
+      }
+      mediaType = 'photo';
+      itemKind = 'photo';
+    } else if (composerKind === 'voice_note') {
+      if (!selectedBlob) {
+        setError('Tap Record to capture a voice note or choose an audio file.');
+        return;
+      }
+      mediaType = 'audio';
+      itemKind = 'voice_note';
+    } else {
+      if (!selectedBlob) {
+        setError('Choose a video file to upload.');
+        return;
+      }
+      mediaType = selectedContentType.startsWith('audio/') ? 'audio' : 'video';
+      itemKind = mediaType === 'audio' ? 'voice_note' : 'video';
+    }
+
+    if (!consentConfirmed) {
+      setError('Confirm you have permission from any living people included in this item.');
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+
+    const targetPersonId = isPersonLocked ? lockedPersonNumericId! : selectedPersonId;
+    const targetPersonName =
+      targetPersonId === 0
+        ? 'You'
+        : isPersonLocked
+          ? lockedPersonName || 'Relative'
+          : personOptions.find((p) => p.personNumericId === targetPersonId)?.label || 'Relative';
+
+    try {
+      const queued = await enqueuePendingStoryUpload({
+        userId: currentUser.uid,
+        itemKind,
+        mediaType,
+        title: cleanTitle,
+        description: cleanDescription,
+        language: resolvedLanguage,
+        personNumericId: targetPersonId,
+        personName: targetPersonName,
+        visibility,
+        consentConfirmed,
+        fileBlob: mediaType === 'text' ? null : selectedBlob,
+        fileName: mediaType === 'text' ? 'story.txt' : selectedFileName || 'upload',
+        contentType: mediaType === 'text' ? 'text/plain' : selectedContentType,
+        fileSize: mediaType === 'text' ? 0 : selectedBlob?.size || 0,
+      });
+
+      setPendingItems((prev) => [queued, ...prev]);
+
+      const result = await processPendingStoryUpload(queued, currentUser.uid, getFreshToken);
+      const updatedQueue = await listPendingStoryUploads(currentUser.uid);
+      setPendingItems(updatedQueue);
+
+      if (result.success) {
+        resetComposer();
+        setComposerOpen(false);
+        const refreshed = await getFamilyStoriesFs(currentUser.uid);
+        setStories(refreshed);
+        onStoriesChanged?.(refreshed);
+        setNotice(
+          visibility === 'family'
+            ? 'Saved and shared with direct family connections.'
+            : 'Saved privately to this person.',
+        );
+      } else {
+        resetComposer();
+        setComposerOpen(false);
+        setError('error' in result ? result.error : 'Upload failed.');
+      }
+    } catch (saveErr: any) {
+      setError(saveErr?.message || 'Could not save this item.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRetryQueueItem = async (item: PendingStoryUploadItem) => {
+    if (!currentUser?.uid) return;
+    setRetryingQueueId(item.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await processPendingStoryUpload(item.id, currentUser.uid, getFreshToken);
+      const updatedQueue = await listPendingStoryUploads(currentUser.uid);
+      setPendingItems(updatedQueue);
+      if (result.success) {
+        const refreshed = await getFamilyStoriesFs(currentUser.uid);
+        setStories(refreshed);
+        onStoriesChanged?.(refreshed);
+        setNotice(`"${item.title}" uploaded successfully.`);
+      } else {
+        setError('error' in result ? result.error : 'Retry failed.');
+      }
+    } catch (retryErr: any) {
+      setError(retryErr?.message || 'Retry failed. Check your connection and try again.');
+    } finally {
+      setRetryingQueueId(null);
+    }
+  };
+
+  const handleDiscardQueueItem = async (item: PendingStoryUploadItem) => {
+    if (!currentUser?.uid) return;
+    await deletePendingStoryUpload(item.id, getFreshToken);
+    if (pendingLocalPreviewId === item.id && pendingLocalPreviewUrl) {
+      URL.revokeObjectURL(pendingLocalPreviewUrl);
+      setPendingLocalPreviewId(null);
+      setPendingLocalPreviewUrl(null);
+    }
+    const updatedQueue = await listPendingStoryUploads(currentUser.uid);
+    setPendingItems(updatedQueue);
+  };
+
+  const handlePreviewPendingBlob = (item: PendingStoryUploadItem) => {
+    if (!item.fileBlob) return;
+    if (pendingLocalPreviewUrl) {
+      URL.revokeObjectURL(pendingLocalPreviewUrl);
+    }
+    const url = URL.createObjectURL(item.fileBlob);
+    setPendingLocalPreviewId(item.id);
+    setPendingLocalPreviewUrl(url);
+  };
+
+  const loadRemoteMedia = async (story: FamilyStorySummary) => {
+    if (!currentUser?.uid || !story.storyId || !story.storagePath) return;
+    if (loadedMediaMap[story.id]) {
+      setActiveMediaStoryId(story.id);
+      if (story.mediaType === 'photo') {
+        setLightboxImage({ src: loadedMediaMap[story.id], title: story.title });
+      }
+      return;
+    }
+
+    setMediaLoadingId(story.id);
+    setError(null);
+    try {
+      const token = await getFreshToken();
+      const ownerQuery =
+        story.ownerUid && story.ownerUid !== currentUser.uid
+          ? `?ownerUid=${encodeURIComponent(story.ownerUid)}`
+          : '';
+      const response = await fetch(
+        `/api/family/stories/${encodeURIComponent(story.storyId)}/media${ownerQuery}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (!response.ok) {
+        const errPayload = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errPayload.error || 'Could not load this file.');
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      setLoadedMediaMap((prev) => ({ ...prev, [story.id]: objectUrl }));
+      setActiveMediaStoryId(story.id);
+      if (story.mediaType === 'photo') {
+        setLightboxImage({ src: objectUrl, title: story.title });
+      }
+    } catch (mediaErr: any) {
+      setError(mediaErr?.message || 'Could not load this media item.');
+    } finally {
+      setMediaLoadingId(null);
+    }
+  };
+
+  const executeStorySharing = async (
+    story: FamilyStorySummary,
+    nextVisibility: 'private' | 'family',
+  ) => {
+    if (!currentUser?.uid || nextVisibility === story.visibility) return;
+    setSharingId(story.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await updateFamilyStorySharingFs(currentUser.uid, story.id, nextVisibility);
+      const next = stories.map((item) =>
+        item.id === story.id ? { ...item, visibility: nextVisibility } : item,
+      );
+      setStories(next);
+      onStoriesChanged?.(next);
+      setNotice(
+        nextVisibility === 'private'
+          ? 'Updated to private. Only you can view this item.'
+          : 'Shared with your direct family connections.',
+      );
+    } catch (shareErr: any) {
+      setError(shareErr?.message || 'Could not update visibility.');
+    } finally {
+      setSharingId(null);
+      setPendingShareStory(null);
+    }
+  };
+
+  const executeDeleteStory = async (story: FamilyStorySummary) => {
+    if (!currentUser?.uid) return;
+    setDeletingId(story.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const deleted = await deleteFamilyStoryFs(currentUser.uid, story.id);
+      if (deleted.storagePath) {
+        const token = await getFreshToken();
+        await fetch('/api/family/stories/media', {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ storagePath: deleted.storagePath }),
+        }).catch(() => {});
+      }
+      if (loadedMediaMap[story.id]) {
+        URL.revokeObjectURL(loadedMediaMap[story.id]);
+        setLoadedMediaMap((prev) => {
+          const copy = { ...prev };
+          delete copy[story.id];
+          return copy;
+        });
+      }
+      if (activeMediaStoryId === story.id) {
+        setActiveMediaStoryId(null);
+      }
+      const next = stories.filter((item) => item.id !== story.id);
+      setStories(next);
+      onStoriesChanged?.(next);
+      setNotice('Item deleted.');
+    } catch (deleteErr: any) {
+      setError(deleteErr?.message || 'Could not delete this item.');
+    } finally {
+      setDeletingId(null);
+      setPendingDeleteStory(null);
+    }
+  };
+
+  const matchesPerson = (personNumericId: number) => {
+    if (isPersonLocked) {
+      if (lockedPersonNumericId === 0) {
+        return personNumericId === 0 || (selfTreePersonId ? personNumericId === selfTreePersonId : false);
+      }
+      return personNumericId === lockedPersonNumericId;
+    }
+    if (filterPersonId === 'all') return true;
+    if (filterPersonId === 0) {
+      return personNumericId === 0 || (selfTreePersonId ? personNumericId === selfTreePersonId : false);
+    }
+    return personNumericId === filterPersonId;
+  };
+
+  const visiblePendingItems = useMemo(
+    () => pendingItems.filter((item) => matchesPerson(item.personNumericId)),
+    [pendingItems, isPersonLocked, lockedPersonNumericId, filterPersonId, selfTreePersonId],
+  );
+
+  const visibleStories = useMemo(
+    () =>
+      stories.filter((story) => {
+        if (!matchesPerson(story.personNumericId)) return false;
+        if (!isPersonLocked && filterKind !== 'all' && story.itemKind !== filterKind) return false;
+        return true;
+      }),
+    [stories, isPersonLocked, lockedPersonNumericId, filterPersonId, filterKind, selfTreePersonId],
+  );
+
+  const renderKindIcon = (kind: StoryItemKind) => {
+    switch (kind) {
+      case 'photo':
+        return <ImageIcon className="h-4 w-4" />;
+      case 'voice_note':
+        return <Mic className="h-4 w-4" />;
+      case 'video':
+        return <Video className="h-4 w-4" />;
+      default:
+        return <BookOpen className="h-4 w-4" />;
+    }
+  };
+
+  const renderKindLabel = (kind: StoryItemKind) => {
+    switch (kind) {
+      case 'photo':
+        return 'Photo';
+      case 'voice_note':
+        return 'Voice note';
+      case 'video':
+        return 'Video';
+      default:
+        return 'Story';
+    }
+  };
+
+  const openQuickAction = (kind: ComposerKind) => {
+    setError(null);
+    setRecorderError(null);
+    setComposerKind(kind);
+    setComposerOpen(true);
+    if (kind !== composerKind) {
+      clearDraftMedia();
+    }
+  };
+
+  return (
+    <div className={variant === 'modal' ? 'space-y-3.5' : 'space-y-5'}>
+      {/* Section Header */}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h4
+            className={
+              variant === 'modal'
+                ? 'text-sm font-semibold text-slate-900'
+                : 'text-xl sm:text-2xl font-bold text-[#05224C]'
+            }
+          >
+            {isPersonLocked
+              ? lockedPersonNumericId === 0
+                ? 'Your memories'
+                : `Memories of ${activeShortPersonName}`
+              : 'Stories, photos & voice notes'}
+          </h4>
+          {variant === 'page' && (
+            <p className="mt-0.5 text-xs text-slate-600">
+              Every item is private by default. Voice notes work with one tap and retry if your connection drops.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Offline banner */}
+      {isOffline && (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
+          <span>
+            You are offline. You can still record a voice note, pick a photo, or write a story — it will save on this device so you can retry upload when connected.
+          </span>
+        </div>
+      )}
+
+      {/* Always-mounted hidden photo input so mobile browsers allow synchronous picker trigger */}
+      <input
+        ref={photoInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/*"
+        onChange={(e) => {
+          openQuickAction('photo');
+          void handlePhotoSelected(e);
+        }}
+        className="hidden"
+      />
+
+      {/* Quick One-Tap Capture Bar */}
+      <div className={variant === 'modal' ? 'grid grid-cols-3 gap-2' : 'grid grid-cols-1 sm:grid-cols-3 gap-2'}>
+        <button
+          type="button"
+          aria-label={isRecording ? 'Tap to stop recording voice note' : 'Tap to record voice note'}
+          onClick={() => void handleOneTapRecordToggle()}
+          className={`${
+            variant === 'modal' ? 'min-h-11 px-2.5' : 'min-h-12 px-3.5'
+          } rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+            isRecording
+              ? 'bg-red-600 hover:bg-red-700 text-white shadow-xs'
+              : 'bg-[#05224C] hover:bg-[#07306b] text-white shadow-xs'
+          }`}
+        >
+          {isRecording ? (
+            <>
+              <Square className="h-3.5 w-3.5 fill-current shrink-0" />
+              <span className="tabular-nums">Stop · {formatDurationSeconds(recordingSeconds)}</span>
+            </>
+          ) : (
+            <>
+              <Mic className="h-3.5 w-3.5 shrink-0" />
+              <span>{variant === 'modal' ? 'Voice note' : 'Tap to record voice note'}</span>
+            </>
+          )}
+        </button>
+
+        <button
+          type="button"
+          disabled={isRecording}
+          onClick={() => {
+            openQuickAction('photo');
+            photoInputRef.current?.click();
+          }}
+          className={`${
+            variant === 'modal' ? 'min-h-11 px-2.5' : 'min-h-12 px-3.5'
+          } rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap disabled:opacity-50`}
+        >
+          <Camera className="h-3.5 w-3.5 shrink-0" />
+          <span>{variant === 'modal' ? 'Photo' : 'Add photo'}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={isRecording}
+          onClick={() => openQuickAction('story')}
+          className={`${
+            variant === 'modal' ? 'min-h-11 px-2.5' : 'min-h-12 px-3.5'
+          } rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap disabled:opacity-50`}
+        >
+          <Plus className="h-3.5 w-3.5 shrink-0" />
+          <span>{variant === 'modal' ? 'Story' : 'Write story'}</span>
+        </button>
+      </div>
+
+      {/* Feedback messages (outside popup when popup is closed) */}
+      {!composerOpen && (error || notice || recorderError) && (
+        <div
+          role={error || recorderError ? 'alert' : 'status'}
+          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+            error || recorderError
+              ? 'border-red-200 bg-red-50 text-red-800'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+          }`}
+        >
+          {error || recorderError || notice}
+        </div>
+      )}
+
+      {/* Focused Composer Popup */}
+      {composerOpen && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !isRecording && !saving) {
+              setComposerOpen(false);
+              resetComposer();
+              setError(null);
+            }
+          }}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="memory-composer-title"
+            onSubmit={handleSaveItem}
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl flex flex-col max-h-[90vh]"
+          >
+            {/* Popup Header */}
+            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 text-sky-100">
+                  {composerKind === 'voice_note' ? (
+                    <Mic className="h-4 w-4" />
+                  ) : composerKind === 'photo' ? (
+                    <Camera className="h-4 w-4" />
+                  ) : composerKind === 'video' ? (
+                    <Video className="h-4 w-4" />
+                  ) : (
+                    <BookOpen className="h-4 w-4" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <h4 id="memory-composer-title" className="font-bold text-base truncate">
+                    {composerKind === 'voice_note'
+                      ? isPersonLocked && lockedPersonNumericId === 0
+                        ? 'Record a voice note'
+                        : `Voice note for ${activeShortPersonName}`
+                      : composerKind === 'photo'
+                        ? isPersonLocked && lockedPersonNumericId === 0
+                          ? 'Add a photo'
+                          : `Photo of ${activeShortPersonName}`
+                        : composerKind === 'video'
+                          ? isPersonLocked && lockedPersonNumericId === 0
+                            ? 'Add a video'
+                            : `Video for ${activeShortPersonName}`
+                          : isPersonLocked && lockedPersonNumericId === 0
+                            ? 'Write a story'
+                            : `Story about ${activeShortPersonName}`}
+                  </h4>
+                  <p className="text-xs text-sky-200/90 truncate">
+                    Private by default · Saved safely even on slow connections
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isRecording || saving}
+                onClick={() => {
+                  setComposerOpen(false);
+                  resetComposer();
+                  setError(null);
+                }}
+                aria-label="Close memory composer"
+                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition disabled:opacity-40"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Popup Scrollable Body */}
+            <div className="p-5 overflow-y-auto space-y-4 flex-1 text-sm text-slate-700">
+              {/* Mode selector */}
+              <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                {(
+                  [
+                    { id: 'voice_note', label: 'Voice' },
+                    { id: 'photo', label: 'Photo' },
+                    { id: 'story', label: 'Story' },
+                    { id: 'video', label: 'Video' },
+                  ] as Array<{ id: ComposerKind; label: string }>
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    disabled={isRecording}
+                    aria-pressed={composerKind === tab.id}
+                    onClick={() => openQuickAction(tab.id)}
+                    className={`min-h-10 rounded-lg px-2 text-xs font-semibold transition whitespace-nowrap ${
+                      composerKind === tab.id
+                        ? 'bg-[#05224C] text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {(error || recorderError) && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800"
+                >
+                  {error || recorderError}
+                </div>
+              )}
+
+              {/* Person picker when not locked */}
+              {!isPersonLocked && (
+                <label className="block text-xs font-semibold text-slate-700">
+                  Attach to person
+                  <select
+                    value={selectedPersonId}
+                    onChange={(e) => setSelectedPersonId(Number(e.target.value))}
+                    className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                  >
+                    {personOptions.map((p) => (
+                      <option key={p.personNumericId} value={p.personNumericId}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {/* Voice note capture area */}
+              {composerKind === 'voice_note' && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+                  {isRecording ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-600 animate-pulse" />
+                        <div className="text-xs text-slate-800 min-w-0">
+                          <span className="font-semibold text-red-700">Recording voice note</span>
+                          <span className="ml-2 font-mono font-semibold tabular-nums text-slate-900">
+                            {formatDurationSeconds(recordingSeconds)}
+                          </span>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            Speak clearly — tap Stop when finished.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleOneTapRecordToggle()}
+                        className="min-h-11 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 shadow-xs"
+                      >
+                        <Square className="h-3.5 w-3.5 fill-current" />
+                        <span>Stop</span>
+                      </button>
+                    </div>
+                  ) : previewObjectUrl && selectedBlob ? (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 text-xs text-slate-700">
+                        <span className="font-semibold text-slate-900">
+                          Voice note ready · {formatCompactFileSize(selectedBlob.size)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleOneTapRecordToggle()}
+                          className="min-h-10 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-[#05224C] hover:bg-slate-100"
+                        >
+                          Record again
+                        </button>
+                      </div>
+                      <audio className="w-full" controls src={previewObjectUrl} />
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleOneTapRecordToggle()}
+                        className="min-h-12 w-full rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition shadow-xs"
+                      >
+                        <Mic className="h-4 w-4" />
+                        <span>Tap to start recording</span>
+                      </button>
+                      <div className="text-center text-xs text-slate-500">or choose an audio file</div>
+                      <input
+                        ref={audioVideoInputRef}
+                        type="file"
+                        accept="audio/mp4,audio/mpeg,audio/ogg,audio/webm,audio/x-m4a,audio/aac,audio/wav"
+                        onChange={handleAudioOrVideoFileSelected}
+                        className="block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-2.5 file:py-1.5"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Photo capture / picker area */}
+              {composerKind === 'photo' && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+                  {optimizingPhoto ? (
+                    <p className="py-4 text-center text-xs text-slate-600">
+                      Preparing photo for fast upload…
+                    </p>
+                  ) : previewObjectUrl && selectedBlob ? (
+                    <div className="space-y-2">
+                      <img
+                        src={previewObjectUrl}
+                        alt="Selected memory preview"
+                        className="max-h-56 w-full rounded-lg object-contain bg-slate-100 border border-slate-200"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-slate-500 truncate">
+                          {selectedFileName} · {formatCompactFileSize(selectedBlob.size)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => photoInputRef.current?.click()}
+                          className="min-h-10 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-[#05224C] whitespace-nowrap"
+                        >
+                          Change photo
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => photoInputRef.current?.click()}
+                      className="min-h-24 w-full rounded-xl border-2 border-dashed border-slate-300 bg-white hover:bg-slate-50 px-4 py-4 text-xs font-semibold text-[#05224C] inline-flex flex-col items-center justify-center gap-1.5 transition"
+                    >
+                      <Camera className="h-5 w-5" />
+                      <span>Tap to choose or take a photo</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Video picker area */}
+              {composerKind === 'video' && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+                  <input
+                    ref={audioVideoInputRef}
+                    type="file"
+                    accept="video/mp4,video/quicktime,video/webm"
+                    onChange={handleAudioOrVideoFileSelected}
+                    className="block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-2.5 file:py-1.5"
+                  />
+                  {selectedBlob && (
+                    <p className="text-xs text-slate-500">
+                      {selectedFileName} · {formatCompactFileSize(selectedBlob.size)}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Title & Story Text */}
+              <div className="space-y-3">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Title
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    maxLength={120}
+                    required
+                    placeholder={
+                      composerKind === 'photo'
+                        ? `Photo of ${activeShortPersonName}`
+                        : composerKind === 'voice_note'
+                          ? `Voice note for ${activeShortPersonName}`
+                          : `A story about ${activeShortPersonName}`
+                    }
+                    className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                  />
+                </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  {composerKind === 'story' ? 'Story *' : 'Caption or note (optional)'}
+                  <textarea
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    maxLength={5000}
+                    required={composerKind === 'story'}
+                    rows={composerKind === 'story' ? 5 : 2}
+                    placeholder={
+                      composerKind === 'story'
+                        ? `Write a memory, saying, or family story about ${activeShortPersonName}…`
+                        : 'Add place, year, or context for your family…'
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                  />
+                </label>
+              </div>
+
+              {/* Language & Visibility */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Language (optional)
+                  <select
+                    value={languageChoice}
+                    onChange={(e) => setLanguageChoice(e.target.value)}
+                    className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                  >
+                    <option value="">Not specified</option>
+                    {STORY_LANGUAGE_OPTIONS.map((lang) => (
+                      <option key={lang} value={lang}>
+                        {lang}
+                      </option>
+                    ))}
+                    <option value="__custom__">Other language…</option>
+                  </select>
+                </label>
+
+                <label className="block text-xs font-semibold text-slate-700">
+                  Who can see this
+                  <select
+                    value={visibility}
+                    onChange={(e) => setVisibility(e.target.value as 'private' | 'family')}
+                    className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                  >
+                    <option value="private">Private — only me</option>
+                    <option value="family">Direct family connections</option>
+                  </select>
+                </label>
+              </div>
+
+              {languageChoice === '__custom__' && (
+                <label className="block text-xs font-semibold text-slate-700">
+                  Enter language name
+                  <input
+                    type="text"
+                    value={customLanguage}
+                    onChange={(e) => setCustomLanguage(e.target.value)}
+                    maxLength={60}
+                    placeholder="e.g. Isoko, Kalabari, Nupe, Cree"
+                    className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                  />
+                </label>
+              )}
+
+              <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={consentConfirmed}
+                  onChange={(e) => setConsentConfirmed(e.target.checked)}
+                  required
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[#05224C]"
+                />
+                <span>
+                  I confirm I have permission from any living people featured in this memory.
+                </span>
+              </label>
+            </div>
+
+            {/* Popup Footer */}
+            <div className="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isRecording || saving}
+                onClick={() => {
+                  setComposerOpen(false);
+                  resetComposer();
+                  setError(null);
+                }}
+                className="min-h-11 px-4 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 transition disabled:opacity-40"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving || isRecording || optimizingPhoto}
+                className="min-h-11 px-4 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center gap-2 transition disabled:opacity-50 whitespace-nowrap"
+              >
+                <Upload className="h-4 w-4" />
+                <span>
+                  {saving
+                    ? 'Saving…'
+                    : composerKind === 'story'
+                      ? 'Save story'
+                      : composerKind === 'photo'
+                        ? 'Save photo'
+                        : composerKind === 'voice_note'
+                          ? 'Save voice note'
+                          : 'Save video'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Pending / Retryable Uploads Queue */}
+      {visiblePendingItems.length > 0 && (
+        <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h5 className="text-xs font-bold text-amber-950">
+              Saved on this device ({visiblePendingItems.length} waiting to upload)
+            </h5>
+          </div>
+          <div className="space-y-2">
+            {visiblePendingItems.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-xl border border-amber-200 bg-white p-3 space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">{item.title}</p>
+                    <p className="text-[11px] text-slate-600">
+                      {renderKindLabel(item.itemKind)} · {item.personName}
+                      {item.language ? ` · ${item.language}` : ''} ·{' '}
+                      {formatCompactFileSize(item.fileSize)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {item.fileBlob && (
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewPendingBlob(item)}
+                        className="min-h-11 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 whitespace-nowrap"
+                      >
+                        Preview
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={retryingQueueId === item.id}
+                      onClick={() => void handleRetryQueueItem(item)}
+                      className="min-h-11 px-3 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>{retryingQueueId === item.id ? 'Retrying…' : 'Retry upload'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Discard queued ${item.title}`}
+                      onClick={() => void handleDiscardQueueItem(item)}
+                      className="min-h-11 min-w-11 rounded-lg border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-700 inline-flex items-center justify-center"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                {item.lastError && (
+                  <p className="text-[11px] text-amber-900">{item.lastError}</p>
+                )}
+                {pendingLocalPreviewId === item.id && pendingLocalPreviewUrl && (
+                  item.mediaType === 'photo' ? (
+                    <img
+                      src={pendingLocalPreviewUrl}
+                      alt={item.title}
+                      className="max-h-48 w-full rounded-lg object-contain bg-slate-100"
+                    />
+                  ) : item.mediaType === 'audio' ? (
+                    <audio className="w-full" controls src={pendingLocalPreviewUrl} />
+                  ) : item.mediaType === 'video' ? (
+                    <video className="max-h-60 w-full rounded-lg bg-black" controls playsInline src={pendingLocalPreviewUrl} />
+                  ) : null
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Filter Bar (Page Variant only) */}
+      {!isPersonLocked && stories.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5">
+          <select
+            aria-label="Filter by person"
+            value={filterPersonId === 'all' ? 'all' : String(filterPersonId)}
+            onChange={(e) =>
+              setFilterPersonId(e.target.value === 'all' ? 'all' : Number(e.target.value))
+            }
+            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
+          >
+            <option value="all">All people</option>
+            {personOptions.map((p) => (
+              <option key={p.personNumericId} value={p.personNumericId}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by memory type"
+            value={filterKind}
+            onChange={(e) => setFilterKind(e.target.value as 'all' | StoryItemKind)}
+            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
+          >
+            <option value="all">All types</option>
+            <option value="voice_note">Voice notes</option>
+            <option value="photo">Photos</option>
+            <option value="story">Stories</option>
+            <option value="video">Videos</option>
+          </select>
+        </div>
+      )}
+
+      {/* Saved Items List */}
+      {loading ? (
+        <p className="py-3 text-xs text-slate-500">
+          Loading saved memories…
+        </p>
+      ) : visibleStories.length === 0 ? (
+        <p className="py-2 text-xs leading-relaxed text-slate-500">
+          {isPersonLocked
+            ? `No memories saved for ${lockedPersonNumericId === 0 ? 'you' : activeShortPersonName} yet. Every story, photo, or voice note is private by default.`
+            : 'No matching stories, photos, or voice notes yet.'}
+        </p>
+      ) : (
+        <div className={variant === 'modal' ? 'space-y-3' : 'grid gap-3 md:grid-cols-2'}>
+          {visibleStories.map((story) => {
+            const loadedSrc = loadedMediaMap[story.id];
+            const metadataParts = [
+              renderKindLabel(story.itemKind),
+              !isPersonLocked ? story.personName || 'You' : null,
+              story.language ? story.language : null,
+              story.visibility === 'private' ? 'Private' : 'Shared with family',
+              new Date(story.createdAt).toLocaleDateString(),
+            ].filter(Boolean);
+
+            return (
+              <article
+                key={story.id}
+                className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-xs space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <div className="mt-0.5 rounded-lg bg-sky-50 p-2 text-[#05224C] shrink-0">
+                      {renderKindIcon(story.itemKind)}
+                    </div>
+                    <div className="min-w-0">
+                      <h5 className="text-sm font-bold text-slate-900 truncate">{story.title}</h5>
+                      <p className="mt-0.5 text-[11px] text-slate-600">
+                        {metadataParts.join(' · ')}
+                      </p>
+                      {!story.isOwner && (
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          Added by {story.ownerName}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {story.isOwner && (
+                    <OverflowMenu
+                      label={`Options for ${story.title}`}
+                      buttonClassName="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                      items={[
+                        {
+                          id: 'toggle-sharing',
+                          label:
+                            story.visibility === 'private' ? 'Share with family' : 'Make private',
+                          icon:
+                            story.visibility === 'private' ? (
+                              <Users className="h-4 w-4" />
+                            ) : (
+                              <Lock className="h-4 w-4" />
+                            ),
+                          disabled: sharingId === story.id,
+                          onClick: () => {
+                            if (story.visibility === 'private') {
+                              setPendingShareStory(story);
+                            } else {
+                              void executeStorySharing(story, 'private');
+                            }
+                          },
+                        },
+                        {
+                          id: 'delete-story',
+                          label: 'Delete item',
+                          icon: <Trash2 className="h-4 w-4" />,
+                          destructive: true,
+                          dividerBefore: true,
+                          disabled: deletingId === story.id,
+                          onClick: () => setPendingDeleteStory(story),
+                        },
+                      ]}
+                    />
+                  )}
+                </div>
+
+                {story.description && (
+                  <p className="text-xs leading-relaxed text-slate-700 whitespace-pre-line">
+                    {story.description}
+                  </p>
+                )}
+
+                {story.mediaType !== 'text' && (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[11px] text-slate-500">
+                      {formatCompactFileSize(story.fileSize)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void loadRemoteMedia(story)}
+                      disabled={mediaLoadingId === story.id}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#05224C] hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      <span>
+                        {mediaLoadingId === story.id
+                          ? 'Loading…'
+                          : story.mediaType === 'photo'
+                            ? 'View photo'
+                            : activeMediaStoryId === story.id && loadedSrc
+                              ? 'Reload'
+                              : 'Play'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                {loadedSrc && story.mediaType === 'photo' && (
+                  <button
+                    type="button"
+                    onClick={() => setLightboxImage({ src: loadedSrc, title: story.title })}
+                    className="block w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-100"
+                  >
+                    <img
+                      src={loadedSrc}
+                      alt={story.title}
+                      className="max-h-64 w-full object-contain"
+                    />
+                  </button>
+                )}
+
+                {activeMediaStoryId === story.id &&
+                  loadedSrc &&
+                  story.mediaType === 'audio' && (
+                    <audio className="w-full" controls src={loadedSrc} />
+                  )}
+
+                {activeMediaStoryId === story.id &&
+                  loadedSrc &&
+                  story.mediaType === 'video' && (
+                    <video
+                      className="max-h-72 w-full rounded-lg bg-black"
+                      controls
+                      playsInline
+                      src={loadedSrc}
+                    />
+                  )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Share confirmation dialog */}
+      {pendingShareStory && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && sharingId === null) {
+              setPendingShareStory(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="share-memory-title"
+            className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+          >
+            <div className="space-y-1.5">
+              <h2 id="share-memory-title" className="text-base font-bold text-[#05224C]">
+                Share “{pendingShareStory.title}” with family?
+              </h2>
+              <p className="text-xs leading-relaxed text-slate-600">
+                Only direct GeoSmart family connections can view this item. Confirm that everyone living featured in it has given permission.
+              </p>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                disabled={sharingId !== null}
+                onClick={() => setPendingShareStory(null)}
+                className="min-h-11 flex-1 rounded-xl bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={sharingId !== null}
+                onClick={() => void executeStorySharing(pendingShareStory, 'family')}
+                className="min-h-11 flex-1 rounded-xl bg-[#05224C] px-4 py-2 text-xs font-bold text-white hover:bg-[#07306b] disabled:opacity-50"
+              >
+                {sharingId !== null ? 'Sharing…' : 'Share with family'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete confirmation dialog */}
+      {pendingDeleteStory && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && deletingId === null) {
+              setPendingDeleteStory(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-memory-title"
+            className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+          >
+            <div className="space-y-1.5">
+              <h2 id="delete-memory-title" className="text-base font-bold text-slate-900">
+                Delete “{pendingDeleteStory.title}”?
+              </h2>
+              <p className="text-xs leading-relaxed text-slate-600">
+                This permanently deletes this item for you and any connected family members.
+              </p>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingId !== null}
+                onClick={() => setPendingDeleteStory(null)}
+                className="min-h-11 flex-1 rounded-xl bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingId !== null}
+                onClick={() => void executeDeleteStory(pendingDeleteStory)}
+                className="min-h-11 flex-1 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deletingId !== null ? 'Deleting…' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Photo Lightbox */}
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/85 p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setLightboxImage(null);
+          }}
+        >
+          <div className="max-w-3xl w-full space-y-3">
+            <div className="flex items-center justify-between text-white">
+              <span className="text-sm font-semibold truncate">{lightboxImage.title}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                aria-label="Close photo preview"
+                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <img
+              src={lightboxImage.src}
+              alt={lightboxImage.title}
+              className="max-h-[80vh] w-full rounded-xl object-contain bg-black"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

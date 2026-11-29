@@ -1,20 +1,56 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   X,
-  User,
   MapPin,
-  Mail,
   Copy,
   Check,
   Trash2,
-  AlertCircle,
-  CheckCircle2,
   Share2,
+  Pencil,
+  GitBranchPlus,
+  HelpCircle,
+  AlertTriangle,
+  AlertCircle,
+  Link2,
+  MessageSquare,
+  FileText,
 } from 'lucide-react';
-import type { FamilyTreeNode, RelationshipType } from '../types.ts';
-import { familyGenderOptions, getRelationshipLabel, getRelationshipOptions } from '../lib/family-relationships.ts';
+import type {
+  BranchPermissionLevel,
+  FamilyMemberWithPerson,
+  FamilyTreeNode,
+  InvitationShareMode,
+  RelationshipConfidence,
+  RelationshipType,
+} from '../types.ts';
+import {
+  familyGenderOptions,
+  formatParentPairLabel,
+  getAnchorContextPhrase,
+  getDisplayRelationshipLabel,
+  getPartnerCandidatesForAnchor,
+  getRelationshipOptions,
+  resolveFamilyCircle,
+  validateFamilyRecordConstraints,
+  type FamilyCircleEntry,
+} from '../lib/family-relationships.ts';
 import { useAuth } from './AuthContext.tsx';
-import { createFamilyInvitationFs, updateFamilyRelationshipFs } from '../lib/firestore-repo.ts';
+import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu.tsx';
+import { PersonMemoriesPanel } from './PersonMemoriesPanel.tsx';
+import { UserAvatar } from './UserAvatar.tsx';
+import {
+  createFamilyInvitationFs,
+  recordBranchShareChannelFs,
+  updateFamilyRelationshipFs,
+} from '../lib/firestore-repo.ts';
+import {
+  buildBranchOptions,
+  buildInvitationShareText,
+  buildSmsShareHref,
+  buildWhatsAppShareHref,
+  describePermissionLevel,
+  formatPermissionLabel,
+} from '../lib/branch-sharing.ts';
 
 interface FamilyMemberDetailModalProps {
   node: FamilyTreeNode | null;
@@ -22,6 +58,10 @@ interface FamilyMemberDetailModalProps {
   idToken: string | null;
   onUpdated: () => void;
   onRemove: (relationshipId: number, name: string) => void;
+  existingMembers?: FamilyMemberWithPerson[];
+  onAddRelativeFor?: (anchorPersonId: number, defaultRelType?: RelationshipType) => void;
+  onSelectPerson?: (personId: number) => void;
+  initialEditOpen?: boolean;
 }
 
 export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = ({
@@ -29,6 +69,10 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   onClose,
   onUpdated,
   onRemove,
+  existingMembers = [],
+  onAddRelativeFor,
+  onSelectPerson,
+  initialEditOpen = false,
 }) => {
   const { currentUser } = useAuth();
   if (!node) return null;
@@ -37,14 +81,45 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   const fullName = `${node.firstName} ${node.lastName}`.trim();
 
   // Invite states
+  const branchOptions = useMemo(
+    () =>
+      buildBranchOptions(existingMembers, {
+        personId: node.personId,
+        firstName: node.firstName,
+        lastName: node.lastName,
+      }),
+    [existingMembers, node.personId, node.firstName, node.lastName],
+  );
+  const [shareMode, setShareMode] = useState<InvitationShareMode>('link');
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(
+    () => branchOptions[0]?.branchId || `person_${node.personId}`,
+  );
+  const [permissionLevel, setPermissionLevel] = useState<BranchPermissionLevel>('view');
   const [inviteeEmail, setInviteeEmail] = useState('');
-  const [createdInviteCode, setCreatedInviteCode] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [inviteResult, setInviteResult] = useState<{
+    inviteCode: string;
+    inviteId: string;
+    inviteUrl: string;
+    shareMode: InvitationShareMode;
+    branchId: string;
+    branchLabel: string;
+    permissionLevel: BranchPermissionLevel;
+    inviterName: string;
+    personName: string;
+  } | null>(null);
+  const [copiedField, setCopiedField] = useState<'link' | 'text' | 'code' | null>(null);
   const [inviting, setInviting] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
 
-  // Edit relationship & relative details states
-  const [isEditing, setIsEditing] = useState(false);
+  // Focused action popups opened from the 3-dot menu
+  const [extendPopupOpen, setExtendPopupOpen] = useState(false);
+  const [invitePopupOpen, setInvitePopupOpen] = useState(false);
+
+  // Edit relationship & relative details popup states
+  type EditPopupMode = 'note' | 'roots_dates' | 'full' | null;
+  const [editPopupMode, setEditPopupMode] = useState<EditPopupMode>(
+    initialEditOpen && !isSelf ? 'full' : null,
+  );
   const [editFirstName, setEditFirstName] = useState(node.firstName || '');
   const [editLastName, setEditLastName] = useState(node.lastName || '');
   const [editOtherNames, setEditOtherNames] = useState(node.otherNames || '');
@@ -59,22 +134,174 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   const [editOriginCountry, setEditOriginCountry] = useState(
     initialOriginParts.length > 1 ? initialOriginParts.slice(1).join(', ') : '',
   );
+  const [editAnchorPersonId, setEditAnchorPersonId] = useState<number>(node.anchorPersonNumericId || 0);
+  const [editCoAnchorPersonId, setEditCoAnchorPersonId] = useState<number>(node.coAnchorPersonNumericId || 0);
   const [editRelType, setEditRelType] = useState<RelationshipType>(
-    (node.relationshipType as RelationshipType) || 'relative'
+    ((node.anchorPersonNumericId ? node.anchorRelationshipType : node.relationshipType) as RelationshipType) ||
+      (node.relationshipType as RelationshipType) ||
+      'relative',
   );
   const canEditUnclaimedProfile = !node.userId;
   const canEditNotes = !editIsLiving || (Boolean(node.userId) && node.visibility !== 'private');
   const [editGender, setEditGender] = useState(node.gender || 'unspecified');
+  const [editConfidence, setEditConfidence] = useState<RelationshipConfidence>(
+    node.relationshipConfidence || 'confirmed',
+  );
   const [editNotes, setEditNotes] = useState(node.notes || '');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmingStatus, setConfirmingStatus] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
   // Disconnect states
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
+  const notesTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const firstDateInputRef = useRef<HTMLInputElement>(null);
 
-  // Generate an invitation code for this family member
+  const normalizedEditAnchorId =
+    editRelType === 'child' && editCoAnchorPersonId === -1 && editAnchorPersonId > 0
+      ? 0
+      : editAnchorPersonId;
+  const normalizedEditCoAnchorId =
+    editRelType === 'child'
+      ? editCoAnchorPersonId === -1 && editAnchorPersonId > 0
+        ? editAnchorPersonId
+        : editCoAnchorPersonId > 0 && editCoAnchorPersonId !== normalizedEditAnchorId
+        ? editCoAnchorPersonId
+        : 0
+      : 0;
+
+  const editValidation = useMemo(
+    () =>
+      validateFamilyRecordConstraints(
+        {
+          editingPersonId: node.personId,
+          firstName: canEditUnclaimedProfile ? editFirstName : node.firstName,
+          lastName: canEditUnclaimedProfile ? editLastName : node.lastName,
+          anchorPersonNumericId: normalizedEditAnchorId,
+          coAnchorPersonNumericId: normalizedEditCoAnchorId,
+          relationshipType: editRelType,
+          isLiving: canEditUnclaimedProfile ? editIsLiving : node.isLiving !== false,
+          birthDate: canEditUnclaimedProfile ? editBirthDate : node.birthDate || null,
+          deathDate: canEditUnclaimedProfile ? editDeathDate : node.deathDate || null,
+        },
+        existingMembers,
+      ),
+    [
+      node.personId,
+      node.firstName,
+      node.lastName,
+      node.isLiving,
+      node.birthDate,
+      node.deathDate,
+      canEditUnclaimedProfile,
+      editFirstName,
+      editLastName,
+      normalizedEditAnchorId,
+      normalizedEditCoAnchorId,
+      editRelType,
+      editIsLiving,
+      editBirthDate,
+      editDeathDate,
+      existingMembers,
+    ],
+  );
+
+  // Derive immediate family circle around this person from existingMembers
+  const familyCircle = useMemo(
+    () => resolveFamilyCircle(isSelf ? 0 : node.personId, existingMembers),
+    [existingMembers, isSelf, node.personId],
+  );
+
+  const branchContextPhrase =
+    !isSelf && formatParentPairLabel(node.anchorName, node.coAnchorName, node.anchorPersonNumericId)
+      ? getAnchorContextPhrase(
+          node.anchorRelationshipType,
+          node.anchorName,
+          node.gender,
+          node.coAnchorName,
+          node.anchorPersonNumericId,
+        ) ||
+        `Connected via ${formatParentPairLabel(
+          node.anchorName,
+          node.coAnchorName,
+          node.anchorPersonNumericId,
+        )}`
+      : null;
+
+  const primarySubtitle = isSelf
+    ? 'Your family profile'
+    : `${getDisplayRelationshipLabel(node)} · ${node.generationLabel}`;
+
+  const lifeOrAccountSubtitle = !node.isLiving
+    ? node.birthDate || node.deathDate
+      ? `${node.birthDate || '?'} – ${node.deathDate || '?'} · In loving memory`
+      : 'Remembered in family history'
+    : node.hasAccount
+    ? isSelf
+      ? node.userEmail
+        ? `Signed in as ${node.userEmail}`
+        : 'Active account'
+      : node.userEmail
+      ? `GeoSmart member · ${node.userEmail}`
+      : 'GeoSmart member'
+    : 'Living relative';
+
+  const openEditPopup = (mode: 'note' | 'roots_dates' | 'full') => {
+    const originParts = (node.placeOfOrigin || '')
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    setEditFirstName(node.firstName || '');
+    setEditLastName(node.lastName || '');
+    setEditOtherNames(node.otherNames || '');
+    setEditIsLiving(node.isLiving !== false);
+    setEditBirthDate(node.birthDate || '');
+    setEditDeathDate(node.deathDate || '');
+    setEditOriginName(originParts[0] || '');
+    setEditOriginCountry(originParts.length > 1 ? originParts.slice(1).join(', ') : '');
+    setEditAnchorPersonId(node.anchorPersonNumericId || 0);
+    setEditCoAnchorPersonId(node.coAnchorPersonNumericId || 0);
+    setEditRelType(
+      ((node.anchorPersonNumericId ? node.anchorRelationshipType : node.relationshipType) as RelationshipType) ||
+        (node.relationshipType as RelationshipType) ||
+        'relative',
+    );
+    setEditGender(node.gender || 'unspecified');
+    setEditConfidence(node.relationshipConfidence || 'confirmed');
+    setEditNotes(node.notes || '');
+    setEditError(null);
+    setConfirmDisconnect(false);
+    setEditPopupMode(mode);
+    setTimeout(() => {
+      if (mode === 'note') {
+        notesTextareaRef.current?.focus();
+      } else if (mode === 'roots_dates') {
+        firstDateInputRef.current?.focus();
+      }
+    }, 50);
+  };
+
+  const handleQuickConfirmStatus = async () => {
+    const targetId = node.relationshipId || node.personId;
+    if (!currentUser?.uid || !targetId) return;
+    setConfirmingStatus(true);
+    setEditError(null);
+    try {
+      await updateFamilyRelationshipFs(currentUser.uid, targetId, {
+        relationshipConfidence: 'confirmed',
+      });
+      setEditConfidence('confirmed');
+      onUpdated();
+    } catch (err: any) {
+      setEditError(err.message || 'Failed to confirm relationship status');
+    } finally {
+      setConfirmingStatus(false);
+    }
+  };
+
+  // Generate an invitation for this family member & branch
   const handleCreateInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser?.uid) return;
@@ -82,12 +309,21 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
     setInviteError(null);
 
     try {
+      const selectedBranch =
+        branchOptions.find((option) => option.branchId === selectedBranchId) || branchOptions[0];
       const data = await createFamilyInvitationFs(currentUser.uid, {
         personId: node.personId,
-        inviteeEmail: inviteeEmail.trim(),
+        inviteeEmail: shareMode === 'email' ? inviteeEmail.trim() : '',
         relationshipType: node.relationshipType,
+        shareMode,
+        branchId: selectedBranch?.branchId || `person_${node.personId}`,
+        branchScope: selectedBranch?.branchScope || 'person',
+        branchRootPersonId: selectedBranch?.branchRootPersonId ?? node.personId,
+        branchLabel: selectedBranch?.branchLabel || `${node.firstName}'s Branch`,
+        permissionLevel,
       });
-      setCreatedInviteCode(data.inviteCode);
+      setInviteResult(data);
+      setCopiedField(null);
       onUpdated();
     } catch (err: any) {
       setInviteError(err.message || 'Failed to create invitation');
@@ -101,12 +337,20 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
     e.preventDefault();
     const targetId = node.relationshipId || node.personId;
     if (!currentUser?.uid || !targetId) return;
+    if (editValidation.errors.length > 0) {
+      setEditError(editValidation.errors[0]);
+      return;
+    }
     setSavingEdit(true);
     setEditError(null);
 
     try {
       await updateFamilyRelationshipFs(currentUser.uid, targetId, {
         relationshipType: editRelType,
+        relationshipConfidence: editConfidence,
+        anchorPersonNumericId: normalizedEditAnchorId,
+        anchorRelationshipType: editRelType,
+        coAnchorPersonNumericId: normalizedEditCoAnchorId,
         ...(canEditUnclaimedProfile
           ? {
               firstName: editFirstName.trim(),
@@ -130,7 +374,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
           ? { notes: editNotes.trim() || null }
           : {}),
       });
-      setIsEditing(false);
+      setEditPopupMode(null);
       onUpdated();
     } catch (err: any) {
       setEditError(err.message || 'Failed to update relationship');
@@ -139,165 +383,653 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
     }
   };
 
-  const copyCode = () => {
-    if (createdInviteCode) {
-      navigator.clipboard.writeText(createdInviteCode);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+  const shareMessageText = inviteResult
+    ? buildInvitationShareText({
+        inviterName: inviteResult.inviterName,
+        personName: inviteResult.personName,
+        branchLabel: inviteResult.branchLabel,
+        permissionLevel: inviteResult.permissionLevel,
+        inviteUrl: inviteResult.inviteUrl,
+        inviteCode: inviteResult.inviteCode,
+      })
+    : '';
+
+  const copyInviteValue = (field: 'link' | 'text' | 'code', value: string) => {
+    if (!value) return;
+    navigator.clipboard.writeText(value);
+    setCopiedField(field);
+    setTimeout(() => setCopiedField(null), 2500);
+    if (currentUser?.uid && inviteResult && (field === 'link' || field === 'text')) {
+      void recordBranchShareChannelFs(currentUser.uid, {
+        channel: field === 'link' ? 'link' : 'sms',
+        invitationId: inviteResult.inviteId,
+        branchId: inviteResult.branchId,
+        branchLabel: inviteResult.branchLabel,
+        permissionLevel: inviteResult.permissionLevel,
+        targetName: inviteResult.personName,
+      });
     }
   };
+
+  const overflowItems: OverflowMenuItem[] = [];
+  if (!isSelf && canEditNotes) {
+    overflowItems.push({
+      id: 'edit-note',
+      label: node.notes ? 'Edit note' : 'Add note',
+      icon: <FileText className="w-4 h-4" />,
+      onClick: () => openEditPopup('note'),
+    });
+  }
+  if (!isSelf && canEditUnclaimedProfile && !node.isLiving) {
+    overflowItems.push({
+      id: 'edit-roots-dates',
+      label:
+        node.placeOfOrigin || node.birthDate || node.deathDate
+          ? 'Edit roots & dates'
+          : 'Add roots & dates',
+      icon: <MapPin className="w-4 h-4" />,
+      onClick: () => openEditPopup('roots_dates'),
+    });
+  }
+  if (!isSelf && (node.relationshipId || node.personId)) {
+    overflowItems.push({
+      id: 'edit-member',
+      label: canEditUnclaimedProfile
+        ? 'Edit details & status'
+        : canEditNotes
+        ? 'Edit relationship or notes'
+        : 'Edit relationship',
+      icon: <Pencil className="w-4 h-4" />,
+      onClick: () => openEditPopup('full'),
+    });
+  }
+  if (
+    !isSelf &&
+    node.relationshipConfidence === 'unconfirmed' &&
+    (node.relationshipId || node.personId)
+  ) {
+    overflowItems.push({
+      id: 'confirm-relationship',
+      label: confirmingStatus ? 'Confirming…' : 'Confirm relationship',
+      icon: <Check className="w-4 h-4" />,
+      disabled: confirmingStatus,
+      onClick: () => void handleQuickConfirmStatus(),
+    });
+  }
+  if (onAddRelativeFor) {
+    overflowItems.push({
+      id: 'extend-lineage',
+      label: 'Grow family branch',
+      icon: <GitBranchPlus className="w-4 h-4" />,
+      dividerBefore: overflowItems.length > 0,
+      onClick: () => {
+        setEditPopupMode(null);
+        setConfirmDisconnect(false);
+        setInvitePopupOpen(false);
+        setExtendPopupOpen(true);
+      },
+    });
+  }
+  if (!isSelf && !node.hasAccount && node.isLiving) {
+    overflowItems.push({
+      id: 'invite-member',
+      label: `Invite ${node.firstName} to GeoSmart`,
+      icon: <Share2 className="w-4 h-4" />,
+      onClick: () => {
+        setEditPopupMode(null);
+        setConfirmDisconnect(false);
+        setExtendPopupOpen(false);
+        setInvitePopupOpen(true);
+      },
+    });
+  }
+  if (!isSelf && (node.relationshipId || node.personId)) {
+    overflowItems.push({
+      id: 'disconnect-member',
+      label: 'Disconnect',
+      icon: <Trash2 className="w-4 h-4" />,
+      destructive: true,
+      dividerBefore: true,
+      onClick: () => {
+        setEditPopupMode(null);
+        setExtendPopupOpen(false);
+        setInvitePopupOpen(false);
+        setDisconnectError(null);
+        setConfirmDisconnect(true);
+      },
+    });
+  }
+
+  const circleGroups: Array<{ label: string; entries: FamilyCircleEntry[] }> = [
+    { label: familyCircle.parents.length === 1 ? 'Parent' : 'Parents', entries: familyCircle.parents },
+    { label: familyCircle.spouses.length > 1 ? 'Spouses' : 'Spouse', entries: familyCircle.spouses },
+    { label: familyCircle.children.length === 1 ? 'Child' : 'Children', entries: familyCircle.children },
+    { label: familyCircle.siblings.length === 1 ? 'Sibling' : 'Siblings', entries: familyCircle.siblings },
+  ].filter((group) => group.entries.length > 0);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="max-w-lg w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="bg-[#05224C] px-6 py-5 text-white flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-full bg-white/10 text-sky-200 flex items-center justify-center font-bold text-sm">
-              {node.firstName?.charAt(0)}
-              {node.lastName?.charAt(0)}
-            </div>
-            <div>
-              <h3 className="font-bold text-lg leading-tight">{fullName}</h3>
-              <p className="text-xs text-sky-200 capitalize">
-                {isSelf ? 'Your Profile (Anchor)' : `${getRelationshipLabel(node.relationshipType, node.gender)} · ${node.generationLabel}`}
+        {/* Portrait Header */}
+        <div className="bg-[#05224C] px-5 sm:px-6 py-5 text-white flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <UserAvatar
+              firstName={node.firstName}
+              lastName={node.lastName}
+              avatarUrl={node.avatarUrl}
+              avatarStyle={node.avatarStyle}
+              size="lg"
+              fallbackClassName="bg-white/15 text-sky-100"
+              className="ring-2 ring-white/20 rounded-full"
+            />
+            <div className="min-w-0">
+              <h3 className="font-bold text-xl leading-snug tracking-tight text-white truncate">
+                {fullName}
+              </h3>
+              {node.otherNames && (
+                <p className="text-xs text-sky-200/90 truncate">
+                  Also known as {node.otherNames}
+                </p>
+              )}
+              <p className="mt-1 text-xs font-medium text-sky-100 capitalize truncate">
+                {primarySubtitle}
               </p>
+              <p className="text-xs text-sky-200/80 truncate">{lifeOrAccountSubtitle}</p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="text-slate-300 hover:text-white p-1 rounded-md transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0 -mr-1 -mt-1">
+            {overflowItems.length > 0 && (
+              <OverflowMenu
+                label={`Options for ${fullName}`}
+                hasIndicatorDot={!isSelf && node.relationshipConfidence === 'unconfirmed'}
+                buttonClassName="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/10 hover:text-white"
+                items={overflowItems}
+              />
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close member details"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 rounded-lg transition"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Content */}
-        <div className="p-6 overflow-y-auto space-y-6 flex-1 text-sm text-slate-700">
-          {/* Identity & Account Status */}
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                Record Status
-              </span>
-              {node.hasAccount ? (
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 flex items-center space-x-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Verified GeoSmart Account</span>
-                </span>
-              ) : !node.isLiving ? (
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-200 text-slate-800">
-                  Remembered Relative (Deceased)
-                </span>
-              ) : (
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">
-                  Unclaimed Profile (Created by Family)
-                </span>
-              )}
-            </div>
-
-            {node.hasAccount ? (
-              <p className="text-xs text-slate-600">
-                {isSelf
-                  ? `Logged in as ${node.userEmail || 'Active user'}`
-                  : `${fullName} has linked their account (${node.userEmail || 'GeoSmart user'}). They share this family branch.`}
-              </p>
-            ) : !node.isLiving ? (
-              <p className="text-xs text-slate-500">
-                Memorial family entry managed by you to preserve {node.firstName}&apos;s life dates, geographic roots, and family history.
-              </p>
-            ) : (
-              <p className="text-xs text-slate-500">
-                This record exists in your family tree. You can invite them or link their existing GeoSmart account to share connections.
-              </p>
-            )}
-          </div>
-
-          {/* Life & Remembrance Dates */}
-          {!node.isLiving && (node.otherNames || node.birthDate || node.deathDate) && (
-            <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
-                Life &amp; Identity Details
-              </span>
-              {node.otherNames && (
-                <p className="text-xs text-slate-700">
-                  <span className="font-semibold text-slate-800">Other / Maiden Names:</span> {node.otherNames}
-                </p>
-              )}
-              {(node.birthDate || node.deathDate) && (
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <span className="block text-[11px] font-semibold text-slate-500 uppercase">Born</span>
-                    <span className="text-slate-800 font-medium">{node.birthDate || 'Not recorded'}</span>
-                  </div>
-                  <div>
-                    <span className="block text-[11px] font-semibold text-slate-500 uppercase">Passed</span>
-                    <span className="text-slate-800 font-medium">{node.deathDate || 'Not recorded'}</span>
-                  </div>
-                </div>
-              )}
+        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1 text-sm text-slate-700">
+          {/* Quiet status note when relationship is unconfirmed (confirm via 3-dot menu) */}
+          {!isSelf && node.relationshipConfidence === 'unconfirmed' && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 flex items-center gap-2 text-xs font-medium text-amber-900">
+              <HelpCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>Relationship marked as unconfirmed — confirm from the menu when verified.</span>
             </div>
           )}
 
-          {/* Place & Geographic Context */}
-          <div className="space-y-1.5">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
-              Geographic Roots &amp; Origin
-            </span>
-            <div className="flex items-center space-x-2 text-slate-800 bg-white p-3 rounded-lg border border-slate-200">
-              <MapPin className="w-4 h-4 text-sky-600 flex-shrink-0" />
-              <span>{node.placeOfOrigin || 'No specific origin place recorded yet.'}</span>
-            </div>
-          </div>
-
-          {/* Notes */}
+          {/* 1. Personal Story & Character First */}
           {node.notes && (
-            <div className="space-y-1.5">
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block">
-                {!node.isLiving ? 'Life Details & Remembrance Notes' : 'Relationship Notes'}
-              </span>
-              <p className="p-3 bg-white rounded-lg border border-slate-200 text-xs text-slate-600 whitespace-pre-line">
+            <section className="space-y-1.5">
+              <h4 className="text-xs font-semibold text-slate-500">
+                {!node.isLiving
+                  ? `Remembering ${node.firstName}`
+                  : isSelf
+                  ? 'About you'
+                  : `About ${node.firstName}`}
+              </h4>
+              <p className="text-[15px] leading-relaxed text-slate-800 whitespace-pre-line">
                 {node.notes}
               </p>
-            </div>
+            </section>
           )}
 
-          {/* Unclaimed Living Actions: invitation requires the recipient's consent */}
-          {!isSelf && !node.hasAccount && node.isLiving && (
-            <div className="border-t border-slate-200 pt-5 space-y-4">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#05224C] flex items-center space-x-1.5">
-                <Share2 className="w-3.5 h-3.5" />
-                <span>Invite {node.firstName}</span>
-              </h4>
+          {/* 2. Roots, Life Dates & Family Circle (Clean hairline summary) */}
+          <section className="divide-y divide-slate-100 border-y border-slate-100">
+            {/* Geographic Roots */}
+            <div className="py-3 flex items-start gap-2.5 min-w-0">
+              <MapPin className="w-4 h-4 text-[#05224C]/70 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <span className="block text-xs font-medium text-slate-500">
+                  Geographic roots
+                </span>
+                <span className="block text-sm font-medium text-slate-800 mt-0.5">
+                  {node.placeOfOrigin || 'Not recorded yet'}
+                </span>
+              </div>
+            </div>
 
-              {/* Option A: Generate Invitation Code */}
-              <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200 space-y-3">
-                <h5 className="text-xs font-bold text-sky-950">Option 1: Generate Family Invitation</h5>
-                <p className="text-xs text-sky-900">
-                  Send a private invitation to {node.firstName}. They must sign in with this verified email and accept the code before their account is linked.
-                </p>
+            {/* Life Span (for remembered relatives) */}
+            {!node.isLiving && (node.birthDate || node.deathDate) && (
+              <div className="py-3 grid grid-cols-2 gap-6">
+                <div>
+                  <span className="block text-xs font-medium text-slate-500">Born</span>
+                  <span className="block text-sm font-medium text-slate-800 mt-0.5">
+                    {node.birthDate || 'Not recorded'}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-xs font-medium text-slate-500">Passed</span>
+                  <span className="block text-sm font-medium text-slate-800 mt-0.5">
+                    {node.deathDate || 'Not recorded'}
+                  </span>
+                </div>
+              </div>
+            )}
 
-                {createdInviteCode ? (
-                  <div className="p-3 bg-white rounded-lg border border-sky-300 space-y-2">
-                    <span className="text-[11px] font-semibold text-slate-500 uppercase block">
-                      Private invitation code — copy it now
-                    </span>
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-lg font-bold text-[#05224C] tracking-widest">
-                        {createdInviteCode}
+            {/* Family Circle */}
+            {(familyCircle.hasAny || branchContextPhrase) && (
+              <div className="py-3 space-y-2.5">
+                <span className="block text-xs font-medium text-slate-500">
+                  Family circle
+                </span>
+                {circleGroups.length > 0 && (
+                  <div className="space-y-2">
+                    {circleGroups.map((group) => (
+                      <div key={group.label} className="flex items-baseline gap-2.5">
+                        <span className="w-16 shrink-0 text-xs text-slate-400">
+                          {group.label}
+                        </span>
+                        <div className="flex flex-wrap gap-1.5 min-w-0">
+                          {group.entries.map((entry) =>
+                            onSelectPerson ? (
+                              <button
+                                key={`${group.label}-${entry.personId}`}
+                                type="button"
+                                onClick={() => onSelectPerson(entry.personId)}
+                                className="min-h-8 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1 text-xs font-medium text-[#05224C] hover:bg-sky-50 hover:border-sky-200 transition text-left"
+                              >
+                                {entry.name}
+                              </button>
+                            ) : (
+                              <span
+                                key={`${group.label}-${entry.personId}`}
+                                className="text-xs font-medium text-slate-800"
+                              >
+                                {entry.name}
+                              </span>
+                            ),
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {branchContextPhrase && (
+                  <p className="text-xs text-slate-500">
+                    Branch link: {branchContextPhrase}
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 3. Stories, Photos & Voice Notes */}
+          <PersonMemoriesPanel
+            variant="modal"
+            lockedPersonNumericId={isSelf ? 0 : node.personId}
+            lockedPersonName={isSelf ? 'You' : fullName}
+            selfTreePersonId={isSelf ? node.personId : undefined}
+            onStoriesChanged={() => {
+              onUpdated();
+            }}
+          />
+
+        </div>
+
+        {/* Footer */}
+        <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-11 px-4 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+
+      {/* Grow Family Branch Popup (opened from 3-dot menu) */}
+      {onAddRelativeFor && extendPopupOpen && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setExtendPopupOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="extend-branch-popup-title"
+            className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
+          >
+            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <GitBranchPlus className="w-5 h-5 text-sky-200 shrink-0" />
+                <div className="min-w-0">
+                  <h4 id="extend-branch-popup-title" className="font-bold text-base truncate">
+                    Grow family branch
+                  </h4>
+                  <p className="text-xs text-sky-200/90 truncate">
+                    {isSelf
+                      ? 'Add a relative directly to your profile'
+                      : `Connect someone directly to ${node.firstName}`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExtendPopupOpen(false)}
+                aria-label="Close grow branch dialog"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs leading-relaxed text-slate-600">
+                {isSelf
+                  ? 'Choose which relationship to add to your generation or branch.'
+                  : `Choose how this new person is connected to ${node.firstName}.`}
+              </p>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExtendPopupOpen(false);
+                    onClose();
+                    onAddRelativeFor(isSelf ? 0 : node.personId, 'parent');
+                  }}
+                  className="min-h-12 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-[#05224C] hover:bg-sky-50 hover:border-sky-200 transition whitespace-nowrap"
+                >
+                  + Parent
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExtendPopupOpen(false);
+                    onClose();
+                    onAddRelativeFor(isSelf ? 0 : node.personId, 'spouse');
+                  }}
+                  className="min-h-12 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-[#05224C] hover:bg-sky-50 hover:border-sky-200 transition whitespace-nowrap"
+                >
+                  + Spouse
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExtendPopupOpen(false);
+                    onClose();
+                    onAddRelativeFor(isSelf ? 0 : node.personId, 'sibling');
+                  }}
+                  className="min-h-12 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-[#05224C] hover:bg-sky-50 hover:border-sky-200 transition whitespace-nowrap"
+                >
+                  + Sibling
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExtendPopupOpen(false);
+                    onClose();
+                    onAddRelativeFor(isSelf ? 0 : node.personId, 'child');
+                  }}
+                  className="min-h-12 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-[#05224C] hover:bg-sky-50 hover:border-sky-200 transition whitespace-nowrap"
+                >
+                  + Child
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Invite Living Relative Popup (opened from 3-dot menu) */}
+      {!isSelf && !node.hasAccount && node.isLiving && invitePopupOpen && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !inviting) {
+              setInvitePopupOpen(false);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="invite-member-popup-title"
+            className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[88vh]"
+          >
+            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Share2 className="w-5 h-5 text-sky-200 shrink-0" />
+                <div className="min-w-0">
+                  <h4 id="invite-member-popup-title" className="font-bold text-base truncate">
+                    Invite {node.firstName} to GeoSmart
+                  </h4>
+                  <p className="text-xs text-sky-200/90 truncate">
+                    Share a branch invitation with their chosen permission level
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={inviting}
+                onClick={() => setInvitePopupOpen(false)}
+                aria-label="Close invite dialog"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 flex-1 text-sm text-slate-700">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Choose which family branch {node.firstName} can access and their permission level. They will create their own account and choose to accept or decline. You stay the single owner of this branch.
+              </p>
+
+              {inviteResult ? (
+                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 pb-2">
+                    <div>
+                      <span className="text-xs font-semibold text-slate-500 block">
+                        Invitation ready to share
                       </span>
+                      <p className="text-xs font-bold text-[#05224C]">
+                        {inviteResult.branchLabel} · Permission: {formatPermissionLabel(inviteResult.permissionLevel)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInviteResult(null);
+                        setCopiedField(null);
+                      }}
+                      className="text-xs font-semibold text-sky-700 hover:underline"
+                    >
+                      Create new
+                    </button>
+                  </div>
+
+                  <div className="space-y-1">
+                    <span className="text-xs font-semibold text-slate-500 block">
+                      Invite link
+                    </span>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={inviteResult.inviteUrl}
+                        aria-label="Invitation link"
+                        className="flex-1 px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 font-mono"
+                      />
                       <button
-                        onClick={copyCode}
-                        className="px-3 py-1.5 bg-[#05224C] text-white rounded-md text-xs font-medium flex items-center space-x-1.5 hover:bg-[#083068] transition"
+                        type="button"
+                        onClick={() => copyInviteValue('link', inviteResult.inviteUrl)}
+                        className="min-h-11 px-3.5 bg-[#05224C] text-white rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[#083068] transition shrink-0 whitespace-nowrap"
                       >
-                        {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copied ? 'Copied' : 'Copy Code'}</span>
+                        {copiedField === 'link' ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+                        <span>{copiedField === 'link' ? 'Link copied' : 'Copy link'}</span>
                       </button>
                     </div>
-                    <p className="text-[11px] text-slate-500">Valid for 30 days and usable once by this verified email. The code is stored as a hash and shown only now.</p>
                   </div>
-                ) : (
-                  <form onSubmit={handleCreateInvite} className="space-y-2.5">
+
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-semibold text-slate-500 block">
+                      Share via SMS or WhatsApp
+                    </span>
+                    <textarea
+                      readOnly
+                      rows={3}
+                      value={shareMessageText}
+                      aria-label="SMS and WhatsApp share message"
+                      className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 resize-none"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => copyInviteValue('text', shareMessageText)}
+                        className="min-h-11 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                      >
+                        {copiedField === 'text' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedField === 'text' ? 'Copied text' : 'Copy text'}</span>
+                      </button>
+                      <a
+                        href={buildWhatsAppShareHref(shareMessageText)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => {
+                          if (currentUser?.uid) {
+                            void recordBranchShareChannelFs(currentUser.uid, {
+                              channel: 'whatsapp',
+                              invitationId: inviteResult.inviteId,
+                              branchId: inviteResult.branchId,
+                              branchLabel: inviteResult.branchLabel,
+                              permissionLevel: inviteResult.permissionLevel,
+                              targetName: inviteResult.personName,
+                            });
+                          }
+                        }}
+                        className="min-h-11 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>WhatsApp</span>
+                      </a>
+                      <a
+                        href={buildSmsShareHref(shareMessageText)}
+                        onClick={() => {
+                          if (currentUser?.uid) {
+                            void recordBranchShareChannelFs(currentUser.uid, {
+                              channel: 'sms',
+                              invitationId: inviteResult.inviteId,
+                              branchId: inviteResult.branchId,
+                              branchLabel: inviteResult.branchLabel,
+                              permissionLevel: inviteResult.permissionLevel,
+                              targetName: inviteResult.personName,
+                            });
+                          }
+                        }}
+                        className="min-h-11 px-3 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>SMS message</span>
+                      </a>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 gap-2">
+                    <div>
+                      <span className="text-xs font-medium text-slate-400 block">One-time code</span>
+                      <span className="font-mono text-sm font-bold text-[#05224C] tracking-wider">
+                        {inviteResult.inviteCode}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copyInviteValue('code', inviteResult.inviteCode)}
+                      className="min-h-11 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      {copiedField === 'code' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedField === 'code' ? 'Copied' : 'Copy code'}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleCreateInvite} className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Family branch to share
+                    </label>
+                    <select
+                      value={selectedBranchId}
+                      onChange={(e) => setSelectedBranchId(e.target.value)}
+                      className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#05224C]"
+                    >
+                      {branchOptions.map((option) => (
+                        <option key={option.branchId} value={option.branchId}>
+                          {option.branchLabel} ({option.memberCount ?? 0})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-700 mb-1">
+                      Permission level
+                    </span>
+                    <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                      {(['view', 'add', 'edit'] as BranchPermissionLevel[]).map((level) => (
+                        <button
+                          key={level}
+                          type="button"
+                          aria-pressed={permissionLevel === level}
+                          onClick={() => setPermissionLevel(level)}
+                          className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition ${
+                            permissionLevel === level
+                              ? 'bg-[#05224C] text-white'
+                              : 'text-slate-600 hover:bg-white'
+                          }`}
+                        >
+                          {formatPermissionLabel(level)}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="mt-1 text-xs text-slate-600">
+                      {describePermissionLevel(permissionLevel)}
+                    </p>
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-700 mb-1">
+                      How to send
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                      <button
+                        type="button"
+                        aria-pressed={shareMode === 'link'}
+                        onClick={() => setShareMode('link')}
+                        className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition ${
+                          shareMode === 'link'
+                            ? 'bg-[#05224C] text-white'
+                            : 'text-slate-600 hover:bg-white'
+                        }`}
+                      >
+                        Link / SMS / WhatsApp
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={shareMode === 'email'}
+                        onClick={() => setShareMode('email')}
+                        className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition ${
+                          shareMode === 'email'
+                            ? 'bg-[#05224C] text-white'
+                            : 'text-slate-600 hover:bg-white'
+                        }`}
+                      >
+                        Specific email only
+                      </button>
+                    </div>
+                  </div>
+
+                  {shareMode === 'email' && (
                     <input
                       type="email"
                       value={inviteeEmail}
@@ -305,86 +1037,248 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                       required
                       maxLength={254}
                       placeholder="Enter their verified email"
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] bg-white"
+                      className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] bg-white"
                     />
-                    {inviteError && <p className="text-xs text-red-600">{inviteError}</p>}
-                    <button
-                      type="submit"
-                      disabled={inviting}
-                      className="w-full py-2 bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-medium rounded-lg transition disabled:opacity-60"
-                    >
-                      {inviting ? 'Generating...' : 'Generate private invitation code'}
-                    </button>
-                  </form>
-                )}
-              </div>
-
-            </div>
-          )}
-
-          {/* Edit Relationship Section */}
-          {!isSelf && (node.relationshipId || node.personId) && (
-            <div className="border-t border-slate-200 pt-4 space-y-3">
-              {confirmDisconnect ? (
-                <div className="p-4 bg-red-50 border border-red-200 rounded-xl space-y-2.5">
-                  <div className="flex items-center space-x-2 text-red-800">
-                    <Trash2 className="w-4 h-4 text-red-600 flex-shrink-0" />
-                    <h5 className="text-xs font-bold">Disconnect {fullName}?</h5>
-                  </div>
-                  <p className="text-xs text-red-700">
-                    Are you sure you want to disconnect {fullName} from your family tree? This will remove their node and relationship link.
-                  </p>
-                  {disconnectError && (
-                    <p className="text-xs text-red-600 font-medium">{disconnectError}</p>
                   )}
-                  <div className="flex items-center justify-end space-x-2 pt-1">
+
+                  {inviteError && <p className="text-xs text-red-600">{inviteError}</p>}
+                  <button
+                    type="submit"
+                    disabled={inviting}
+                    className="w-full min-h-11 py-2 bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold rounded-lg transition disabled:opacity-60"
+                  >
+                    {inviting
+                      ? 'Creating invitation...'
+                      : shareMode === 'link'
+                      ? 'Create invite link & message'
+                      : 'Create email invitation'}
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Focused Edit Popup (Note, Roots & Dates, or Full Details) */}
+      {!isSelf && (node.relationshipId || node.personId) && editPopupMode && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !savingEdit) {
+              setEditPopupMode(null);
+              setEditError(null);
+            }
+          }}
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="member-edit-popup-title"
+            onSubmit={handleSaveEdit}
+            className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[88vh]"
+          >
+            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h4 id="member-edit-popup-title" className="font-bold text-base truncate">
+                  {editPopupMode === 'note'
+                    ? !editIsLiving
+                      ? `Remembering ${node.firstName}`
+                      : `Note about ${node.firstName}`
+                    : editPopupMode === 'roots_dates'
+                    ? `Roots & life dates · ${node.firstName}`
+                    : canEditUnclaimedProfile
+                    ? `Edit ${node.firstName}'s details`
+                    : 'Edit relationship'}
+                </h4>
+                <p className="text-xs text-sky-200/90 truncate">
+                  {editPopupMode === 'note'
+                    ? 'Capture their personality, trade, or a favorite memory'
+                    : editPopupMode === 'roots_dates'
+                    ? 'Record where they are from and key life dates'
+                    : fullName}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => {
+                  setEditPopupMode(null);
+                  setEditError(null);
+                }}
+                aria-label="Close editor"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 flex-1 text-sm text-slate-700">
+              {editPopupMode === 'note' && (
+                <>
+                  <div>
+                    <label htmlFor="popup-note-input" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      {!editIsLiving ? 'Personal note & life story' : 'Personal note'}
+                    </label>
+                    <textarea
+                      id="popup-note-input"
+                      ref={notesTextareaRef}
+                      rows={5}
+                      maxLength={600}
+                      value={editNotes}
+                      onChange={(e) => setEditNotes(e.target.value)}
+                      placeholder={
+                        !editIsLiving
+                          ? `What was ${node.firstName} known for? Share their trade, personality, favorite saying, or resting place…`
+                          : `Add a personal note about ${node.firstName}…`
+                      }
+                      className="w-full px-3.5 py-2.5 text-sm leading-relaxed border border-slate-300 rounded-xl bg-white resize-none focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                    />
+                    <div className="mt-1.5 flex items-center justify-between text-xs text-slate-500">
+                      <span>{editNotes.length}/600 characters</span>
+                      <button
+                        type="button"
+                        onClick={() => setEditPopupMode('full')}
+                        className="font-semibold text-[#05224C] hover:underline"
+                      >
+                        Edit full profile instead
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {editPopupMode === 'roots_dates' && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Origin Town / City
+                      </label>
+                      <input
+                        ref={firstDateInputRef}
+                        type="text"
+                        maxLength={120}
+                        value={editOriginName}
+                        onChange={(e) => setEditOriginName(e.target.value)}
+                        placeholder="e.g. Enugu"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Origin Country
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={100}
+                        value={editOriginCountry}
+                        onChange={(e) => setEditOriginCountry(e.target.value)}
+                        placeholder="e.g. Nigeria"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Birth Year / Date
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={32}
+                        value={editBirthDate}
+                        onChange={(e) => setEditBirthDate(e.target.value)}
+                        placeholder="e.g. 1942"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Passing Year / Date
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={32}
+                        value={editDeathDate}
+                        onChange={(e) => setEditDeathDate(e.target.value)}
+                        placeholder="e.g. 2018"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Middle / Maiden / Other Names
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={editOtherNames}
+                      onChange={(e) => setEditOtherNames(e.target.value)}
+                      placeholder="Optional"
+                      className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                    />
+                  </div>
+
+                  <div className="flex justify-end">
                     <button
                       type="button"
-                      disabled={disconnecting}
-                      onClick={() => {
-                        setConfirmDisconnect(false);
-                        setDisconnectError(null);
-                      }}
-                      className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition"
+                      onClick={() => setEditPopupMode('full')}
+                      className="text-xs font-semibold text-[#05224C] hover:underline"
                     >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={disconnecting}
-                      onClick={async () => {
-                        setDisconnecting(true);
-                        setDisconnectError(null);
-                        try {
-                          await onRemove(node.relationshipId || node.personId, fullName);
-                          onClose();
-                        } catch (err: any) {
-                          setDisconnectError(err.message || 'Failed to disconnect');
-                          setDisconnecting(false);
-                        }
-                      }}
-                      className="px-3.5 py-1.5 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-lg shadow-xs transition disabled:opacity-50 flex items-center space-x-1"
-                    >
-                      {disconnecting ? <span>Disconnecting...</span> : <span>Confirm Disconnect</span>}
+                      Edit relationship &amp; name too
                     </button>
                   </div>
-                </div>
-              ) : isEditing ? (
-                <form onSubmit={handleSaveEdit} className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <h5 className="text-xs font-bold uppercase text-slate-800">
-                    {canEditUnclaimedProfile ? 'Edit Relative Details' : 'Edit Relationship'}
-                  </h5>
+                </>
+              )}
+
+              {editPopupMode === 'full' && (
+                <>
+                  <div>
+                    <span className="block text-xs font-medium text-slate-600 mb-1">
+                      Relationship Status
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-1">
+                      <button
+                        type="button"
+                        aria-pressed={editConfidence === 'confirmed'}
+                        onClick={() => setEditConfidence('confirmed')}
+                        className={`min-h-11 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                          editConfidence === 'confirmed'
+                            ? 'bg-emerald-700 text-white'
+                            : 'text-slate-600 hover:bg-white'
+                        }`}
+                      >
+                        Confirmed
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={editConfidence === 'unconfirmed'}
+                        onClick={() => setEditConfidence('unconfirmed')}
+                        className={`min-h-11 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                          editConfidence === 'unconfirmed'
+                            ? 'bg-amber-600 text-white'
+                            : 'text-slate-600 hover:bg-white'
+                        }`}
+                      >
+                        Unconfirmed
+                      </button>
+                    </div>
+                  </div>
 
                   {canEditUnclaimedProfile && (
                     <>
                       <div>
                         <span className="block text-xs font-medium text-slate-600 mb-1">Relative Status</span>
-                        <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 bg-white p-1">
+                        <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-1">
                           <button
                             type="button"
                             onClick={() => setEditIsLiving(true)}
-                            className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
-                              editIsLiving ? 'bg-[#05224C] text-white' : 'text-slate-600 hover:bg-slate-100'
+                            className={`min-h-11 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                              editIsLiving ? 'bg-[#05224C] text-white' : 'text-slate-600 hover:bg-white'
                             }`}
                           >
                             Living
@@ -392,8 +1286,8 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                           <button
                             type="button"
                             onClick={() => setEditIsLiving(false)}
-                            className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
-                              !editIsLiving ? 'bg-[#05224C] text-white' : 'text-slate-600 hover:bg-slate-100'
+                            className={`min-h-11 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                              !editIsLiving ? 'bg-[#05224C] text-white' : 'text-slate-600 hover:bg-white'
                             }`}
                           >
                             Deceased (In Memory)
@@ -410,7 +1304,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                             maxLength={80}
                             value={editFirstName}
                             onChange={(e) => setEditFirstName(e.target.value)}
-                            className="w-full px-3 py-1.5 text-xs border rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                           />
                         </div>
                         <div>
@@ -421,7 +1315,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                             maxLength={80}
                             value={editLastName}
                             onChange={(e) => setEditLastName(e.target.value)}
-                            className="w-full px-3 py-1.5 text-xs border rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                           />
                         </div>
                       </div>
@@ -434,26 +1328,129 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                       value={editGender}
                       onChange={(e) => setEditGender(e.target.value)}
                       disabled={!canEditUnclaimedProfile}
-                      className="w-full rounded-lg border bg-white px-3 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-500"
+                      className="w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-500"
                     >
                       {familyGenderOptions.map((option) => (
                         <option key={option.value} value={option.value}>{option.label}</option>
                       ))}
                     </select>
-                    {!canEditUnclaimedProfile && <p className="mt-1 text-[11px] text-slate-500">Only this account holder can change their gender.</p>}
+                    {!canEditUnclaimedProfile && (
+                      <p className="mt-1 text-xs text-slate-500">Only this account holder can change their gender.</p>
+                    )}
                   </div>
+
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">Relationship</label>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">Connected to</label>
+                    <select
+                      value={editAnchorPersonId}
+                      onChange={(e) => {
+                        const nextAnchorId = Number(e.target.value);
+                        setEditAnchorPersonId(nextAnchorId);
+                        if (editRelType === 'child') {
+                          const nextCandidates = getPartnerCandidatesForAnchor(
+                            nextAnchorId,
+                            existingMembers,
+                            undefined,
+                            node.personId,
+                          );
+                          const hasCurrentCo = nextCandidates.some((c) => c.personId === editCoAnchorPersonId);
+                          if (!hasCurrentCo) {
+                            setEditCoAnchorPersonId(0);
+                          }
+                        } else {
+                          setEditCoAnchorPersonId(0);
+                        }
+                      }}
+                      className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value={0}>You (Your Profile)</option>
+                      {existingMembers
+                        .filter((m) => {
+                          if (m.personId === node.personId) return false;
+                          let cursor = m.anchorPersonNumericId || 0;
+                          const seen = new Set<number>([m.personId]);
+                          while (cursor > 0) {
+                            if (cursor === node.personId) return false;
+                            if (seen.has(cursor)) break;
+                            seen.add(cursor);
+                            const next = existingMembers.find((item) => item.personId === cursor);
+                            cursor = next?.anchorPersonNumericId || 0;
+                          }
+                          return true;
+                        })
+                        .map((m) => (
+                          <option key={m.personId} value={m.personId}>
+                            {m.firstName} {m.lastName} ({getDisplayRelationshipLabel(m)})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Relationship to{' '}
+                      {editAnchorPersonId
+                        ? existingMembers.find((m) => m.personId === editAnchorPersonId)?.firstName || 'Selected Relative'
+                        : 'You'}
+                    </label>
                     <select
                       value={editRelType}
-                      onChange={(e) => setEditRelType(e.target.value as RelationshipType)}
-                      className="w-full px-3 py-1.5 text-xs border rounded-lg bg-white"
+                      onChange={(e) => {
+                        const nextRel = e.target.value as RelationshipType;
+                        setEditRelType(nextRel);
+                        if (nextRel !== 'child') {
+                          setEditCoAnchorPersonId(0);
+                        }
+                      }}
+                      className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                     >
                       {getRelationshipOptions(editGender).map((option) => (
                         <option key={option.value} value={option.value}>{option.label}</option>
                       ))}
                     </select>
                   </div>
+
+                  {editRelType === 'child' && (() => {
+                    const partnerCandidates = getPartnerCandidatesForAnchor(
+                      editAnchorPersonId,
+                      existingMembers,
+                      undefined,
+                      node.personId,
+                    );
+                    const savedExtra =
+                      editCoAnchorPersonId > 0 &&
+                      !partnerCandidates.some((c) => c.personId === editCoAnchorPersonId)
+                        ? existingMembers.find((m) => m.personId === editCoAnchorPersonId)
+                        : undefined;
+                    if (partnerCandidates.length === 0 && !savedExtra) return null;
+                    return (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-600 mb-1">
+                          Second Parent (Optional)
+                        </label>
+                        <select
+                          value={editCoAnchorPersonId}
+                          onChange={(e) => setEditCoAnchorPersonId(Number(e.target.value))}
+                          className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                        >
+                          <option value={0}>None (single / other parent)</option>
+                          {partnerCandidates.map((candidate) => (
+                            <option key={candidate.personId} value={candidate.personId}>
+                              {candidate.label}
+                            </option>
+                          ))}
+                          {savedExtra && (
+                            <option value={savedExtra.personId}>
+                              {savedExtra.firstName} {savedExtra.lastName} ({getDisplayRelationshipLabel(savedExtra)})
+                            </option>
+                          )}
+                        </select>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Shows both parents together when married or co-parenting; leave &quot;None&quot; for another relationship.
+                        </p>
+                      </div>
+                    );
+                  })()}
 
                   {canEditUnclaimedProfile && !editIsLiving && (
                     <>
@@ -467,7 +1464,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                           value={editOtherNames}
                           onChange={(e) => setEditOtherNames(e.target.value)}
                           placeholder="Optional"
-                          className="w-full px-3 py-1.5 text-xs border rounded-lg bg-white"
+                          className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                         />
                       </div>
 
@@ -480,7 +1477,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                             value={editBirthDate}
                             onChange={(e) => setEditBirthDate(e.target.value)}
                             placeholder="e.g. 1942"
-                            className="w-full px-3 py-1.5 text-xs border rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                           />
                         </div>
                         <div>
@@ -491,7 +1488,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                             value={editDeathDate}
                             onChange={(e) => setEditDeathDate(e.target.value)}
                             placeholder="e.g. 2018"
-                            className="w-full px-3 py-1.5 text-xs border rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                           />
                         </div>
                       </div>
@@ -505,7 +1502,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                             value={editOriginName}
                             onChange={(e) => setEditOriginName(e.target.value)}
                             placeholder="e.g. Enugu"
-                            className="w-full px-3 py-1.5 text-xs border rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                           />
                         </div>
                         <div>
@@ -516,7 +1513,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                             value={editOriginCountry}
                             onChange={(e) => setEditOriginCountry(e.target.value)}
                             placeholder="e.g. Nigeria"
-                            className="w-full px-3 py-1.5 text-xs border rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
                           />
                         </div>
                       </div>
@@ -529,75 +1526,143 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                         {!editIsLiving ? 'Life Details & Remembrance Notes' : 'Notes'}
                       </label>
                       <textarea
+                        ref={notesTextareaRef}
                         rows={3}
                         maxLength={600}
                         value={editNotes}
                         onChange={(e) => setEditNotes(e.target.value)}
                         placeholder="Life story, resting place, or family memories..."
-                        className="w-full px-3 py-1.5 text-xs border rounded-lg bg-white resize-none"
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white resize-none"
                       />
                     </div>
                   )}
+                </>
+              )}
 
-                  {editError && (
-                    <p className="text-xs text-red-600">{editError}</p>
-                  )}
-
-                  <div className="flex justify-end space-x-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsEditing(false);
-                        setEditError(null);
-                      }}
-                      className="px-3 py-1 text-xs text-slate-600 hover:text-slate-900"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={savingEdit}
-                      className="px-3.5 py-1 bg-[#05224C] text-white text-xs font-medium rounded-lg"
-                    >
-                      {savingEdit ? 'Saving...' : 'Save Changes'}
-                    </button>
+              {editValidation.errors.length > 0 && (
+                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 space-y-1">
+                  <div className="flex items-center gap-1.5 font-semibold text-red-900">
+                    <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                    <span>Impossible family record detected</span>
                   </div>
-                </form>
-              ) : (
-                <div className="flex items-center justify-between text-xs">
-                  <button
-                    onClick={() => setIsEditing(true)}
-                    className="text-sky-700 font-semibold hover:underline"
-                  >
-                    {canEditUnclaimedProfile
-                      ? 'Edit details, status, or notes'
-                      : canEditNotes
-                      ? 'Edit relationship type or notes'
-                      : 'Edit relationship details'}
-                  </button>
-                  <button
-                    onClick={() => setConfirmDisconnect(true)}
-                    className="text-red-600 hover:text-red-700 font-medium flex items-center space-x-1 px-2 py-1 hover:bg-red-50 rounded transition"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Disconnect</span>
-                  </button>
+                  {editValidation.errors.map((err, idx) => (
+                    <p key={idx}>{err}</p>
+                  ))}
                 </div>
               )}
-            </div>
-          )}
-        </div>
 
-        {/* Footer */}
-        <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end">
-          <button
-            onClick={onClose}
-            className="px-4 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition"
-          >
-            Close
-          </button>
+              {editValidation.errors.length === 0 && editValidation.warnings.length > 0 && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>Please double-check these dates</span>
+                  </div>
+                  {editValidation.warnings.map((warn, idx) => (
+                    <p key={idx}>{warn}</p>
+                  ))}
+                </div>
+              )}
+
+              {editError && (
+                <p className="text-xs text-red-600 font-medium">{editError}</p>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => {
+                  setEditPopupMode(null);
+                  setEditError(null);
+                }}
+                className="min-h-11 px-4 rounded-xl bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit || editValidation.errors.length > 0}
+                className="min-h-11 px-4 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition disabled:opacity-50 whitespace-nowrap"
+              >
+                {savingEdit
+                  ? 'Saving…'
+                  : editPopupMode === 'note'
+                  ? 'Save note'
+                  : editPopupMode === 'roots_dates'
+                  ? 'Save details'
+                  : 'Save changes'}
+              </button>
+            </div>
+          </form>
         </div>
-      </div>
+      )}
+
+      {/* Disconnect Confirmation Popup */}
+      {!isSelf && (node.relationshipId || node.personId) && confirmDisconnect && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !disconnecting) {
+              setConfirmDisconnect(false);
+              setDisconnectError(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="disconnect-member-title"
+            className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
+          >
+            <div className="flex items-start gap-2.5 text-red-800">
+              <Trash2 className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h4 id="disconnect-member-title" className="text-base font-bold text-slate-900">
+                  Disconnect {fullName}?
+                </h4>
+                <p className="text-xs leading-relaxed text-slate-600">
+                  This will remove {fullName} and their relationship link from your family tree.
+                </p>
+              </div>
+            </div>
+            {disconnectError && (
+              <p className="text-xs text-red-600 font-medium">{disconnectError}</p>
+            )}
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={disconnecting}
+                onClick={() => {
+                  setConfirmDisconnect(false);
+                  setDisconnectError(null);
+                }}
+                className="min-h-11 flex-1 rounded-xl bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 transition disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={disconnecting}
+                onClick={async () => {
+                  setDisconnecting(true);
+                  setDisconnectError(null);
+                  try {
+                    await onRemove(node.relationshipId || node.personId, fullName);
+                    onClose();
+                  } catch (err: any) {
+                    setDisconnectError(err.message || 'Failed to disconnect');
+                    setDisconnecting(false);
+                  }
+                }}
+                className="min-h-11 flex-1 rounded-xl bg-red-600 hover:bg-red-700 px-4 py-2 text-xs font-bold text-white transition disabled:opacity-50 whitespace-nowrap"
+              >
+                {disconnecting ? 'Disconnecting…' : 'Confirm disconnect'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

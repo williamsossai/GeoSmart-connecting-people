@@ -7,15 +7,12 @@ import {
   Globe,
   Home,
   Compass,
-  Briefcase,
-  GraduationCap,
-  Sparkles,
   CheckCircle2,
   AlertCircle,
-  Clock,
   Landmark,
   Pencil,
 } from 'lucide-react';
+import { OverflowMenu } from './OverflowMenu.tsx';
 import type { PlaceConnectionType, PlaceWithConnection, VisibilitySetting } from '../types.ts';
 import {
   addPlaceConnectionFs,
@@ -358,24 +355,25 @@ export const PlaceView: React.FC = () => {
   );
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 sm:py-10 space-y-8">
+    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-10 space-y-4 sm:space-y-8">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
+      <div className="flex items-start justify-between gap-3 sm:items-center">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
             My Place
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="hidden sm:block text-sm text-slate-500 mt-1">
             What places connect to my story? Cities, ancestral homelands, and geographic roots.
           </p>
         </div>
 
         <button
           onClick={openAddPlace}
-          className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-medium transition shadow-xs"
+          className="inline-flex min-h-10 shrink-0 items-center space-x-1.5 px-3 sm:px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs sm:text-sm font-medium transition shadow-xs"
         >
           <Plus className="w-4 h-4" />
-          <span>Connect a Place</span>
+          <span className="sm:hidden">Add Place</span>
+          <span className="hidden sm:inline">Connect a Place</span>
         </button>
       </div>
 
@@ -386,7 +384,7 @@ export const PlaceView: React.FC = () => {
         </div>
       )}
 
-      {errorMsg && (
+      {errorMsg && !showAddModal && (
         <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs flex items-center space-x-2">
           <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0" />
           <span>{errorMsg}</span>
@@ -394,7 +392,7 @@ export const PlaceView: React.FC = () => {
       )}
 
       {/* Main Content */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 sm:p-8 space-y-8">
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-6 sm:space-y-8">
         <div>
           <h2 className="text-base font-bold text-slate-900">Your Geographic Story</h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -436,7 +434,7 @@ export const PlaceView: React.FC = () => {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {livingPlaces.map((p) => (
-                    <PlaceCard key={p.connectionId} place={p} onRemove={handleRemove} />
+                    <PlaceCard key={p.connectionId} place={p} onEdit={openEditPlace} onRemove={handleRemove} />
                   ))}
                 </div>
               )}
@@ -455,7 +453,7 @@ export const PlaceView: React.FC = () => {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {originPlaces.map((p) => (
-                    <PlaceCard key={p.connectionId} place={p} onRemove={handleRemove} />
+                    <PlaceCard key={p.connectionId} place={p} onEdit={openEditPlace} onRemove={handleRemove} />
                   ))}
                 </div>
               )}
@@ -474,7 +472,7 @@ export const PlaceView: React.FC = () => {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {ancestralPlaces.map((p) => (
-                    <PlaceCard key={p.connectionId} place={p} onRemove={handleRemove} />
+                    <PlaceCard key={p.connectionId} place={p} onEdit={openEditPlace} onRemove={handleRemove} />
                   ))}
                 </div>
               )}
@@ -491,7 +489,7 @@ export const PlaceView: React.FC = () => {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {otherPlaces.map((p) => (
-                    <PlaceCard key={p.connectionId} place={p} onRemove={handleRemove} />
+                    <PlaceCard key={p.connectionId} place={p} onEdit={openEditPlace} onRemove={handleRemove} />
                   ))}
                 </div>
               </div>
@@ -500,21 +498,35 @@ export const PlaceView: React.FC = () => {
         )}
       </div>
 
-      {/* Add Place Modal */}
+      {/* Add / Edit Place Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
-            <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between">
-              <h3 className="font-bold text-base">Connect a Place</h3>
+          <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
+            <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between shrink-0">
+              <h3 className="font-bold text-base">
+                {editingPlace ? 'Edit Place' : 'Connect a Place'}
+              </h3>
               <button
-                onClick={() => setShowAddModal(false)}
-                className="text-slate-300 hover:text-white text-lg font-bold"
+                type="button"
+                aria-label="Close place dialog"
+                onClick={() => {
+                  setShowAddModal(false);
+                  setEditingPlace(null);
+                  setErrorMsg(null);
+                }}
+                className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 text-lg font-bold transition"
               >
                 ✕
               </button>
             </div>
 
-            <form onSubmit={handleAddPlace} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+            <form onSubmit={handleAddPlace} className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+              {errorMsg && (
+                <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
                   Place Name / City / Locality
@@ -535,12 +547,13 @@ export const PlaceView: React.FC = () => {
                     Country
                   </label>
                   <select
-                    required
+                    required={!countryManual && !country.trim()}
                     value={locationCountryCode}
                     disabled={countriesLoading || locationCountries.length === 0}
                     onChange={(e) => {
                       const nextCode = e.target.value;
                       const selected = locationCountries.find((option) => option.code === nextCode);
+                      setCountryManual(false);
                       setLocationCountryCode(nextCode);
                       setCountry(selected?.name || '');
                       setLocationRegionId('');
@@ -556,6 +569,16 @@ export const PlaceView: React.FC = () => {
                     <option value="">{countriesLoading ? 'Loading countries…' : 'Select a country'}</option>
                     {locationCountries.map((option) => <option key={option.id} value={option.code}>{option.name}</option>)}
                   </select>
+                  {countryManual && (
+                    <input
+                      type="text"
+                      required
+                      value={country}
+                      onChange={(e) => setCountry(e.target.value)}
+                      placeholder="Enter country"
+                      className={`${locationSelectClass} mt-2`}
+                    />
+                  )}
                 </div>
 
                 <div>
@@ -710,6 +733,20 @@ export const PlaceView: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                  Personal Notes (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  maxLength={600}
+                  placeholder="Add a private note about this place..."
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
                   Privacy Setting
                 </label>
                 <select
@@ -726,7 +763,11 @@ export const PlaceView: React.FC = () => {
               <div className="pt-2 flex items-center justify-end space-x-3">
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={() => {
+                    setShowAddModal(false);
+                    setEditingPlace(null);
+                    setErrorMsg(null);
+                  }}
                   className="px-4 py-2 text-sm text-slate-600 hover:text-slate-900 font-medium"
                 >
                   Cancel
@@ -736,7 +777,11 @@ export const PlaceView: React.FC = () => {
                   disabled={submitting}
                   className="px-5 py-2 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-medium transition disabled:opacity-60"
                 >
-                  {submitting ? 'Saving...' : 'Connect Place'}
+                  {submitting
+                    ? 'Saving...'
+                    : editingPlace
+                    ? 'Save Changes'
+                    : 'Connect Place'}
                 </button>
               </div>
             </form>
@@ -792,8 +837,9 @@ export const PlaceView: React.FC = () => {
 
 const PlaceCard: React.FC<{
   place: PlaceWithConnection;
+  onEdit: (place: PlaceWithConnection) => void;
   onRemove: (id: number, name: string) => void;
-}> = ({ place, onRemove }) => {
+}> = ({ place, onEdit, onRemove }) => {
   const pName = place.name || (place as any).place?.name || 'Place';
   const townCity = place.townCity || (place as any).place?.townCity;
   const stateRegion = place.stateRegion || (place as any).place?.stateRegion;
@@ -809,12 +855,12 @@ const PlaceCard: React.FC<{
     .join(', ');
 
   return (
-    <div className="p-4 rounded-xl border border-slate-200 bg-white hover:border-slate-300 transition flex items-start justify-between shadow-2xs">
-      <div className="flex items-start space-x-3">
-        <div className="p-2 rounded-lg bg-sky-50 text-[#05224C] mt-0.5">
+    <div className="p-4 rounded-xl border border-slate-200 bg-white hover:border-slate-300 transition flex items-start justify-between gap-2 shadow-2xs">
+      <div className="flex items-start space-x-3 min-w-0">
+        <div className="p-2 rounded-lg bg-sky-50 text-[#05224C] mt-0.5 shrink-0">
           <MapPin className="w-4 h-4 text-sky-700" />
         </div>
-        <div>
+        <div className="min-w-0">
           <h4 className="text-sm font-bold text-slate-900">{pName}</h4>
           <p className="text-xs text-slate-500">{formattedSubtitle}</p>
           {districtLga && (
@@ -822,21 +868,38 @@ const PlaceCard: React.FC<{
               LGA / District: {districtLga}
             </p>
           )}
+          {place.notes && (
+            <p className="text-xs text-slate-500 italic mt-1.5 border-l-2 border-slate-200 pl-2">
+              "{place.notes}"
+            </p>
+          )}
           {place.humanLabel && (
-            <span className="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">
+            <span className="inline-block mt-1.5 px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">
               {place.humanLabel}
             </span>
           )}
         </div>
       </div>
 
-      <button
-        onClick={() => onRemove(place.connectionId, pName)}
-        title="Remove place"
-        className="p-1 text-slate-400 hover:text-red-600 rounded hover:bg-red-50 transition"
-      >
-        <Trash2 className="w-4 h-4" />
-      </button>
+      <OverflowMenu
+        label={`Options for ${pName}`}
+        items={[
+          {
+            id: 'edit-place',
+            label: 'Edit place',
+            icon: <Pencil className="w-4 h-4" />,
+            onClick: () => onEdit(place),
+          },
+          {
+            id: 'delete-place',
+            label: 'Delete place',
+            icon: <Trash2 className="w-4 h-4" />,
+            destructive: true,
+            dividerBefore: true,
+            onClick: () => onRemove(place.connectionId, pName),
+          },
+        ]}
+      />
     </div>
   );
 };
