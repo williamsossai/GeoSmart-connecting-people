@@ -229,19 +229,30 @@ service cloud.firestore {
     function isValidUserTraitsList(traits) {
       return traits is list
         && traits.size() <= 24
-        && (
-          traits.size() == 0
-          || (
-            traits[0] is map
-            && traits[0].get('id', '') is string
-            && traits[0].get('id', '').size() >= 1
-            && traits[0].get('id', '').size() <= 64
-            && traits[0].get('name', '') is string
-            && traits[0].get('name', '').size() >= 1
-            && traits[0].get('name', '').size() <= 80
-            && isValidTraitCategory(traits[0].get('category', ''))
-          )
-        );
+        && (traits.size() < 1 || isValidUserTraitItem(traits[0]))
+        && (traits.size() < 2 || isValidUserTraitItem(traits[1]))
+        && (traits.size() < 3 || isValidUserTraitItem(traits[2]))
+        && (traits.size() < 4 || isValidUserTraitItem(traits[3]))
+        && (traits.size() < 5 || isValidUserTraitItem(traits[4]))
+        && (traits.size() < 6 || isValidUserTraitItem(traits[5]))
+        && (traits.size() < 7 || isValidUserTraitItem(traits[6]))
+        && (traits.size() < 8 || isValidUserTraitItem(traits[7]))
+        && (traits.size() < 9 || isValidUserTraitItem(traits[8]))
+        && (traits.size() < 10 || isValidUserTraitItem(traits[9]))
+        && (traits.size() < 11 || isValidUserTraitItem(traits[10]))
+        && (traits.size() < 12 || isValidUserTraitItem(traits[11]))
+        && (traits.size() < 13 || isValidUserTraitItem(traits[12]))
+        && (traits.size() < 14 || isValidUserTraitItem(traits[13]))
+        && (traits.size() < 15 || isValidUserTraitItem(traits[14]))
+        && (traits.size() < 16 || isValidUserTraitItem(traits[15]))
+        && (traits.size() < 17 || isValidUserTraitItem(traits[16]))
+        && (traits.size() < 18 || isValidUserTraitItem(traits[17]))
+        && (traits.size() < 19 || isValidUserTraitItem(traits[18]))
+        && (traits.size() < 20 || isValidUserTraitItem(traits[19]))
+        && (traits.size() < 21 || isValidUserTraitItem(traits[20]))
+        && (traits.size() < 22 || isValidUserTraitItem(traits[21]))
+        && (traits.size() < 23 || isValidUserTraitItem(traits[22]))
+        && (traits.size() < 24 || isValidUserTraitItem(traits[23]));
     }
 
     function isValidTraitAliasesList(aliases) {
@@ -263,22 +274,18 @@ service cloud.firestore {
     function isValidLifeHighlightsList(items) {
       return items is list
         && items.size() <= 12
-        && (
-          items.size() == 0
-          || (
-            items[0] is map
-            && items[0].get('id', '') is string
-            && items[0].get('id', '').size() >= 1
-            && items[0].get('id', '').size() <= 64
-            && items[0].get('title', '') is string
-            && items[0].get('title', '').size() >= 1
-            && items[0].get('title', '').size() <= 120
-            && items[0].get('period', '') is string
-            && items[0].get('period', '').size() <= 40
-            && items[0].get('detail', '') is string
-            && items[0].get('detail', '').size() <= 400
-          )
-        );
+        && (items.size() < 1 || isValidLifeHighlightItem(items[0]))
+        && (items.size() < 2 || isValidLifeHighlightItem(items[1]))
+        && (items.size() < 3 || isValidLifeHighlightItem(items[2]))
+        && (items.size() < 4 || isValidLifeHighlightItem(items[3]))
+        && (items.size() < 5 || isValidLifeHighlightItem(items[4]))
+        && (items.size() < 6 || isValidLifeHighlightItem(items[5]))
+        && (items.size() < 7 || isValidLifeHighlightItem(items[6]))
+        && (items.size() < 8 || isValidLifeHighlightItem(items[7]))
+        && (items.size() < 9 || isValidLifeHighlightItem(items[8]))
+        && (items.size() < 10 || isValidLifeHighlightItem(items[9]))
+        && (items.size() < 11 || isValidLifeHighlightItem(items[10]))
+        && (items.size() < 12 || isValidLifeHighlightItem(items[11]));
     }
 
     // ---------------------------------------------------------
