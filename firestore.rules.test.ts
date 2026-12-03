@@ -345,6 +345,101 @@ export const FAMILY_PROMPT_CONSENT_ADVERSARIAL_PAYLOADS: DirtyDozenCase[] = [
   },
 ];
 
+
+// Positive and negative profile-list contract cases. These fixtures document the
+// exact item shapes accepted by firestore.rules; evaluateProfileListContracts()
+// checks the same constraints locally. They are not a substitute for emulator tests.
+export const PROFILE_LIST_VALIDATION_CASES = [
+  {
+    name: 'multiple valid traits are accepted',
+    kind: 'traits',
+    value: [
+      { id: 'trait_1', name: 'Teaching', category: 'talent' },
+      { id: 'trait_2', name: 'Photography', category: 'hobby' },
+    ],
+    expectedValid: true,
+  },
+  {
+    name: 'invalid later trait category is rejected',
+    kind: 'traits',
+    value: [
+      { id: 'trait_1', name: 'Teaching', category: 'talent' },
+      { id: 'trait_2', name: 'Faith Practice', category: 'faith' },
+    ],
+    expectedValid: false,
+  },
+  {
+    name: 'extra keys on a later trait are rejected',
+    kind: 'traits',
+    value: [
+      { id: 'trait_1', name: 'Teaching', category: 'talent' },
+      { id: 'trait_2', name: 'Photography', category: 'hobby', isVerified: true },
+    ],
+    expectedValid: false,
+  },
+  {
+    name: 'multiple valid life highlights are accepted',
+    kind: 'lifeHighlights',
+    value: [
+      { id: 'hl_1', title: 'Graduation', period: '2010', detail: 'Completed my degree' },
+      { id: 'hl_2', title: 'First role', period: '2011', detail: 'Started my career' },
+    ],
+    expectedValid: true,
+  },
+  {
+    name: 'missing detail on a later life highlight is rejected',
+    kind: 'lifeHighlights',
+    value: [
+      { id: 'hl_1', title: 'Graduation', period: '2010', detail: 'Completed my degree' },
+      { id: 'hl_2', title: 'First role', period: '2011' },
+    ],
+    expectedValid: false,
+  },
+  {
+    name: 'extra keys on a later life highlight are rejected',
+    kind: 'lifeHighlights',
+    value: [
+      { id: 'hl_1', title: 'Graduation', period: '2010', detail: 'Completed my degree' },
+      { id: 'hl_2', title: 'First role', period: '2011', detail: 'Started my career', isPublic: true },
+    ],
+    expectedValid: false,
+  },
+] as const;
+
+function isValidProfileTraitList(value: unknown): boolean {
+  const categories = ['talent', 'hobby', 'skill', 'passion', 'language', 'sport', 'craft'];
+  return Array.isArray(value) && value.length <= 24 && value.every((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const record = item as Record<string, unknown>;
+    return Object.keys(record).length === 3
+      && typeof record.id === 'string' && record.id.length >= 1 && record.id.length <= 64
+      && typeof record.name === 'string' && record.name.length >= 1 && record.name.length <= 80
+      && typeof record.category === 'string' && categories.includes(record.category);
+  });
+}
+
+function isValidProfileLifeHighlightsList(value: unknown): boolean {
+  return Array.isArray(value) && value.length <= 12 && value.every((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const record = item as Record<string, unknown>;
+    return Object.keys(record).length === 4
+      && typeof record.id === 'string' && record.id.length >= 1 && record.id.length <= 64
+      && typeof record.title === 'string' && record.title.length >= 1 && record.title.length <= 120
+      && typeof record.period === 'string' && record.period.length <= 40
+      && typeof record.detail === 'string' && record.detail.length <= 400;
+  });
+}
+
+export function evaluateProfileListContracts(): { passed: boolean; count: number } {
+  const passed = PROFILE_LIST_VALIDATION_CASES.every((testCase) => {
+    const actual = testCase.kind === 'traits'
+      ? isValidProfileTraitList(testCase.value)
+      : isValidProfileLifeHighlightsList(testCase.value);
+    return actual === testCase.expectedValid;
+  });
+  return { passed, count: PROFILE_LIST_VALIDATION_CASES.length };
+}
+
 export function evaluateStaticInvariants(): { passed: boolean; count: number } {
   const allDenied = DIRTY_DOZEN_PAYLOADS.every((c) => c.expectedOutcome === 'PERMISSION_DENIED');
   const traitCasesDenied = TRAIT_CATALOG_ADVERSARIAL_PAYLOADS.every(
@@ -359,8 +454,10 @@ export function evaluateStaticInvariants(): { passed: boolean; count: number } {
   const promptConsentCasesDenied = FAMILY_PROMPT_CONSENT_ADVERSARIAL_PAYLOADS.every(
     (c) => c.expectedOutcome === 'PERMISSION_DENIED',
   );
+  const profileListContracts = evaluateProfileListContracts();
   return {
     passed:
+      profileListContracts.passed &&
       allDenied &&
       traitCasesDenied &&
       kinCasesDenied &&
@@ -372,7 +469,8 @@ export function evaluateStaticInvariants(): { passed: boolean; count: number } {
       TRAIT_CATALOG_ADVERSARIAL_PAYLOADS.length +
       KIN_SUGGESTION_ADVERSARIAL_PAYLOADS.length +
       FAMILY_EVENT_ADVERSARIAL_PAYLOADS.length +
-      FAMILY_PROMPT_CONSENT_ADVERSARIAL_PAYLOADS.length,
+      FAMILY_PROMPT_CONSENT_ADVERSARIAL_PAYLOADS.length +
+      profileListContracts.count,
   };
 }
 
