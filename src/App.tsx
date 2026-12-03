@@ -1,21 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { AuthProvider, useAuth } from './components/AuthContext.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { Navigation } from './components/Navigation.tsx';
-import { OnboardingModal } from './components/OnboardingModal.tsx';
 import { HomeOverview } from './components/HomeOverview.tsx';
-import { ProfileView } from './components/ProfileView.tsx';
-import { FamilyView } from './components/FamilyView.tsx';
-import { CommunityView } from './components/CommunityView.tsx';
-import { PlaceView } from './components/PlaceView.tsx';
-import { AdminConsole } from './components/AdminConsole.tsx';
-import { DeleteAccountModal } from './components/DeleteAccountModal.tsx';
-import { EditProfileModal } from './components/EditProfileModal.tsx';
-import { SettingsModal } from './components/SettingsModal.tsx';
 import { WorkspaceNavigation } from './components/WorkspaceNavigation.tsx';
 import { InvitationNotificationsProvider } from './components/InvitationNotificationsContext.tsx';
 import { ConnectivityBanner } from './components/ConnectivityBanner.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { LanguageSelector } from './components/LanguageSelector.tsx';
+import { useTranslation } from './i18n/LanguageContext.tsx';
 import {
   FamilySubView,
   getWorkspacePath,
@@ -30,13 +23,50 @@ import {
   setPendingInviteCode,
 } from './lib/branch-sharing.ts';
 
+const ProfileView = lazy(() =>
+  import('./components/ProfileView.tsx').then((m) => ({ default: m.ProfileView })),
+);
+const FamilyView = lazy(() =>
+  import('./components/FamilyView.tsx').then((m) => ({ default: m.FamilyView })),
+);
+const CommunityView = lazy(() =>
+  import('./components/CommunityView.tsx').then((m) => ({ default: m.CommunityView })),
+);
+const PlaceView = lazy(() =>
+  import('./components/PlaceView.tsx').then((m) => ({ default: m.PlaceView })),
+);
+const AdminConsole = lazy(() =>
+  import('./components/AdminConsole.tsx').then((m) => ({ default: m.AdminConsole })),
+);
+const OnboardingModal = lazy(() =>
+  import('./components/OnboardingModal.tsx').then((m) => ({ default: m.OnboardingModal })),
+);
+const EditProfileModal = lazy(() =>
+  import('./components/EditProfileModal.tsx').then((m) => ({ default: m.EditProfileModal })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal.tsx').then((m) => ({ default: m.SettingsModal })),
+);
+const DeleteAccountModal = lazy(() =>
+  import('./components/DeleteAccountModal.tsx').then((m) => ({ default: m.DeleteAccountModal })),
+);
+
+const SectionFallback: React.FC<{ label: string }> = ({ label }) => (
+  <div className="max-w-5xl mx-auto px-4 py-12 flex items-center justify-center">
+    <div className="inline-flex items-center gap-2.5 text-xs font-medium text-slate-500">
+      <div className="w-4 h-4 rounded-full border-2 border-[#05224C] border-t-transparent animate-spin" />
+      <span>{label}</span>
+    </div>
+  </div>
+);
+
 const readLocation = () => {
   const urlInvite = extractInviteCodeFromLocation();
   if (urlInvite) {
     setPendingInviteCode(urlInvite);
   }
   let pathname = window.location.pathname.replace(/\/+$/, '') || '/';
-  const knownRoutes = new Set(['/', '/profile', '/family', '/family/tree', '/family/groups', '/family/invitations', '/family/stories', '/community', '/place', '/admin']);
+  const knownRoutes = new Set(['/', '/profile', '/family', '/family/tree', '/family/groups', '/family/invitations', '/family/stories', '/family/events', '/community', '/place', '/admin']);
   if (!knownRoutes.has(pathname)) {
     window.history.replaceState(null, '', `/${window.location.search || ''}`);
     pathname = '/';
@@ -59,6 +89,7 @@ const MainAppContent: React.FC = () => {
     checkVerification,
     signOut,
   } = useAuth();
+  const { t } = useTranslation();
   const [locationState, setLocationState] = useState(readLocation);
   const [visitedSections, setVisitedSections] = useState<Set<WorkspaceSection>>(
     () => new Set([readLocation().workspaceRoute.section]),
@@ -107,7 +138,7 @@ const MainAppContent: React.FC = () => {
         <div className="w-12 h-12 rounded-xl bg-[#05224C] text-sky-300 font-bold flex items-center justify-center animate-pulse text-lg shadow-md">
           GS
         </div>
-        <p className="text-sm font-medium text-slate-500">Connecting to GeoSmart Foundation...</p>
+        <p className="text-sm font-medium text-slate-500">{t('app.connecting')}</p>
       </div>
     );
   }
@@ -123,14 +154,13 @@ const MainAppContent: React.FC = () => {
           <div className="w-12 h-12 rounded-full bg-sky-50 text-[#05224C] flex items-center justify-center mx-auto">
             <MailCheck className="w-6 h-6" />
           </div>
-          <h2 className="text-xl font-bold text-slate-900">Verify your email address</h2>
+          <h2 className="text-xl font-bold text-slate-900">{t('auth.verifyEmailTitle')}</h2>
           <p className="text-sm text-slate-600 leading-relaxed">
-            We sent a verification link to <span className="font-semibold text-slate-800">{currentUser.email}</span>.
-            Please verify your email to unlock your GeoSmart relationship records.
+            {t('auth.verifyEmailBody', { email: currentUser.email || '' })}
           </p>
           {getPendingInviteCode() && (
             <p className="text-xs rounded-lg bg-sky-50 border border-sky-200 text-[#05224C] px-3 py-2 text-left">
-              Your family branch invitation is saved. Once your email is verified, you can review the branch and permission level and choose to accept or decline.
+              {t('auth.verifyEmailInviteNote')}
             </p>
           )}
           {verificationNotice && (
@@ -148,17 +178,17 @@ const MainAppContent: React.FC = () => {
                 try {
                   const verified = await checkVerification();
                   if (!verified) {
-                    setVerificationNotice('Your email is not marked verified yet. Click the link in your inbox and try again.');
+                    setVerificationNotice(t('auth.verifyEmailNotYet'));
                   }
                 } catch (err: any) {
-                  setVerificationNotice(err?.message || 'Could not refresh verification status.');
+                  setVerificationNotice(err?.message || t('common.tryAgain'));
                 } finally {
                   setVerificationBusy(false);
                 }
               }}
-              className="rounded-lg bg-[#05224C] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#07306b] disabled:opacity-60"
+              className="min-h-11 rounded-lg bg-[#05224C] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#07306b] disabled:opacity-60"
             >
-              I&apos;ve verified my email — Continue
+              {t('auth.verifyEmailContinue')}
             </button>
             <button
               type="button"
@@ -168,16 +198,16 @@ const MainAppContent: React.FC = () => {
                 setVerificationNotice(null);
                 try {
                   await resendVerificationEmail();
-                  setVerificationNotice('Verification email sent. Check your inbox and spam folder.');
+                  setVerificationNotice(t('auth.verifyEmailSent'));
                 } catch (err: any) {
-                  setVerificationNotice(err?.message || 'Could not send verification email.');
+                  setVerificationNotice(err?.message || t('common.tryAgain'));
                 } finally {
                   setVerificationBusy(false);
                 }
               }}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              className="min-h-10 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
             >
-              Resend verification email
+              {t('auth.verifyEmailResend')}
             </button>
             <button
               type="button"
@@ -185,7 +215,7 @@ const MainAppContent: React.FC = () => {
               onClick={() => void signOut()}
               className="text-xs font-medium text-slate-500 hover:text-slate-800 pt-1"
             >
-              Sign out or use another account
+              {t('auth.signOutOther')}
             </button>
           </div>
         </div>
@@ -197,14 +227,14 @@ const MainAppContent: React.FC = () => {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white rounded-2xl border border-amber-200 p-8 text-center space-y-3 shadow-md">
-          <h2 className="text-xl font-bold text-slate-900">We couldn’t load your account</h2>
+          <h2 className="text-xl font-bold text-slate-900">{t('auth.loadErrorTitle')}</h2>
           <p className="text-sm text-slate-600">{serviceError}</p>
           <button
             type="button"
             onClick={() => void refreshOverview()}
-            className="mt-3 rounded-lg bg-[#05224C] px-4 py-2 text-sm font-medium text-white hover:bg-[#07306b]"
+            className="mt-3 min-h-10 rounded-lg bg-[#05224C] px-4 py-2 text-sm font-medium text-white hover:bg-[#07306b]"
           >
-            Try again
+            {t('common.tryAgain')}
           </button>
         </div>
       </div>
@@ -219,9 +249,9 @@ const MainAppContent: React.FC = () => {
           <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto">
             ✕
           </div>
-          <h2 className="text-xl font-bold text-slate-900">Account Suspended</h2>
+          <h2 className="text-xl font-bold text-slate-900">{t('auth.suspendedTitle')}</h2>
           <p className="text-sm text-slate-600">
-            This account is currently restricted for administrative or compliance reasons. Please contact platform support.
+            {t('auth.suspendedBody')}
           </p>
         </div>
       </div>
@@ -235,10 +265,10 @@ const MainAppContent: React.FC = () => {
       return (
         <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
           <div className="max-w-md w-full bg-white rounded-2xl border border-red-200 p-8 text-center space-y-4 shadow-md">
-            <h1 className="text-xl font-bold text-slate-900">Admin access required</h1>
-            <p className="text-sm text-slate-600">This area is restricted to GeoSmart administrators.</p>
-            <a href="/" className="inline-flex rounded-lg bg-[#05224C] px-4 py-2 text-sm font-medium text-white hover:bg-[#07306b]">
-              Return to GeoSmart
+            <h1 className="text-xl font-bold text-slate-900">{t('auth.adminRequiredTitle')}</h1>
+            <p className="text-sm text-slate-600">{t('auth.adminRequiredBody')}</p>
+            <a href="/" className="inline-flex min-h-10 items-center rounded-lg bg-[#05224C] px-4 py-2 text-sm font-medium text-white hover:bg-[#07306b]">
+              {t('auth.returnToApp')}
             </a>
           </div>
         </div>
@@ -249,11 +279,13 @@ const MainAppContent: React.FC = () => {
       <div className="min-h-screen bg-slate-50 text-slate-800">
         <header className="bg-[#05224C] text-white shadow-md">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between">
-            <span className="font-bold">GeoSmart · Administration</span>
-            <a href="/" className="text-sm text-sky-200 hover:text-white">Return to app</a>
+            <span className="font-bold">{t('app.name')} · Administration</span>
+            <a href="/" className="text-sm text-sky-200 hover:text-white">{t('auth.returnToApp')}</a>
           </div>
         </header>
-        <AdminConsole />
+        <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>
+          <AdminConsole />
+        </Suspense>
       </div>
     );
   }
@@ -268,7 +300,9 @@ const MainAppContent: React.FC = () => {
 
       {/* Progressive 9-Step Onboarding Modal if user hasn't completed it yet */}
       {userOverview && !userOverview.user.onboardingCompleted && (
-        <OnboardingModal onComplete={() => refreshOverview()} />
+        <Suspense fallback={null}>
+          <OnboardingModal onComplete={() => refreshOverview()} />
+        </Suspense>
       )}
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
@@ -287,72 +321,97 @@ const MainAppContent: React.FC = () => {
           )}
           {visitedSections.has('profile') && (
             <section hidden={workspaceRoute.section !== 'profile'} aria-label="Profile preview" className="min-h-full">
-              <ProfileView onNavigate={(tab) => navigateTo(tab)} />
+              <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>
+                <ProfileView
+                  onNavigate={(tab) => navigateTo(tab)}
+                  onOpenPrivacyDashboard={() => setIsSettingsModalOpen(true)}
+                  onOpenEditProfile={() => setIsEditProfileModalOpen(true)}
+                />
+              </Suspense>
             </section>
           )}
           {visitedSections.has('family') && (
             <section hidden={workspaceRoute.section !== 'family'} aria-label="Family preview" className="min-h-full">
-              <FamilyView
-                activeSubView={workspaceRoute.familyView}
-                onSubViewChange={(view) => navigateTo('family', view)}
-                onNavigateToPlaces={() => navigateTo('place')}
-              />
+              <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>
+                <FamilyView
+                  activeSubView={workspaceRoute.familyView}
+                  onSubViewChange={(view) => navigateTo('family', view)}
+                  onNavigateToPlaces={() => navigateTo('place')}
+                />
+              </Suspense>
             </section>
           )}
           {visitedSections.has('community') && (
             <section hidden={workspaceRoute.section !== 'community'} aria-label="Community preview" className="min-h-full">
-              <CommunityView />
+              <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>
+                <CommunityView />
+              </Suspense>
             </section>
           )}
           {visitedSections.has('place') && (
             <section hidden={workspaceRoute.section !== 'place'} aria-label="Place preview" className="min-h-full">
-              <PlaceView />
+              <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>
+                <PlaceView />
+              </Suspense>
             </section>
           )}
         </main>
       </div>
 
-      {/* Profile & Account Modals */}
-      <EditProfileModal
-        isOpen={isEditProfileModalOpen}
-        onClose={() => setIsEditProfileModalOpen(false)}
-      />
+      {/* Profile & Account Modals (loaded only when opened) */}
+      {isEditProfileModalOpen && (
+        <Suspense fallback={null}>
+          <EditProfileModal
+            isOpen={isEditProfileModalOpen}
+            onClose={() => setIsEditProfileModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <SettingsModal
-        isOpen={isSettingsModalOpen}
-        onClose={() => setIsSettingsModalOpen(false)}
-        onOpenEditProfile={() => {
-          setIsSettingsModalOpen(false);
-          setIsEditProfileModalOpen(true);
-        }}
-        onOpenDeleteAccount={() => {
-          setIsSettingsModalOpen(false);
-          setIsDeleteModalOpen(true);
-        }}
-      />
+      {isSettingsModalOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            isOpen={isSettingsModalOpen}
+            onClose={() => setIsSettingsModalOpen(false)}
+            onOpenEditProfile={() => {
+              setIsSettingsModalOpen(false);
+              setIsEditProfileModalOpen(true);
+            }}
+            onOpenDeleteAccount={() => {
+              setIsSettingsModalOpen(false);
+              setIsDeleteModalOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <DeleteAccountModal
-        isOpen={isDeleteModalOpen}
-        onClose={() => setIsDeleteModalOpen(false)}
-      />
+      {isDeleteModalOpen && (
+        <Suspense fallback={null}>
+          <DeleteAccountModal
+            isOpen={isDeleteModalOpen}
+            onClose={() => setIsDeleteModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Subdued Footer */}
       <footer className="shrink-0 border-t border-slate-200 bg-white pt-5 pb-24 lg:py-6 text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="flex items-center space-x-2">
-            <span className="font-bold text-[#05224C]">GeoSmart</span>
+            <span className="font-bold text-[#05224C]">{t('app.name')}</span>
             <span>·</span>
-            <span>Individual Relationship Foundation</span>
+            <span>{t('app.taglineFull')}</span>
           </div>
 
-          <div className="flex items-center space-x-4 text-[11px] text-slate-400">
-            <span className="flex items-center space-x-1">
+          <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 text-[11px] text-slate-500">
+            <LanguageSelector variant="compact" />
+            <span className="flex items-center space-x-1 text-slate-400">
               <Database className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Cloud Firestore</span>
+              <span>{t('app.storageLabel')}</span>
             </span>
-            <span className="flex items-center space-x-1">
+            <span className="flex items-center space-x-1 text-slate-400">
               <ShieldCheck className="w-3.5 h-3.5 text-sky-600" />
-              <span>Verified Identity Engine</span>
+              <span>{t('app.identityEngine')}</span>
             </span>
           </div>
         </div>

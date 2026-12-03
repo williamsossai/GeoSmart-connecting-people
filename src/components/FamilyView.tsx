@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useMemo } from 'react';
 import { useAuth } from './AuthContext.tsx';
 import {
   Users,
@@ -23,6 +23,7 @@ import {
   X,
   Pencil,
   Shield,
+  CalendarDays,
 } from 'lucide-react';
 import type {
   FamilyMemberWithPerson,
@@ -35,15 +36,39 @@ import type {
   SharedBranchMemberRecord,
   SharedBranchSummary,
 } from '../types.ts';
-import { FamilyTreeCanvas } from './FamilyTreeCanvas.tsx';
-import { FamilyMemberDetailModal } from './FamilyMemberDetailModal.tsx';
 import { KinshipDiscoveryBanner } from './KinshipDiscoveryBanner.tsx';
-import { FamilyInvitationsModal } from './FamilyInvitationsModal.tsx';
-import { FamilyStoriesView } from './FamilyStoriesView.tsx';
-import { FamilyGroupsView } from './FamilyGroupsView.tsx';
 import { OverflowMenu } from './OverflowMenu.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 import { useInvitationNotifications } from './InvitationNotificationsContext.tsx';
+import { useTranslation } from '../i18n/LanguageContext.tsx';
+import { formatFirestoreUiError } from '../lib/firebase.ts';
+import {
+  clearFormDraft,
+  enqueueOfflineMutation,
+  isLikelyNetworkFailure,
+  loadFormDraft,
+  OFFLINE_SYNC_COMPLETE_EVENT,
+  saveFormDraft,
+} from '../lib/offline-sync.ts';
+
+const FamilyTreeCanvas = lazy(() =>
+  import('./FamilyTreeCanvas.tsx').then((m) => ({ default: m.FamilyTreeCanvas })),
+);
+const FamilyMemberDetailModal = lazy(() =>
+  import('./FamilyMemberDetailModal.tsx').then((m) => ({ default: m.FamilyMemberDetailModal })),
+);
+const FamilyInvitationsModal = lazy(() =>
+  import('./FamilyInvitationsModal.tsx').then((m) => ({ default: m.FamilyInvitationsModal })),
+);
+const FamilyStoriesView = lazy(() =>
+  import('./FamilyStoriesView.tsx').then((m) => ({ default: m.FamilyStoriesView })),
+);
+const FamilyGroupsView = lazy(() =>
+  import('./FamilyGroupsView.tsx').then((m) => ({ default: m.FamilyGroupsView })),
+);
+const FamilyEventsView = lazy(() =>
+  import('./FamilyEventsView.tsx').then((m) => ({ default: m.FamilyEventsView })),
+);
 import {
   familyGenderOptions,
   formatParentPairLabel,
@@ -70,8 +95,8 @@ import {
 import { describePermissionLevel, formatPermissionLabel } from '../lib/branch-sharing.ts';
 
 interface FamilyViewProps {
-  activeSubView?: 'overview' | 'tree' | 'groups' | 'invitations' | 'stories';
-  onSubViewChange?: (view: 'overview' | 'tree' | 'groups' | 'invitations' | 'stories') => void;
+  activeSubView?: 'overview' | 'tree' | 'groups' | 'invitations' | 'stories' | 'events';
+  onSubViewChange?: (view: 'overview' | 'tree' | 'groups' | 'invitations' | 'stories' | 'events') => void;
   onNavigateToPlaces?: () => void;
 }
 
@@ -121,12 +146,13 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
   onNavigateToPlaces,
 }) => {
   const { currentUser, idToken, refreshOverview, userOverview } = useAuth();
+  const { t } = useTranslation();
   const { pendingCount, hasUnreadActivity, alertsEnabled, markInvitationActivityRead, refreshInvitationNotifications } = useInvitationNotifications();
 
-  // Sub-view: 'overview' (My Family page with Family Overview) vs 'tree' (visual tree entry point)
-  const [internalSubView, setInternalSubView] = useState<'overview' | 'tree' | 'groups' | 'invitations' | 'stories'>('overview');
+  // Sub-view: 'overview' (My Family page with Family Overview) vs 'tree' / 'groups' / 'invitations' / 'stories' / 'events'
+  const [internalSubView, setInternalSubView] = useState<'overview' | 'tree' | 'groups' | 'invitations' | 'stories' | 'events'>('overview');
   const subView = activeSubView ?? internalSubView;
-  const setSubView = (view: 'overview' | 'tree' | 'groups' | 'invitations' | 'stories') => {
+  const setSubView = (view: 'overview' | 'tree' | 'groups' | 'invitations' | 'stories' | 'events') => {
     if (activeSubView === undefined) setInternalSubView(view);
     onSubViewChange?.(view);
   };
@@ -201,6 +227,26 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
   const [activePromptHint, setActivePromptHint] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+
+  const FAMILY_DRAFT_KEY = 'add-family-member';
+
+  interface AddFamilyMemberDraft {
+    firstName: string;
+    lastName: string;
+    otherNames: string;
+    gender: string;
+    isLiving: boolean;
+    birthDate: string;
+    deathDate: string;
+    originPlaceName: string;
+    originPlaceCountry: string;
+    notes: string;
+    anchorPersonNumericId: number;
+    coAnchorPersonNumericId: number;
+    relationshipType: RelationshipType;
+    relationshipConfidence: RelationshipConfidence;
+  }
 
   const normalizedAddAnchorId =
     relationshipType === 'child' && coAnchorPersonNumericId === -1 && anchorPersonNumericId > 0
@@ -266,6 +312,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     setRelationshipConfidence('confirmed');
     setActivePromptHint(null);
     setModalError(null);
+    setDraftRestored(false);
   };
 
   const openAddModalFor = (
@@ -274,14 +321,93 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     options?: { promptHint?: string; defaultLiving?: boolean; defaultGender?: string },
   ) => {
     resetAddForm();
-    setAnchorPersonNumericId(anchorId);
-    setRelationshipType(defaultRel);
-    setCoAnchorPersonNumericId(defaultRel === 'child' ? getDefaultCoParentForChild(anchorId) : 0);
-    if (options?.defaultLiving !== undefined) setIsLiving(options.defaultLiving);
-    if (options?.defaultGender) setGender(options.defaultGender);
-    if (options?.promptHint) setActivePromptHint(options.promptHint);
+    const isGenericOpen = !options?.promptHint && anchorId === 0 && defaultRel === 'parent';
+    const saved = loadFormDraft<AddFamilyMemberDraft>(currentUser?.uid, FAMILY_DRAFT_KEY);
+    if (saved?.data) {
+      const d = saved.data;
+      setFirstName(d.firstName || '');
+      setLastName(d.lastName || '');
+      setOtherNames(d.otherNames || '');
+      setGender(options?.defaultGender || d.gender || 'unspecified');
+      setIsLiving(options?.defaultLiving !== undefined ? options.defaultLiving : Boolean(d.isLiving ?? true));
+      setBirthDate(d.birthDate || '');
+      setDeathDate(d.deathDate || '');
+      setOriginPlaceName(d.originPlaceName || '');
+      setOriginPlaceCountry(d.originPlaceCountry || '');
+      setNotes(d.notes || '');
+      setRelationshipConfidence(d.relationshipConfidence || 'confirmed');
+      if (isGenericOpen) {
+        setAnchorPersonNumericId(d.anchorPersonNumericId || 0);
+        setRelationshipType(d.relationshipType || 'parent');
+        setCoAnchorPersonNumericId(d.coAnchorPersonNumericId || 0);
+      } else {
+        setAnchorPersonNumericId(anchorId);
+        setRelationshipType(defaultRel);
+        setCoAnchorPersonNumericId(defaultRel === 'child' ? getDefaultCoParentForChild(anchorId) : 0);
+      }
+      if (options?.promptHint) setActivePromptHint(options.promptHint);
+      setDraftRestored(true);
+    } else {
+      setAnchorPersonNumericId(anchorId);
+      setRelationshipType(defaultRel);
+      setCoAnchorPersonNumericId(defaultRel === 'child' ? getDefaultCoParentForChild(anchorId) : 0);
+      if (options?.defaultLiving !== undefined) setIsLiving(options.defaultLiving);
+      if (options?.defaultGender) setGender(options.defaultGender);
+      if (options?.promptHint) setActivePromptHint(options.promptHint);
+    }
     setShowAddModal(true);
   };
+
+  useEffect(() => {
+    if (!showAddModal || !currentUser?.uid) return;
+    const hasTypedContent = Boolean(
+      firstName.trim() ||
+        lastName.trim() ||
+        otherNames.trim() ||
+        birthDate.trim() ||
+        deathDate.trim() ||
+        originPlaceName.trim() ||
+        originPlaceCountry.trim() ||
+        notes.trim(),
+    );
+    if (!hasTypedContent) return;
+    const timer = window.setTimeout(() => {
+      saveFormDraft<AddFamilyMemberDraft>(currentUser.uid, FAMILY_DRAFT_KEY, {
+        firstName,
+        lastName,
+        otherNames,
+        gender,
+        isLiving,
+        birthDate,
+        deathDate,
+        originPlaceName,
+        originPlaceCountry,
+        notes,
+        anchorPersonNumericId,
+        coAnchorPersonNumericId,
+        relationshipType,
+        relationshipConfidence,
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [
+    showAddModal,
+    currentUser?.uid,
+    firstName,
+    lastName,
+    otherNames,
+    gender,
+    isLiving,
+    birthDate,
+    deathDate,
+    originPlaceName,
+    originPlaceCountry,
+    notes,
+    anchorPersonNumericId,
+    coAnchorPersonNumericId,
+    relationshipType,
+    relationshipConfidence,
+  ]);
 
   const openMemberDetail = (personId: number, editMode = false) => {
     const matched =
@@ -364,7 +490,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
       await loadFamilyData();
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: any) {
-      setSbError(err?.message || 'Failed to save shared branch change.');
+      setSbError(formatFirestoreUiError(err, 'Failed to save shared branch change.'));
     } finally {
       setSbSaving(false);
     }
@@ -401,6 +527,15 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     loadFamilyData();
   }, [currentUser?.uid]);
 
+  useEffect(() => {
+    const onSynced = () => {
+      void loadFamilyData();
+      void refreshOverview();
+    };
+    window.addEventListener(OFFLINE_SYNC_COMPLETE_EVENT, onSynced);
+    return () => window.removeEventListener(OFFLINE_SYNC_COMPLETE_EVENT, onSynced);
+  }, [currentUser?.uid]);
+
   // Keep places & stories context fresh when returning to overview or adding places elsewhere
   useEffect(() => {
     if (!currentUser?.uid || subView !== 'overview') return;
@@ -430,30 +565,49 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     setModalError(null);
     setSuccessMsg(null);
 
-    try {
-      await addFamilyMemberFs(currentUser.uid, {
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
-        otherNames: !isLiving ? otherNames.trim() || null : null,
-        gender,
-        isLiving,
-        birthDate: !isLiving ? birthDate.trim() || null : null,
-        deathDate: !isLiving ? deathDate.trim() || null : null,
-        relationshipType,
-        relationshipConfidence,
-        anchorPersonNumericId: normalizedAddAnchorId,
-        anchorRelationshipType: relationshipType,
-        coAnchorPersonNumericId: normalizedAddCoAnchorId,
-        originPlace:
-          !isLiving && (originPlaceName.trim() || originPlaceCountry.trim())
-            ? {
-                name: originPlaceName.trim(),
-                country: originPlaceCountry.trim(),
-              }
-            : undefined,
-        notes: !isLiving ? notes.trim() || null : null,
-      });
+    const payload: Parameters<typeof addFamilyMemberFs>[1] = {
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      otherNames: !isLiving ? otherNames.trim() || null : null,
+      gender,
+      isLiving,
+      birthDate: !isLiving ? birthDate.trim() || null : null,
+      deathDate: !isLiving ? deathDate.trim() || null : null,
+      relationshipType,
+      relationshipConfidence,
+      anchorPersonNumericId: normalizedAddAnchorId,
+      anchorRelationshipType: relationshipType,
+      coAnchorPersonNumericId: normalizedAddCoAnchorId,
+      originPlace:
+        !isLiving && (originPlaceName.trim() || originPlaceCountry.trim())
+          ? {
+              name: originPlaceName.trim(),
+              country: originPlaceCountry.trim(),
+            }
+          : undefined,
+      notes: !isLiving ? notes.trim() || null : null,
+    };
 
+    const fullName = `${payload.firstName} ${payload.lastName}`.trim();
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      await enqueueOfflineMutation(currentUser.uid, {
+        kind: 'add_family_member',
+        label: fullName || t('family.addRelative'),
+        data: payload,
+      });
+      clearFormDraft(currentUser.uid, FAMILY_DRAFT_KEY);
+      setShowAddModal(false);
+      resetAddForm();
+      setSuccessMsg(t('family.savedOffline', { name: fullName || t('family.addRelative') }));
+      setTimeout(() => setSuccessMsg(null), 5000);
+      setSubmitting(false);
+      return;
+    }
+
+    try {
+      await addFamilyMemberFs(currentUser.uid, payload);
+      clearFormDraft(currentUser.uid, FAMILY_DRAFT_KEY);
       await loadFamilyData();
       await refreshOverview();
       setShowAddModal(false);
@@ -461,10 +615,23 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
       setSuccessMsg('Family member connected successfully.');
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: any) {
-      console.error('Error adding family member:', err);
-      const message = err.message || 'Failed to connect family member.';
-      setModalError(message);
-      setErrorMsg(message);
+      if (isLikelyNetworkFailure(err)) {
+        await enqueueOfflineMutation(currentUser.uid, {
+          kind: 'add_family_member',
+          label: fullName || t('family.addRelative'),
+          data: payload,
+        });
+        clearFormDraft(currentUser.uid, FAMILY_DRAFT_KEY);
+        setShowAddModal(false);
+        resetAddForm();
+        setSuccessMsg(t('family.savedOffline', { name: fullName || t('family.addRelative') }));
+        setTimeout(() => setSuccessMsg(null), 5000);
+      } else {
+        console.error('Error adding family member:', err);
+        const message = formatFirestoreUiError(err, 'Failed to connect family member.');
+        setModalError(message);
+        setErrorMsg(message);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -482,7 +649,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
       setTimeout(() => setSuccessMsg(null), 3500);
     } catch (err: any) {
       console.error('Error removing connection:', err);
-      setErrorMsg(err.message || 'Failed to remove connection.');
+      setErrorMsg(formatFirestoreUiError(err, 'Failed to remove connection.'));
       setTimeout(() => setErrorMsg(null), 4000);
       throw err;
     }
@@ -1300,11 +1467,27 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
   };
 
   if (subView === 'groups') {
-    return <FamilyGroupsView />;
+    return (
+      <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">{t('app.loadingView')}</div>}>
+        <FamilyGroupsView />
+      </Suspense>
+    );
   }
 
   if (subView === 'stories') {
-    return <FamilyStoriesView members={members} />;
+    return (
+      <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">{t('app.loadingView')}</div>}>
+        <FamilyStoriesView members={members} />
+      </Suspense>
+    );
+  }
+
+  if (subView === 'events') {
+    return (
+      <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">{t('app.loadingView')}</div>}>
+        <FamilyEventsView />
+      </Suspense>
+    );
   }
 
   return (
@@ -1333,11 +1516,11 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="flex items-center justify-between gap-3 sm:block">
               <div className="space-y-0.5 sm:space-y-1 min-w-0">
-                <h1 className="text-xl font-bold tracking-tight text-[#05224C] sm:text-3xl">Family Tree</h1>
+                <h1 className="text-xl font-bold tracking-tight text-[#05224C] sm:text-3xl">{t('subnav.familyTree')}</h1>
                 <p className="hidden sm:block text-sm text-slate-500">
-                  Explore your relatives and connections across generations.
+                  {t('subnav.familyTreeHint')}.
                 </p>
-                <p className="text-xs font-medium text-slate-500">
+                <p className="text-xs font-medium text-slate-500 tabular-nums">
                   {connectionsCount} {connectionsCount === 1 ? 'connection' : 'connections'} · {generationsCount} {generationsCount === 1 ? 'generation' : 'generations'}
                 </p>
               </div>
@@ -1350,7 +1533,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   className="inline-flex min-h-10 items-center gap-1 px-3 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Add</span>
+                  <span>{t('family.addShort')}</span>
                 </button>
                 <OverflowMenu
                   label="Family tree options"
@@ -1466,7 +1649,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 className="inline-flex min-h-10 items-center space-x-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition shadow-xs"
               >
                 <Mail className="w-3.5 h-3.5 text-sky-600" />
-                <span>Invitations</span>
+                <span>{t('family.invitations')}</span>
                 <InvitationBadge pendingCount={pendingCount} showActivity={alertsEnabled && hasUnreadActivity} />
               </button>
 
@@ -1476,7 +1659,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 className="inline-flex min-h-10 items-center space-x-1.5 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
               >
                 <Plus className="w-4 h-4" />
-                <span>Add Relative</span>
+                <span>{t('family.addRelative')}</span>
               </button>
             </div>
           </div>
@@ -1535,16 +1718,25 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
               <p className="text-xs font-medium text-slate-500">Generating multi-generational family tree...</p>
             </div>
           ) : treeData && familyDisplayMode !== 'list' ? (
-            <FamilyTreeCanvas
-              tree={treeData}
-              layoutStyle={familyDisplayMode === 'lineage' ? 'hierarchy' : 'canvas'}
-              density={cardDensity}
-              onDensityChange={setCardDensity}
-              mobileSearchOpen={mobileSearchOpen}
-              onMobileSearchOpenChange={setMobileSearchOpen}
-              fitTrigger={fitTrigger}
-              onSelectNode={(node) => setSelectedNode(node)}
-            />
+            <Suspense
+              fallback={
+                <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-2 shadow-xs">
+                  <div className="w-7 h-7 rounded-full border-2 border-[#05224C] border-t-transparent animate-spin mx-auto"></div>
+                  <p className="text-xs font-medium text-slate-500">{t('app.loadingView')}</p>
+                </div>
+              }
+            >
+              <FamilyTreeCanvas
+                tree={treeData}
+                layoutStyle={familyDisplayMode === 'lineage' ? 'hierarchy' : 'canvas'}
+                density={cardDensity}
+                onDensityChange={setCardDensity}
+                mobileSearchOpen={mobileSearchOpen}
+                onMobileSearchOpenChange={setMobileSearchOpen}
+                fitTrigger={fitTrigger}
+                onSelectNode={(node) => setSelectedNode(node)}
+              />
+            </Suspense>
           ) : (
             /* List View or Fallback when in Tree Subview */
             <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-5 sm:space-y-6">
@@ -1567,16 +1759,16 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
                     <Users className="w-6 h-6" />
                   </div>
-                  <p className="text-sm font-medium text-slate-700">No family connections recorded yet</p>
+                  <p className="text-sm font-medium text-slate-700">{t('family.emptyTitle')}</p>
                   <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                    Add parents, your spouse or partner, children, or siblings to generate your visual tree.
+                    {t('family.emptyBody')}
                   </p>
                   <button
-                    onClick={() => setShowAddModal(true)}
+                    onClick={() => openAddModalFor(0, 'parent')}
                     className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-[#05224C] text-white text-xs font-semibold transition"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Connect First Person</span>
+                    <span>{t('family.emptyCta')}</span>
                   </button>
                 </div>
               ) : (
@@ -1721,12 +1913,12 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
             <div className="flex items-start justify-between gap-3 sm:block">
               <div className="space-y-0.5 sm:space-y-1 min-w-0">
                 <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
-                  My Family
+                  {t('family.title')}
                 </h1>
                 <p className="hidden sm:block text-sm text-slate-500">
-                  Your multi-generational relationships, family roots, and member connections.
+                  {t('family.subtitle')}
                 </p>
-                <p className="text-xs font-medium text-slate-500">
+                <p className="text-xs font-medium text-slate-500 tabular-nums">
                   {connectionsCount} {connectionsCount === 1 ? 'connection' : 'connections'} · {generationsCount} {generationsCount === 1 ? 'generation' : 'generations'}
                 </p>
               </div>
@@ -1739,7 +1931,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   className="inline-flex min-h-10 items-center gap-1 px-3 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Add</span>
+                  <span>{t('family.addShort')}</span>
                 </button>
                 <OverflowMenu
                   label="Family actions"
@@ -1747,25 +1939,31 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   items={[
                     {
                       id: 'open-tree',
-                      label: 'Open Family Tree',
+                      label: t('family.openTree'),
                       icon: <GitFork className="w-4 h-4" />,
                       onClick: () => setSubView('tree'),
                     },
                     {
                       id: 'open-groups',
-                      label: 'Family groups',
+                      label: t('subnav.groups'),
                       icon: <FolderHeart className="w-4 h-4" />,
                       onClick: () => setSubView('groups'),
                     },
                     {
                       id: 'open-stories',
-                      label: 'Family stories',
+                      label: t('subnav.stories'),
                       icon: <Video className="w-4 h-4" />,
                       onClick: () => setSubView('stories'),
                     },
                     {
+                      id: 'open-events',
+                      label: t('subnav.familyEvents'),
+                      icon: <CalendarDays className="w-4 h-4" />,
+                      onClick: () => setSubView('events'),
+                    },
+                    {
                       id: 'open-invitations',
-                      label: 'Invitations',
+                      label: t('family.invitations'),
                       icon: <Mail className="w-4 h-4" />,
                       badge: pendingCount > 0 ? pendingCount : null,
                       dividerBefore: true,
@@ -1784,7 +1982,15 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 className="inline-flex min-h-10 items-center space-x-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
               >
                 <GitFork className="h-3.5 w-3.5 text-sky-700" />
-                <span>View Family Tree</span>
+                <span>{t('family.viewTree')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubView('events')}
+                className="inline-flex min-h-10 items-center space-x-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
+              >
+                <CalendarDays className="h-3.5 w-3.5 text-sky-700" />
+                <span>{t('subnav.familyEventsShort')}</span>
               </button>
               <button
                 type="button"
@@ -1792,7 +1998,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 className="inline-flex min-h-10 items-center space-x-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition shadow-xs"
               >
                 <Mail className="w-3.5 h-3.5 text-sky-600" />
-                <span>Invitations</span>
+                <span>{t('family.invitations')}</span>
                 <InvitationBadge pendingCount={pendingCount} showActivity={alertsEnabled && hasUnreadActivity} />
               </button>
 
@@ -1802,7 +2008,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 className="inline-flex min-h-10 items-center space-x-1.5 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
               >
                 <Plus className="w-4 h-4" />
-                <span>Add Relative</span>
+                <span>{t('family.addRelative')}</span>
               </button>
             </div>
           </div>
@@ -1877,16 +2083,16 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-5 sm:space-y-6">
             <div className="flex flex-col gap-2.5 lg:flex-row lg:items-end lg:justify-between">
               <div>
-                <h2 className="text-base font-bold text-slate-900">Family Connections</h2>
+                <h2 className="text-base font-bold text-slate-900">{t('family.connectionsHeading')}</h2>
                 <p className="hidden sm:block text-xs text-slate-500">
-                  Recorded parents, spouse/partner, children, siblings, and extended relatives.
+                  {t('family.connectionsSubheading')}
                 </p>
               </div>
               <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-start">
                 <label className="flex-1 sm:flex-initial sm:min-w-64">
-                  <span className="sr-only sm:not-sr-only sm:mb-1 sm:block sm:text-xs sm:font-semibold sm:text-slate-600">Family view</span>
+                  <span className="sr-only sm:not-sr-only sm:mb-1 sm:block sm:text-xs sm:font-semibold sm:text-slate-600">{t('family.viewSelectLabel')}</span>
                   <select
-                    aria-label="Family view"
+                    aria-label={t('family.viewSelectLabel')}
                     value={familyOverviewView}
                     onChange={(event) => setFamilyOverviewView(event.target.value as FamilyOverviewView)}
                     className="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-[#05224C]"
@@ -1896,7 +2102,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                     ))}
                   </select>
                 </label>
-                <span aria-live="polite" className="shrink-0 text-xs font-medium text-slate-500 sm:self-end sm:pb-2.5">
+                <span aria-live="polite" className="shrink-0 text-xs font-medium text-slate-500 sm:self-end sm:pb-2.5 tabular-nums">
                   {familyOverviewView === 'all'
                     ? `${connectionsCount} ${connectionsCount === 1 ? 'connection' : 'connections'}`
                     : `${visibleOverviewMembers.length} of ${connectionsCount}`}
@@ -1907,23 +2113,23 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
             {loading ? (
               <div className="py-12 text-center space-y-3">
                 <div className="w-8 h-8 rounded-full border-2 border-[#05224C] border-t-transparent animate-spin mx-auto"></div>
-                <p className="text-xs font-medium text-slate-500">Loading family connections...</p>
+                <p className="text-xs font-medium text-slate-500">{t('family.loading')}</p>
               </div>
             ) : members.length === 0 ? (
               <div className="py-12 text-center space-y-3">
                 <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
                   <Users className="w-6 h-6" />
                 </div>
-                <p className="text-sm font-medium text-slate-700">No family connections recorded yet</p>
+                <p className="text-sm font-medium text-slate-700">{t('family.emptyTitle')}</p>
                 <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                  Add parents, your spouse or partner, children, or siblings to map your family roots.
+                  {t('family.emptyBody')}
                 </p>
                 <button
-                  onClick={() => setShowAddModal(true)}
+                  onClick={() => openAddModalFor(0, 'parent')}
                   className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-[#05224C] text-white text-xs font-semibold transition"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Connect First Person</span>
+                  <span>{t('family.emptyCta')}</span>
                 </button>
               </div>
             ) : visibleOverviewMembers.length === 0 ? (
@@ -2171,49 +2377,55 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
 
       {/* Family Member Detail Drawer / Modal */}
       {selectedNode && (
-        <FamilyMemberDetailModal
-          key={selectedNode.personId}
-          node={selectedNode}
-          initialEditOpen={selectedNodeEditMode}
-          onClose={() => {
-            setSelectedNode(null);
-            setSelectedNodeEditMode(false);
-          }}
-          idToken={idToken}
-          existingMembers={members}
-          onAddRelativeFor={(anchorId, relType) => openAddModalFor(anchorId, relType || 'parent')}
-          onSelectPerson={(personId) => openMemberDetail(personId)}
-          onUpdated={async () => {
-            const nextTree = await loadFamilyData();
-            if (nextTree) {
-              setSelectedNode((prev) =>
-                prev ? nextTree.nodes.find((n) => n.personId === prev.personId) || prev : null,
-              );
-            }
-            await refreshOverview();
-            await refreshInvitationNotifications();
-          }}
-          onRemove={handleRemove}
-        />
+        <Suspense fallback={null}>
+          <FamilyMemberDetailModal
+            key={selectedNode.personId}
+            node={selectedNode}
+            initialEditOpen={selectedNodeEditMode}
+            onClose={() => {
+              setSelectedNode(null);
+              setSelectedNodeEditMode(false);
+            }}
+            idToken={idToken}
+            existingMembers={members}
+            onAddRelativeFor={(anchorId, relType) => openAddModalFor(anchorId, relType || 'parent')}
+            onSelectPerson={(personId) => openMemberDetail(personId)}
+            onUpdated={async () => {
+              const nextTree = await loadFamilyData();
+              if (nextTree) {
+                setSelectedNode((prev) =>
+                  prev ? nextTree.nodes.find((n) => n.personId === prev.personId) || prev : null,
+                );
+              }
+              await refreshOverview();
+              await refreshInvitationNotifications();
+            }}
+            onRemove={handleRemove}
+          />
+        </Suspense>
       )}
 
       {/* Invitations Hub Modal */}
-      <FamilyInvitationsModal
-        isOpen={showInvitationsModal || subView === 'invitations'}
-        embedded={subView === 'invitations'}
-        existingMembers={members}
-        onOpened={markInvitationActivityRead}
-        onClose={() => {
-          setShowInvitationsModal(false);
-          if (subView === 'invitations') setSubView('overview');
-        }}
-        idToken={idToken}
-        onSuccess={async () => {
-          await loadFamilyData();
-          await refreshOverview();
-          await refreshInvitationNotifications();
-        }}
-      />
+      {(showInvitationsModal || subView === 'invitations') && (
+        <Suspense fallback={null}>
+          <FamilyInvitationsModal
+            isOpen={showInvitationsModal || subView === 'invitations'}
+            embedded={subView === 'invitations'}
+            existingMembers={members}
+            onOpened={markInvitationActivityRead}
+            onClose={() => {
+              setShowInvitationsModal(false);
+              if (subView === 'invitations') setSubView('overview');
+            }}
+            idToken={idToken}
+            onSuccess={async () => {
+              await loadFamilyData();
+              await refreshOverview();
+              await refreshInvitationNotifications();
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Shared Branch Member Add / Edit Modal */}
       {sharedBranchModal && (
@@ -2411,8 +2623,8 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
           <div className="max-w-lg w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
             <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between shrink-0">
               <div>
-                <h3 className="font-bold text-base">Add Family Connection</h3>
-                <p className="text-xs text-sky-200">Connect a living or deceased relative to your GeoSmart tree</p>
+                <h3 className="font-bold text-base">{t('family.addModalTitle')}</h3>
+                <p className="text-xs text-sky-200">{t('family.addModalSubtitle')}</p>
               </div>
               <button
                 type="button"
@@ -2420,14 +2632,30 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   setShowAddModal(false);
                   resetAddForm();
                 }}
-                aria-label="Close add connection dialog"
-                className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 text-lg font-bold transition"
+                aria-label={t('common.close')}
+                className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 text-lg font-bold transition"
               >
                 ✕
               </button>
             </div>
 
             <form onSubmit={handleAddMember} className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+              {draftRestored && (
+                <div role="status" className="flex items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+                  <span>{t('connectivity.draftRestored')}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentUser?.uid) clearFormDraft(currentUser.uid, FAMILY_DRAFT_KEY);
+                      resetAddForm();
+                    }}
+                    className="shrink-0 font-semibold text-[#05224C] underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+
               {activePromptHint && (
                 <div className="rounded-xl border border-sky-200 bg-sky-50/80 p-3 flex items-start gap-2.5 text-xs text-[#05224C]">
                   <Compass className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
@@ -2437,7 +2665,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
 
               <div>
                 <span className="mb-1.5 block text-xs font-semibold uppercase text-slate-700">
-                  Relative Status *
+                  {t('family.statusLabel')} *
                 </span>
                 <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-100 p-1">
                   <button
@@ -2450,7 +2678,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Living Relative
+                    {t('family.statusLiving')}
                   </button>
                   <button
                     type="button"
@@ -2462,14 +2690,14 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Deceased (In Memory)
+                    {t('family.statusDeceased')}
                   </button>
                 </div>
               </div>
 
               <div>
                 <span className="mb-1.5 block text-xs font-semibold uppercase text-slate-700">
-                  Relationship Confirmation
+                  {t('family.confidenceLabel')}
                 </span>
                 <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-100 p-1">
                   <button
@@ -2482,7 +2710,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Confirmed
+                    {t('family.confirmed')}
                   </button>
                   <button
                     type="button"
@@ -2494,18 +2722,18 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Unconfirmed
+                    {t('family.unconfirmed')}
                   </button>
                 </div>
                 <p className="mt-1 text-[11px] text-slate-500">
-                  Mark as Unconfirmed if you still want to verify this link or detail with family later.
+                  {t('family.confidenceHint')}
                 </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    First Name *
+                    {t('family.firstName')} *
                   </label>
                   <input
                     type="text"
@@ -2519,7 +2747,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Last Name *
+                    {t('family.lastName')} *
                   </label>
                   <input
                     type="text"
@@ -2823,14 +3051,14 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   }}
                   className="min-h-11 px-4 py-2 text-sm text-slate-600 hover:text-slate-900 font-medium"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={submitting || addValidation.errors.length > 0}
                   className="min-h-11 px-5 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold transition disabled:opacity-50"
                 >
-                  {submitting ? 'Saving...' : 'Add Connection'}
+                  {submitting ? t('common.saving') : t('family.addConnectionBtn')}
                 </button>
               </div>
             </form>
@@ -2846,9 +3074,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
               <Trash2 className="w-6 h-6" />
             </div>
             <div className="text-center space-y-1.5">
-              <h3 className="font-bold text-slate-900 text-base">Disconnect Family Member?</h3>
+              <h3 className="font-bold text-slate-900 text-base">{t('family.disconnectTitle')}</h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Are you sure you want to disconnect <span className="font-semibold text-slate-800">{disconnectTarget.name}</span> from your family tree? This will remove their node and relationship link.
+                {t('family.disconnectBody', { name: disconnectTarget.name })}
               </p>
             </div>
             <div className="flex gap-2 pt-2">
@@ -2856,9 +3084,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 type="button"
                 disabled={disconnecting}
                 onClick={() => setDisconnectTarget(null)}
-                className="flex-1 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+                className="flex-1 min-h-11 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -2874,9 +3102,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                     setDisconnecting(false);
                   }
                 }}
-                className="flex-1 px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl transition disabled:opacity-50"
+                className="flex-1 min-h-11 px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl transition disabled:opacity-50"
               >
-                {disconnecting ? 'Disconnecting...' : 'Disconnect'}
+                {disconnecting ? t('common.disconnecting') : t('common.disconnect')}
               </button>
             </div>
           </div>

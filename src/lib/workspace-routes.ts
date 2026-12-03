@@ -1,5 +1,5 @@
 export type WorkspaceSection = 'overview' | 'profile' | 'family' | 'community' | 'place';
-export type FamilySubView = 'overview' | 'tree' | 'groups' | 'invitations' | 'stories';
+export type FamilySubView = 'overview' | 'tree' | 'groups' | 'invitations' | 'stories' | 'events';
 
 export interface WorkspaceRoute {
   section: WorkspaceSection;
@@ -23,6 +23,7 @@ export const getWorkspacePath = (section: WorkspaceSection, familyView: FamilySu
   if (section === 'family' && familyView === 'groups') return '/family/groups';
   if (section === 'family' && familyView === 'invitations') return '/family/invitations';
   if (section === 'family' && familyView === 'stories') return '/family/stories';
+  if (section === 'family' && familyView === 'events') return '/family/events';
   return `/${section}`;
 };
 
@@ -41,7 +42,9 @@ export const getWorkspaceRoute = (pathname: string): WorkspaceRoute => {
             ? 'invitations'
             : section === 'family' && parts[1] === 'stories'
               ? 'stories'
-              : 'overview',
+              : section === 'family' && parts[1] === 'events'
+                ? 'events'
+                : 'overview',
     };
   }
 

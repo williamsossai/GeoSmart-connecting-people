@@ -1,4 +1,4 @@
-const CACHE_NAME = 'geosmart-shell-v1';
+const CACHE_NAME = 'geosmart-shell-v2';
 const SHELL_PATH = '/index.html';
 
 self.addEventListener('install', (event) => {
@@ -57,6 +57,23 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (!['script', 'style', 'font', 'image'].includes(request.destination)) return;
+  if (request.destination === 'script' || request.destination === 'style') {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      try {
+        const response = await fetch(request);
+        if (response.ok && response.type === 'basic') {
+          await cache.put(request, response.clone());
+        }
+        return response;
+      } catch {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        throw new Error('Offline and asset not cached.');
+      }
+    })());
+    return;
+  }
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(request);

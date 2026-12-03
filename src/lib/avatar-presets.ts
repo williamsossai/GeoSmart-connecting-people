@@ -208,7 +208,7 @@ export function normalizeAvatarStyle(raw?: Partial<AvatarStyle> | null): AvatarS
 export function isValidAvatarUrlString(url: string | null | undefined): boolean {
   if (!url) return true;
   if (url.length > 500) return false;
-  if (url.startsWith('https://')) return true;
+  if (url.startsWith('https://')) return !/[\r\n]/.test(url);
   return /^\/api\/profile\/avatar\/[a-zA-Z0-9_-]{1,128}(\?v=[0-9]+)?$/.test(url);
 }
 

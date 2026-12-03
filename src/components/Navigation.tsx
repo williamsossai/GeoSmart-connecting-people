@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
+import { LanguageSelector } from './LanguageSelector.tsx';
+import { useTranslation } from '../i18n/LanguageContext.tsx';
 
 interface NavigationProps {
   onNavigate: (tab: 'home' | 'profile') => void;
@@ -20,6 +22,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   onOpenSettings,
 }) => {
   const { currentUser, userOverview, signOut } = useAuth();
+  const { t } = useTranslation();
 
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
@@ -65,11 +68,6 @@ export const Navigation: React.FC<NavigationProps> = ({
   const displayName = userOverview?.user.displayName || (firstName ? `${firstName} ${lastName}`.trim() : currentUser?.email?.split('@')[0] || 'Profile');
   const userEmail = userOverview?.user.email || currentUser?.email || '';
 
-  // Avatar initials
-  const initials = firstName && lastName
-    ? `${firstName.charAt(0)}${lastName.charAt(0)}`.toUpperCase()
-    : displayName.substring(0, 2).toUpperCase();
-
   const handleConfirmLogout = async () => {
     setLoggingOut(true);
     try {
@@ -88,16 +86,16 @@ export const Navigation: React.FC<NavigationProps> = ({
           <div className="flex items-center space-x-6">
             <button
               onClick={() => onNavigate('home')}
-              aria-label="GeoSmart overview"
+              aria-label={t('nav.overviewAria')}
               className="group flex items-center space-x-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-300"
             >
               <div className="w-8 h-8 rounded bg-white/10 flex items-center justify-center text-sky-300 font-bold tracking-wider group-hover:bg-white/20 transition">
                 GS
               </div>
               <div>
-                <span className="text-lg sm:text-xl font-bold tracking-tight text-white">GeoSmart</span>
+                <span className="text-lg sm:text-xl font-bold tracking-tight text-white">{t('app.name')}</span>
                 <span className="hidden sm:inline-block ml-2 text-xs text-sky-200 font-medium px-2 py-0.5 rounded bg-white/15">
-                  Relationship Foundation
+                  {t('app.tagline')}
                 </span>
               </div>
             </button>
@@ -111,7 +109,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                 <button
                   onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
                   aria-expanded={isProfileMenuOpen}
-                  aria-label="User Profile and Account Menu"
+                  aria-label={t('nav.accountMenuAria')}
                   className={`flex items-center space-x-2 py-1.5 px-2 sm:px-3 rounded-xl border transition min-h-10 ${
                     isProfileMenuOpen
                       ? 'bg-white/20 border-white/30 text-white shadow-inner'
@@ -170,7 +168,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                           }}
                           className="text-[11px] font-semibold text-sky-700 hover:text-sky-900 mt-1 inline-block"
                         >
-                          View Profile →
+                          {t('nav.viewProfile')}
                         </button>
                       </div>
                     </div>
@@ -185,7 +183,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                         className="w-full min-h-10 px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 flex items-center space-x-2.5 transition"
                       >
                         <Edit3 className="w-4 h-4 text-slate-500" />
-                        <span>Edit Profile</span>
+                        <span>{t('nav.editProfile')}</span>
                       </button>
 
                       <button
@@ -196,8 +194,15 @@ export const Navigation: React.FC<NavigationProps> = ({
                         className="w-full min-h-10 px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 flex items-center space-x-2.5 transition"
                       >
                         <Settings className="w-4 h-4 text-slate-500" />
-                        <span>Settings</span>
+                        <span>{t('nav.privacySettings')}</span>
                       </button>
+                    </div>
+
+                    <div className="border-t border-slate-100 my-1" />
+
+                    {/* Quick App Language Selector */}
+                    <div className="px-4 py-2">
+                      <LanguageSelector variant="compact" className="w-full justify-between" />
                     </div>
 
                     <div className="border-t border-slate-100 my-1" />
@@ -212,7 +217,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                         className="w-full min-h-10 px-4 py-2 text-left text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 flex items-center space-x-2.5 transition"
                       >
                         <LogOut className="w-4 h-4 text-slate-500" />
-                        <span>Log Out</span>
+                        <span>{t('nav.logOut')}</span>
                       </button>
                     </div>
                   </div>
@@ -244,10 +249,10 @@ export const Navigation: React.FC<NavigationProps> = ({
             </div>
             <div className="space-y-1.5 text-center">
               <h2 id="logout-confirm-title" className="text-base font-bold text-slate-900">
-                Log out of GeoSmart?
+                {t('nav.logoutConfirmTitle')}
               </h2>
               <p className="text-xs leading-relaxed text-slate-600">
-                Are you sure you want to log out? You can sign back in anytime to view your family tree and connections.
+                {t('nav.logoutConfirmBody')}
               </p>
             </div>
             <div className="flex gap-2 pt-1">
@@ -257,7 +262,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                 onClick={() => setShowLogoutConfirm(false)}
                 className="flex-1 min-h-10 rounded-xl bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 transition disabled:opacity-50"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -265,7 +270,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                 onClick={() => void handleConfirmLogout()}
                 className="flex-1 min-h-10 rounded-xl bg-[#05224C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#07306b] transition disabled:opacity-50"
               >
-                {loggingOut ? 'Logging out…' : 'Log Out'}
+                {loggingOut ? t('nav.loggingOut') : t('nav.logOut')}
               </button>
             </div>
           </div>

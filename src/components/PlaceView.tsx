@@ -20,22 +20,47 @@ import {
   removePlaceConnectionFs,
   updatePlaceConnectionFs,
 } from '../lib/firestore-repo.ts';
+import {
+  clearFormDraft,
+  enqueueOfflineMutation,
+  isLikelyNetworkFailure,
+  loadFormDraft,
+  OFFLINE_SYNC_COMPLETE_EVENT,
+  saveFormDraft,
+} from '../lib/offline-sync.ts';
+import { useTranslation } from '../i18n/LanguageContext.tsx';
 
 interface LocationCountryOption { id: number; code: string; name: string }
 interface LocationRegionOption { id: number; code: string; name: string }
 interface LocationDistrictOption { id: number; name: string; stateName: string; regionId: number }
 interface LocationPlaceOption { id: number; name: string; country: string; stateRegion: string | null }
 
+interface PlaceDraftData {
+  name: string;
+  country: string;
+  stateRegion: string;
+  districtLga: string;
+  villageLocality: string;
+  connectionType: PlaceConnectionType;
+  humanLabel: string;
+  isCurrent: boolean;
+  notes: string;
+  visibility: VisibilitySetting;
+}
+
+const PLACE_DRAFT_KEY = 'add-place';
 const locationSelectClass = 'w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#05224C] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500';
 
 export const PlaceView: React.FC = () => {
   const { currentUser, refreshOverview } = useAuth();
+  const { t } = useTranslation();
   const [places, setPlaces] = useState<PlaceWithConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingPlace, setEditingPlace] = useState<PlaceWithConnection | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
 
   // In-app Disconnect Confirmation Modal
   const [disconnectTarget, setDisconnectTarget] = useState<{ id: number; name: string } | null>(null);
@@ -89,7 +114,62 @@ export const PlaceView: React.FC = () => {
   }, [currentUser?.uid]);
 
   useEffect(() => {
+    const onSyncComplete = () => {
+      void fetchPlaces();
+      void refreshOverview();
+    };
+    window.addEventListener(OFFLINE_SYNC_COMPLETE_EVENT, onSyncComplete);
+    return () => window.removeEventListener(OFFLINE_SYNC_COMPLETE_EVENT, onSyncComplete);
+  }, [currentUser?.uid]);
+
+  // Auto-save add-place draft locally while typing
+  useEffect(() => {
+    if (!showAddModal || editingPlace || !currentUser?.uid) return;
+    const hasContent =
+      Boolean(name.trim() || country.trim() || stateRegion.trim() || districtLga.trim() || villageLocality.trim() || humanLabel.trim() || notes.trim());
+    if (!hasContent) return;
+    const timer = window.setTimeout(() => {
+      saveFormDraft<PlaceDraftData>(currentUser.uid, PLACE_DRAFT_KEY, {
+        name,
+        country,
+        stateRegion,
+        districtLga,
+        villageLocality,
+        connectionType,
+        humanLabel,
+        isCurrent,
+        notes,
+        visibility,
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [
+    showAddModal,
+    editingPlace,
+    currentUser?.uid,
+    name,
+    country,
+    stateRegion,
+    districtLga,
+    villageLocality,
+    connectionType,
+    humanLabel,
+    isCurrent,
+    notes,
+    visibility,
+  ]);
+
+  useEffect(() => {
     if (!showAddModal) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setCountriesLoading(false);
+      setCountryManual(true);
+      setRegionManual(true);
+      setDistrictManual(true);
+      setLocalityManual(true);
+      setLocationError(null);
+      return;
+    }
     let cancelled = false;
     setCountriesLoading(true);
     fetch('/api/locations/countries')
@@ -98,7 +178,14 @@ export const PlaceView: React.FC = () => {
         return res.json() as Promise<LocationCountryOption[]>;
       })
       .then((data) => { if (!cancelled) setLocationCountries(data); })
-      .catch((error) => { if (!cancelled) setLocationError(error.message || 'Could not load the country list.'); })
+      .catch(() => {
+        if (!cancelled) {
+          setCountryManual(true);
+          setRegionManual(true);
+          setDistrictManual(true);
+          setLocalityManual(true);
+        }
+      })
       .finally(() => { if (!cancelled) setCountriesLoading(false); });
     return () => { cancelled = true; };
   }, [showAddModal]);
@@ -207,6 +294,27 @@ export const PlaceView: React.FC = () => {
     }
   }, [showAddModal, editingPlace, villageLocality, placesLoading, selectedLocalityId, localityManual, locationPlaces]);
 
+  const resetPlaceFields = () => {
+    setName('');
+    setCountry('');
+    setStateRegion('');
+    setLocationCountryCode('');
+    setLocationRegionId('');
+    setDistrictLga('');
+    setTownCity('');
+    setVillageLocality('');
+    setSelectedLocalityId('');
+    setCountryManual(false);
+    setRegionManual(false);
+    setDistrictManual(false);
+    setLocalityManual(false);
+    setConnectionType('residence');
+    setHumanLabel('');
+    setNotes('');
+    setIsCurrent(false);
+    setVisibility('private');
+  };
+
   const handleAddPlace = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser?.uid) return;
@@ -214,53 +322,77 @@ export const PlaceView: React.FC = () => {
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    try {
-      const payload = {
-        name: name.trim(),
-        country: country.trim(),
-        stateRegion: stateRegion.trim() || undefined,
-        districtLga: districtLga.trim() || undefined,
-        townCity: townCity.trim() || undefined,
-        villageLocality: villageLocality.trim() || undefined,
-        placeType: 'geographic_place',
-        connectionType,
-        humanLabel: humanLabel.trim() || undefined,
-        isCurrent,
-        notes: notes.trim() || undefined,
-        visibility,
-      };
+    const payload = {
+      name: name.trim(),
+      country: country.trim(),
+      stateRegion: stateRegion.trim() || undefined,
+      districtLga: districtLga.trim() || undefined,
+      townCity: townCity.trim() || undefined,
+      villageLocality: villageLocality.trim() || undefined,
+      placeType: 'geographic_place',
+      connectionType,
+      humanLabel: humanLabel.trim() || undefined,
+      isCurrent,
+      notes: notes.trim() || undefined,
+      visibility,
+    };
 
+    if (!editingPlace && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      try {
+        await enqueueOfflineMutation(currentUser.uid, {
+          kind: 'add_place',
+          label: payload.name,
+          data: payload,
+        });
+        clearFormDraft(currentUser.uid, PLACE_DRAFT_KEY);
+        setShowAddModal(false);
+        setEditingPlace(null);
+        setDraftRestored(false);
+        resetPlaceFields();
+        setSuccessMsg(t('place.savedOffline', { name: payload.name }));
+        setTimeout(() => setSuccessMsg(null), 5000);
+      } catch (queueErr: any) {
+        setErrorMsg(queueErr?.message || 'Could not save place offline.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    try {
       if (editingPlace) {
         await updatePlaceConnectionFs(currentUser.uid, editingPlace.connectionId, payload);
       } else {
         await addPlaceConnectionFs(currentUser.uid, payload);
+        clearFormDraft(currentUser.uid, PLACE_DRAFT_KEY);
       }
 
       await fetchPlaces();
       await refreshOverview();
       setShowAddModal(false);
       setEditingPlace(null);
-      setName('');
-      setCountry('');
-      setStateRegion('');
-      setLocationCountryCode('');
-      setLocationRegionId('');
-      setDistrictLga('');
-      setTownCity('');
-      setVillageLocality('');
-      setSelectedLocalityId('');
-      setCountryManual(false);
-      setRegionManual(false);
-      setDistrictManual(false);
-      setLocalityManual(false);
-      setHumanLabel('');
-      setNotes('');
-      setIsCurrent(false);
-      setSuccessMsg(editingPlace ? 'Place updated successfully.' : 'Place connection added.');
+      setDraftRestored(false);
+      resetPlaceFields();
+      setSuccessMsg(editingPlace ? 'Place updated.' : 'Place connected.');
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: any) {
       console.error('Error saving place:', err);
-      setErrorMsg(err.message || `Failed to ${editingPlace ? 'update' : 'add'} place.`);
+      if (!editingPlace && isLikelyNetworkFailure(err)) {
+        await enqueueOfflineMutation(currentUser.uid, {
+          kind: 'add_place',
+          label: payload.name,
+          data: payload,
+        });
+        clearFormDraft(currentUser.uid, PLACE_DRAFT_KEY);
+        setShowAddModal(false);
+        setEditingPlace(null);
+        setDraftRestored(false);
+        resetPlaceFields();
+        setSuccessMsg(t('place.savedOffline', { name: payload.name }));
+        setTimeout(() => setSuccessMsg(null), 5000);
+      } else {
+        setErrorMsg(err.message || `Failed to ${editingPlace ? 'update' : 'add'} place.`);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -288,26 +420,31 @@ export const PlaceView: React.FC = () => {
 
   const openAddPlace = () => {
     setEditingPlace(null);
-    setName('');
-    setCountry('');
-    setStateRegion('');
-    setDistrictLga('');
-    setTownCity('');
-    setVillageLocality('');
-    setLocationCountryCode('');
-    setLocationRegionId('');
-    setSelectedLocalityId('');
-    setCountryManual(false);
-    setRegionManual(false);
-    setDistrictManual(false);
-    setLocalityManual(false);
-    setConnectionType('residence');
-    setHumanLabel('');
-    setIsCurrent(false);
-    setNotes('');
-    setVisibility('private');
+    resetPlaceFields();
     setLocationError(null);
     setErrorMsg(null);
+    setDraftRestored(false);
+
+    if (currentUser?.uid) {
+      const saved = loadFormDraft<PlaceDraftData>(currentUser.uid, PLACE_DRAFT_KEY);
+      if (saved?.data) {
+        setName(saved.data.name || '');
+        setCountry(saved.data.country || '');
+        setStateRegion(saved.data.stateRegion || '');
+        setDistrictLga(saved.data.districtLga || '');
+        setVillageLocality(saved.data.villageLocality || '');
+        setConnectionType(saved.data.connectionType || 'residence');
+        setHumanLabel(saved.data.humanLabel || '');
+        setIsCurrent(Boolean(saved.data.isCurrent));
+        setNotes(saved.data.notes || '');
+        setVisibility(saved.data.visibility || 'private');
+        if (saved.data.country) setCountryManual(true);
+        if (saved.data.stateRegion) setRegionManual(true);
+        if (saved.data.districtLga) setDistrictManual(true);
+        if (saved.data.villageLocality) setLocalityManual(true);
+        setDraftRestored(true);
+      }
+    }
     setShowAddModal(true);
   };
 
@@ -360,20 +497,20 @@ export const PlaceView: React.FC = () => {
       <div className="flex items-start justify-between gap-3 sm:items-center">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
-            My Place
+            {t('place.title')}
           </h1>
           <p className="hidden sm:block text-sm text-slate-500 mt-1">
-            What places connect to my story? Cities, ancestral homelands, and geographic roots.
+            {t('place.subtitle')}
           </p>
         </div>
 
         <button
           onClick={openAddPlace}
-          className="inline-flex min-h-10 shrink-0 items-center space-x-1.5 px-3 sm:px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs sm:text-sm font-medium transition shadow-xs"
+          className="inline-flex min-h-10 shrink-0 items-center space-x-1.5 px-3 sm:px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs sm:text-sm font-medium transition shadow-xs whitespace-nowrap"
         >
           <Plus className="w-4 h-4" />
-          <span className="sm:hidden">Add Place</span>
-          <span className="hidden sm:inline">Connect a Place</span>
+          <span className="sm:hidden">{t('place.addShort')}</span>
+          <span className="hidden sm:inline">{t('place.addFull')}</span>
         </button>
       </div>
 
@@ -394,29 +531,29 @@ export const PlaceView: React.FC = () => {
       {/* Main Content */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-6 sm:space-y-8">
         <div>
-          <h2 className="text-base font-bold text-slate-900">Your Geographic Story</h2>
+          <h2 className="text-base font-bold text-slate-900">{t('place.cardHeading')}</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Organized simply into where you live, where you are from, your family ancestral land, and other places.
+            {t('place.cardSubheading')}
           </p>
         </div>
 
         {loading ? (
-          <div className="py-12 text-center text-slate-400 text-sm">Loading connected places...</div>
+          <div className="py-12 text-center text-slate-400 text-sm">{t('place.loading')}</div>
         ) : places.length === 0 ? (
           <div className="py-12 text-center space-y-3">
             <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
               <MapPin className="w-6 h-6" />
             </div>
-            <p className="text-sm font-medium text-slate-700">No places connected yet</p>
+            <p className="text-sm font-medium text-slate-700">{t('place.emptyTitle')}</p>
             <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              Add where you currently reside, your hometown, or ancestral lands to build your map of belonging.
+              {t('place.emptyBody')}
             </p>
             <button
               onClick={openAddPlace}
-              className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#05224C] text-xs font-semibold transition"
+              className="inline-flex min-h-10 items-center space-x-2 px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#05224C] text-xs font-semibold transition"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Connect First Place</span>
+              <span>{t('place.emptyCta')}</span>
             </button>
           </div>
         ) : (
@@ -426,11 +563,11 @@ export const PlaceView: React.FC = () => {
               <div className="flex items-center space-x-2">
                 <Home className="w-4 h-4 text-sky-700" />
                 <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
-                  Where I Live
+                  {t('place.sectionLive')}
                 </h3>
               </div>
               {livingPlaces.length === 0 ? (
-                <p className="text-xs text-slate-400 italic pl-6">No current residence specified.</p>
+                <p className="text-xs text-slate-400 italic pl-6">{t('place.sectionLiveEmpty')}</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {livingPlaces.map((p) => (
@@ -445,11 +582,11 @@ export const PlaceView: React.FC = () => {
               <div className="flex items-center space-x-2">
                 <Globe className="w-4 h-4 text-emerald-700" />
                 <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
-                  Where I'm From
+                  {t('place.sectionOrigin')}
                 </h3>
               </div>
               {originPlaces.length === 0 ? (
-                <p className="text-xs text-slate-400 italic pl-6">No origin place specified.</p>
+                <p className="text-xs text-slate-400 italic pl-6">{t('place.sectionOriginEmpty')}</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {originPlaces.map((p) => (
@@ -464,11 +601,11 @@ export const PlaceView: React.FC = () => {
               <div className="flex items-center space-x-2">
                 <Landmark className="w-4 h-4 text-amber-700" />
                 <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
-                  My Family / Ancestral Place
+                  {t('place.sectionAncestral')}
                 </h3>
               </div>
               {ancestralPlaces.length === 0 ? (
-                <p className="text-xs text-slate-400 italic pl-6">No ancestral place recorded.</p>
+                <p className="text-xs text-slate-400 italic pl-6">{t('place.sectionAncestralEmpty')}</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {ancestralPlaces.map((p) => (
@@ -484,7 +621,7 @@ export const PlaceView: React.FC = () => {
                 <div className="flex items-center space-x-2">
                   <Compass className="w-4 h-4 text-purple-700" />
                   <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
-                    Other Connected Places
+                    {t('place.sectionOther')}
                   </h3>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
@@ -504,23 +641,44 @@ export const PlaceView: React.FC = () => {
           <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
             <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between shrink-0">
               <h3 className="font-bold text-base">
-                {editingPlace ? 'Edit Place' : 'Connect a Place'}
+                {editingPlace ? t('place.modalEditTitle') : t('place.modalAddTitle')}
               </h3>
               <button
                 type="button"
-                aria-label="Close place dialog"
+                aria-label={t('common.close')}
                 onClick={() => {
                   setShowAddModal(false);
                   setEditingPlace(null);
                   setErrorMsg(null);
                 }}
-                className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 text-lg font-bold transition"
+                className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 text-lg font-bold transition"
               >
                 ✕
               </button>
             </div>
 
             <form onSubmit={handleAddPlace} className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+              {draftRestored && !editingPlace && (
+                <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+                  <span>{t('connectivity.draftRestored')}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentUser?.uid) clearFormDraft(currentUser.uid, PLACE_DRAFT_KEY);
+                      resetPlaceFields();
+                      setDraftRestored(false);
+                    }}
+                    className="shrink-0 font-semibold text-[#05224C] underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+              {typeof navigator !== 'undefined' && navigator.onLine === false && !editingPlace && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+                  {t('place.offlineListHint')}
+                </p>
+              )}
               {errorMsg && (
                 <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -529,14 +687,14 @@ export const PlaceView: React.FC = () => {
               )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Place Name / City / Locality
+                  {t('place.nameLabel')}
                 </label>
                 <input
                   type="text"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Asaba, London, or Kumasi"
+                  placeholder={t('place.namePlaceholder')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
                 />
               </div>
@@ -544,7 +702,7 @@ export const PlaceView: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Country
+                    {t('place.countryLabel')}
                   </label>
                   <select
                     required={!countryManual && !country.trim()}
@@ -566,10 +724,10 @@ export const PlaceView: React.FC = () => {
                     }}
                     className={locationSelectClass}
                   >
-                    <option value="">{countriesLoading ? 'Loading countries…' : 'Select a country'}</option>
+                    <option value="">{countriesLoading ? t('common.loading') : locationCountries.length ? 'Select a country' : 'Type country below'}</option>
                     {locationCountries.map((option) => <option key={option.id} value={option.code}>{option.name}</option>)}
                   </select>
-                  {countryManual && (
+                  {(countryManual || (!countriesLoading && locationCountries.length === 0)) && (
                     <input
                       type="text"
                       required
@@ -583,7 +741,7 @@ export const PlaceView: React.FC = () => {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    State / Region
+                    {t('place.regionLabel')}
                   </label>
                   <select
                     value={locationRegionId}
@@ -601,9 +759,18 @@ export const PlaceView: React.FC = () => {
                     }}
                     className={locationSelectClass}
                   >
-                    <option value="">{!locationCountryCode ? 'Choose a country first' : regionsLoading ? 'Loading regions…' : locationRegions.length ? 'Select a state / region' : 'No regions listed for this country'}</option>
+                    <option value="">{!locationCountryCode ? 'Choose a country first' : regionsLoading ? t('common.loading') : locationRegions.length ? 'Select a state / region' : 'No regions listed for this country'}</option>
                     {locationRegions.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
                   </select>
+                  {(regionManual || (!locationCountryCode && Boolean(country.trim()))) && (
+                    <input
+                      type="text"
+                      value={stateRegion}
+                      onChange={(e) => setStateRegion(e.target.value)}
+                      placeholder="Enter state / region"
+                      className={`${locationSelectClass} mt-2`}
+                    />
+                  )}
                 </div>
               </div>
 
@@ -720,34 +887,34 @@ export const PlaceView: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Custom Label / Note (Optional)
+                  {t('place.customLabel')}
                 </label>
                 <input
                   type="text"
                   value={humanLabel}
                   onChange={(e) => setHumanLabel(e.target.value)}
-                  placeholder="e.g. Hometown or Parent's House"
+                  placeholder={t('place.customPlaceholder')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Personal Notes (Optional)
+                  {t('place.notesLabel')}
                 </label>
                 <textarea
                   rows={2}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   maxLength={600}
-                  placeholder="Add a private note about this place..."
+                  placeholder={t('place.notesPlaceholder')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Privacy Setting
+                  {t('place.privacyLabel')}
                 </label>
                 <select
                   value={visibility}
@@ -768,20 +935,20 @@ export const PlaceView: React.FC = () => {
                     setEditingPlace(null);
                     setErrorMsg(null);
                   }}
-                  className="px-4 py-2 text-sm text-slate-600 hover:text-slate-900 font-medium"
+                  className="min-h-10 px-4 py-2 text-sm text-slate-600 hover:text-slate-900 font-medium"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-medium transition disabled:opacity-60"
+                  className="min-h-10 px-5 py-2 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-medium transition disabled:opacity-60"
                 >
                   {submitting
-                    ? 'Saving...'
+                    ? t('common.saving')
                     : editingPlace
-                    ? 'Save Changes'
-                    : 'Connect Place'}
+                    ? t('place.saveEdit')
+                    : t('place.saveAdd')}
                 </button>
               </div>
             </form>

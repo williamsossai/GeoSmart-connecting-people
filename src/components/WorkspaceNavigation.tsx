@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, Compass, Home, MapPin, UserRound, Users } from 'lucide-react';
 import { useInvitationNotifications } from './InvitationNotificationsContext.tsx';
+import { useTranslation } from '../i18n/LanguageContext.tsx';
+import type { TranslationKey } from '../i18n/translations.ts';
 import {
   FamilySubView,
   getWorkspacePath,
@@ -22,18 +24,30 @@ const icons = {
   place: MapPin,
 };
 
-const sectionTabs: Record<WorkspaceSection, Array<{ id: FamilySubView; label: string; shortLabel: string; hint: string }>> = {
-  overview: [{ id: 'overview', label: 'Summary', shortLabel: 'Summary', hint: 'Your relationship overview' }],
-  profile: [{ id: 'overview', label: 'Profile details', shortLabel: 'Profile', hint: 'Your personal profile' }],
+const sectionLabelKeys: Record<WorkspaceSection, TranslationKey> = {
+  overview: 'section.overview',
+  profile: 'section.profile',
+  family: 'section.family',
+  community: 'section.community',
+  place: 'section.place',
+};
+
+const sectionTabs: Record<
+  WorkspaceSection,
+  Array<{ id: FamilySubView; labelKey: TranslationKey; shortLabelKey: TranslationKey; hintKey: TranslationKey }>
+> = {
+  overview: [{ id: 'overview', labelKey: 'subnav.summary', shortLabelKey: 'subnav.summary', hintKey: 'subnav.summaryHint' }],
+  profile: [{ id: 'overview', labelKey: 'subnav.profileDetails', shortLabelKey: 'section.profile', hintKey: 'subnav.profileDetailsHint' }],
   family: [
-    { id: 'overview', label: 'Family overview', shortLabel: 'Overview', hint: 'Connections and relatives' },
-    { id: 'tree', label: 'Family tree', shortLabel: 'Tree', hint: 'Explore your family tree' },
-    { id: 'groups', label: 'Groups', shortLabel: 'Groups', hint: 'Organise relatives into family groups' },
-    { id: 'invitations', label: 'Invitations', shortLabel: 'Invites', hint: 'Pending invitations and recent activity' },
-    { id: 'stories', label: 'Family stories', shortLabel: 'Stories', hint: 'Private voice and video memories' },
+    { id: 'overview', labelKey: 'subnav.familyOverview', shortLabelKey: 'subnav.familyOverviewShort', hintKey: 'subnav.familyOverviewHint' },
+    { id: 'tree', labelKey: 'subnav.familyTree', shortLabelKey: 'subnav.familyTreeShort', hintKey: 'subnav.familyTreeHint' },
+    { id: 'groups', labelKey: 'subnav.groups', shortLabelKey: 'subnav.groupsShort', hintKey: 'subnav.groupsHint' },
+    { id: 'invitations', labelKey: 'subnav.invitations', shortLabelKey: 'subnav.invitationsShort', hintKey: 'subnav.invitationsHint' },
+    { id: 'stories', labelKey: 'subnav.stories', shortLabelKey: 'subnav.storiesShort', hintKey: 'subnav.storiesHint' },
+    { id: 'events', labelKey: 'subnav.familyEvents', shortLabelKey: 'subnav.familyEventsShort', hintKey: 'subnav.familyEventsHint' },
   ],
-  community: [{ id: 'overview', label: 'Communities', shortLabel: 'Communities', hint: 'Your connected communities' }],
-  place: [{ id: 'overview', label: 'Places', shortLabel: 'Places', hint: 'Your geographic story' }],
+  community: [{ id: 'overview', labelKey: 'subnav.communities', shortLabelKey: 'subnav.communities', hintKey: 'subnav.communitiesHint' }],
+  place: [{ id: 'overview', labelKey: 'subnav.places', shortLabelKey: 'subnav.places', hintKey: 'subnav.placesHint' }],
 };
 
 const followLink = (
@@ -46,11 +60,12 @@ const followLink = (
 };
 
 export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route, onNavigate }) => {
+  const { t } = useTranslation();
   const [isSecondaryOpen, setIsSecondaryOpen] = useState(false);
   const { pendingCount, groupsPendingCount, hasUnreadActivity, alertsEnabled } = useInvitationNotifications();
   const showInvitationActivity = alertsEnabled && hasUnreadActivity;
   const tabs = sectionTabs[route.section];
-  const activeSectionLabel = workspaceSections.find((item) => item.id === route.section)?.label || 'Section';
+  const activeSectionLabel = t(sectionLabelKeys[route.section]);
   const activeFamilyView = route.section === 'family' ? route.familyView : 'overview';
 
   const navigateFromPrimary = (section: WorkspaceSection) => {
@@ -60,7 +75,7 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
   };
 
   const renderDesktopPrimaryLinks = () => (
-    <nav aria-label="Primary menu" className="space-y-1">
+    <nav aria-label={t('nav.primaryMenu')} className="space-y-1">
       {workspaceSections.map((section) => {
         const Icon = icons[section.id];
         const selected = route.section === section.id;
@@ -79,11 +94,11 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
           >
             <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="relative inline-flex items-center gap-1.5">
-              {section.label}
+              {t(sectionLabelKeys[section.id])}
               {section.id === 'family' && showInvitationActivity && (
                 <>
                   <span aria-hidden="true" className="h-2 w-2 rounded-full bg-amber-300 ring-2 ring-current/20" />
-                  <span className="sr-only">New invitation activity</span>
+                  <span className="sr-only">{t('nav.newInviteActivity')}</span>
                 </>
               )}
             </span>
@@ -113,30 +128,30 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
             }`}
           >
             <span className="flex items-center justify-between gap-2">
-              <span className="block text-sm font-semibold">{tab.label}</span>
+              <span className="block text-sm font-semibold">{t(tab.labelKey)}</span>
               {tab.id === 'invitations' && (
                 <span className="inline-flex items-center gap-1.5">
                   {showInvitationActivity && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-amber-500" />}
                   {pendingCount > 0 && (
-                    <span aria-label={`${pendingCount} pending invitations`} className="min-w-5 rounded-full bg-sky-100 px-1.5 py-0.5 text-center text-[10px] font-bold leading-4 text-sky-900">
+                    <span aria-label={`${pendingCount} pending invitations`} className="min-w-5 rounded-full bg-sky-100 px-1.5 py-0.5 text-center text-[10px] font-bold leading-4 text-sky-900 tabular-nums">
                       {pendingCount > 99 ? '99+' : pendingCount}
                     </span>
                   )}
                   {(showInvitationActivity || pendingCount > 0) && (
                     <span className="sr-only">
-                      {showInvitationActivity ? 'New invitation activity. ' : ''}
+                      {showInvitationActivity ? `${t('nav.newInviteActivity')}. ` : ''}
                       {pendingCount > 0 ? `${pendingCount} pending invitations.` : ''}
                     </span>
                   )}
                 </span>
               )}
               {tab.id === 'groups' && groupsPendingCount > 0 && (
-                <span aria-label={`${groupsPendingCount} pending group invitations`} className="min-w-5 rounded-full bg-amber-100 px-1.5 py-0.5 text-center text-[10px] font-bold leading-4 text-amber-900">
+                <span aria-label={`${groupsPendingCount} pending group invitations`} className="min-w-5 rounded-full bg-amber-100 px-1.5 py-0.5 text-center text-[10px] font-bold leading-4 text-amber-900 tabular-nums">
                   {groupsPendingCount > 99 ? '99+' : groupsPendingCount}
                 </span>
               )}
             </span>
-            <span className="mt-1 block text-xs text-slate-500">{tab.hint}</span>
+            <span className="mt-1 block text-xs text-slate-500">{t(tab.hintKey)}</span>
           </a>
         );
       })}
@@ -145,7 +160,7 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
 
   return (
     <>
-      {/* Mobile contextual sub-navigation: only shown for multi-view sections (Family), using a clean underline strip instead of pill buttons */}
+      {/* Mobile contextual sub-navigation */}
       {tabs.length > 1 && (
         <div className="border-b border-slate-200 bg-white lg:hidden">
           <nav
@@ -174,12 +189,12 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
                       : 'border-transparent font-medium text-slate-500 hover:text-slate-800'
                   }`}
                 >
-                  <span>{tab.shortLabel}</span>
+                  <span>{t(tab.shortLabelKey)}</span>
                   {tab.id === 'invitations' && showInvitationActivity && (
                     <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-amber-500" />
                   )}
                   {badgeCount > 0 && (
-                    <span className="text-[11px] font-semibold text-sky-700">
+                    <span className="text-[11px] font-semibold text-sky-700 tabular-nums">
                       {badgeCount > 99 ? '99+' : badgeCount}
                     </span>
                   )}
@@ -192,7 +207,7 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
 
       {/* Mobile thumb-first bottom navigation bar */}
       <nav
-        aria-label="Primary menu"
+        aria-label={t('nav.primaryMenu')}
         className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] lg:hidden"
       >
         <div className="mx-auto flex h-15 max-w-lg items-stretch justify-around px-1">
@@ -218,25 +233,25 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
                   {section.id === 'family' && showInvitationActivity && (
                     <>
                       <span aria-hidden="true" className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white" />
-                      <span className="sr-only">New invitation activity</span>
+                      <span className="sr-only">{t('nav.newInviteActivity')}</span>
                     </>
                   )}
                 </span>
-                <span className="truncate">{section.label}</span>
+                <span className="truncate">{t(sectionLabelKeys[section.id])}</span>
               </a>
             );
           })}
         </div>
       </nav>
 
-      {/* Desktop workspace sidebar: primary menu stays visible while the contextual secondary pane expands beside it. */}
+      {/* Desktop workspace sidebar */}
       <div className="hidden shrink-0 lg:flex">
         <aside className="w-56 border-r border-slate-200 bg-white px-4 py-6">
           <div className="mb-4 flex items-center justify-between px-3">
-            <h2 className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">Primary menu</h2>
+            <h2 className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">{t('nav.primaryMenu')}</h2>
             <button
               type="button"
-              aria-label={isSecondaryOpen ? 'Collapse secondary menu' : 'Expand secondary menu'}
+              aria-label={isSecondaryOpen ? t('nav.collapseSecondary') : t('nav.expandSecondary')}
               aria-expanded={isSecondaryOpen}
               aria-controls={isSecondaryOpen ? 'secondary-menu-desktop' : undefined}
               onClick={() => setIsSecondaryOpen((isOpen) => !isOpen)}
@@ -253,14 +268,14 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
               <h2 className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">{activeSectionLabel}</h2>
               <button
                 type="button"
-                aria-label="Collapse secondary menu"
+                aria-label={t('nav.collapseSecondary')}
                 onClick={() => setIsSecondaryOpen(false)}
                 className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-[#05224C] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C]"
               >
                 <ChevronLeft className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
-            <p className="mb-4 px-3 text-xs text-slate-500">Choose a view</p>
+            <p className="mb-4 px-3 text-xs text-slate-500">{t('nav.chooseView')}</p>
             {renderDesktopSecondaryLinks()}
           </aside>
         )}

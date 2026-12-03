@@ -21,9 +21,30 @@ import {
   removeCommunityConnectionFs,
   updateCommunityConnectionFs,
 } from '../lib/firestore-repo.ts';
+import {
+  clearFormDraft,
+  enqueueOfflineMutation,
+  isLikelyNetworkFailure,
+  loadFormDraft,
+  OFFLINE_SYNC_COMPLETE_EVENT,
+  saveFormDraft,
+} from '../lib/offline-sync.ts';
+import { useTranslation } from '../i18n/LanguageContext.tsx';
+
+interface CommunityDraftData {
+  name: string;
+  communityType: CommunityType;
+  connectionType: CommunityConnectionType;
+  humanLabel: string;
+  description: string;
+  notes: string;
+}
+
+const COMMUNITY_DRAFT_KEY = 'add-community';
 
 export const CommunityView: React.FC = () => {
   const { currentUser, refreshOverview } = useAuth();
+  const { t } = useTranslation();
   const [communities, setCommunities] = useState<CommunityWithConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -31,6 +52,7 @@ export const CommunityView: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
 
   // In-app Disconnect Confirmation Modal
   const [disconnectTarget, setDisconnectTarget] = useState<{ id: number; name: string } | null>(null);
@@ -54,10 +76,23 @@ export const CommunityView: React.FC = () => {
     setDescription('');
     setNotes('');
     setErrorMsg(null);
+    setDraftRestored(false);
   };
 
   const openAddModal = () => {
     resetForm();
+    if (currentUser?.uid) {
+      const saved = loadFormDraft<CommunityDraftData>(currentUser.uid, COMMUNITY_DRAFT_KEY);
+      if (saved?.data) {
+        setName(saved.data.name || '');
+        setCommunityType(saved.data.communityType || 'hometown');
+        setConnectionType(saved.data.connectionType || 'member');
+        setHumanLabel(saved.data.humanLabel || '');
+        setDescription(saved.data.description || '');
+        setNotes(saved.data.notes || '');
+        setDraftRestored(true);
+      }
+    }
     setShowAddModal(true);
   };
 
@@ -70,6 +105,7 @@ export const CommunityView: React.FC = () => {
     setDescription(community.description || '');
     setNotes(community.notes || '');
     setErrorMsg(null);
+    setDraftRestored(false);
     setShowAddModal(true);
   };
 
@@ -92,6 +128,32 @@ export const CommunityView: React.FC = () => {
     fetchCommunities();
   }, [currentUser?.uid]);
 
+  useEffect(() => {
+    const onSyncComplete = () => {
+      void fetchCommunities();
+      void refreshOverview();
+    };
+    window.addEventListener(OFFLINE_SYNC_COMPLETE_EVENT, onSyncComplete);
+    return () => window.removeEventListener(OFFLINE_SYNC_COMPLETE_EVENT, onSyncComplete);
+  }, [currentUser?.uid]);
+
+  useEffect(() => {
+    if (!showAddModal || editingCommunity || !currentUser?.uid) return;
+    const hasContent = Boolean(name.trim() || humanLabel.trim() || description.trim() || notes.trim());
+    if (!hasContent) return;
+    const timer = window.setTimeout(() => {
+      saveFormDraft<CommunityDraftData>(currentUser.uid, COMMUNITY_DRAFT_KEY, {
+        name,
+        communityType,
+        connectionType,
+        humanLabel,
+        description,
+        notes,
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [showAddModal, editingCommunity, currentUser?.uid, name, communityType, connectionType, humanLabel, description, notes]);
+
   const handleSaveCommunity = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser?.uid) return;
@@ -99,31 +161,65 @@ export const CommunityView: React.FC = () => {
     setErrorMsg(null);
     setSuccessMsg(null);
 
-    try {
-      const payload = {
-        name: name.trim(),
-        communityType,
-        connectionType,
-        humanLabel: humanLabel.trim() || undefined,
-        description: description.trim() || undefined,
-        notes: notes.trim() || undefined,
-      };
+    const payload = {
+      name: name.trim(),
+      communityType,
+      connectionType,
+      humanLabel: humanLabel.trim() || undefined,
+      description: description.trim() || undefined,
+      notes: notes.trim() || undefined,
+    };
 
+    if (!editingCommunity && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      try {
+        await enqueueOfflineMutation(currentUser.uid, {
+          kind: 'add_community',
+          label: payload.name,
+          data: payload,
+        });
+        clearFormDraft(currentUser.uid, COMMUNITY_DRAFT_KEY);
+        setShowAddModal(false);
+        resetForm();
+        setSuccessMsg(t('community.savedOffline', { name: payload.name }));
+        setTimeout(() => setSuccessMsg(null), 5000);
+      } catch (queueErr: any) {
+        setErrorMsg(queueErr?.message || 'Could not save community offline.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    try {
       if (editingCommunity) {
         await updateCommunityConnectionFs(currentUser.uid, editingCommunity.connectionId, payload);
       } else {
         await addCommunityConnectionFs(currentUser.uid, payload);
+        clearFormDraft(currentUser.uid, COMMUNITY_DRAFT_KEY);
       }
 
       await fetchCommunities();
       await refreshOverview();
       setShowAddModal(false);
-      setSuccessMsg(editingCommunity ? 'Community updated successfully.' : 'Community connected successfully.');
+      setSuccessMsg(editingCommunity ? 'Community updated.' : 'Community connected.');
       resetForm();
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: any) {
       console.error('Error saving community:', err);
-      setErrorMsg(err?.message || `Failed to ${editingCommunity ? 'update' : 'add'} community connection.`);
+      if (!editingCommunity && isLikelyNetworkFailure(err)) {
+        await enqueueOfflineMutation(currentUser.uid, {
+          kind: 'add_community',
+          label: payload.name,
+          data: payload,
+        });
+        clearFormDraft(currentUser.uid, COMMUNITY_DRAFT_KEY);
+        setShowAddModal(false);
+        resetForm();
+        setSuccessMsg(t('community.savedOffline', { name: payload.name }));
+        setTimeout(() => setSuccessMsg(null), 5000);
+      } else {
+        setErrorMsg(err?.message || `Failed to ${editingCommunity ? 'update' : 'add'} community connection.`);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -159,20 +255,20 @@ export const CommunityView: React.FC = () => {
       <div className="flex items-start justify-between gap-3 sm:items-center">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
-            My Community
+            {t('community.title')}
           </h1>
           <p className="hidden sm:block text-sm text-slate-500 mt-1">
-            Where do I belong? Associations, diaspora groups, hometown unions, and cultural circles.
+            {t('community.subtitle')}
           </p>
         </div>
 
         <button
           onClick={openAddModal}
-          className="inline-flex min-h-10 shrink-0 items-center space-x-1.5 px-3 sm:px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs sm:text-sm font-medium transition shadow-xs"
+          className="inline-flex min-h-10 shrink-0 items-center space-x-1.5 px-3 sm:px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs sm:text-sm font-medium transition shadow-xs whitespace-nowrap"
         >
           <Plus className="w-4 h-4" />
-          <span className="sm:hidden">Connect</span>
-          <span className="hidden sm:inline">Connect Community</span>
+          <span className="sm:hidden">{t('community.addShort')}</span>
+          <span className="hidden sm:inline">{t('community.addFull')}</span>
         </button>
       </div>
 
@@ -194,18 +290,18 @@ export const CommunityView: React.FC = () => {
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-5 sm:space-y-6">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-slate-900">Connected Communities</h2>
+            <h2 className="text-base font-bold text-slate-900">{t('community.cardHeading')}</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Distinct from geographic places, these represent the human associations and circles you belong to.
+              {t('community.cardSubheading')}
             </p>
           </div>
-          <span className="shrink-0 text-xs font-medium text-slate-500">
+          <span className="shrink-0 text-xs font-medium text-slate-500 tabular-nums">
             {communities.length} {communities.length === 1 ? 'community' : 'communities'}
           </span>
         </div>
 
         {loading ? (
-          <div className="py-12 text-center text-slate-400 text-sm">Loading communities...</div>
+          <div className="py-12 text-center text-slate-400 text-sm">{t('community.loading')}</div>
         ) : loadError ? (
           <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-6 text-center space-y-3">
             <AlertCircle className="w-7 h-7 text-red-600 mx-auto" />
@@ -213,9 +309,9 @@ export const CommunityView: React.FC = () => {
             <button
               type="button"
               onClick={() => void fetchCommunities()}
-              className="rounded-lg bg-[#05224C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#07306b]"
+              className="min-h-10 rounded-lg bg-[#05224C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#07306b]"
             >
-              Try again
+              {t('common.tryAgain')}
             </button>
           </div>
         ) : communities.length === 0 ? (
@@ -223,16 +319,16 @@ export const CommunityView: React.FC = () => {
             <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
               <Compass className="w-6 h-6" />
             </div>
-            <p className="text-sm font-medium text-slate-700">No communities connected yet</p>
+            <p className="text-sm font-medium text-slate-700">{t('community.emptyTitle')}</p>
             <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              Add your hometown association, diaspora union, or local civic group to establish where you belong.
+              {t('community.emptyBody')}
             </p>
             <button
               onClick={openAddModal}
-              className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#05224C] text-xs font-semibold transition"
+              className="inline-flex min-h-10 items-center space-x-2 px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#05224C] text-xs font-semibold transition"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Connect First Community</span>
+              <span>{t('community.emptyCta')}</span>
             </button>
           </div>
         ) : (
@@ -318,22 +414,37 @@ export const CommunityView: React.FC = () => {
           <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
             <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between shrink-0">
               <h3 className="font-bold text-base">
-                {editingCommunity ? 'Edit Community' : 'Connect a Community'}
+                {editingCommunity ? t('community.modalEditTitle') : t('community.modalAddTitle')}
               </h3>
               <button
                 type="button"
-                aria-label="Close community dialog"
+                aria-label={t('common.close')}
                 onClick={() => {
                   setShowAddModal(false);
                   resetForm();
                 }}
-                className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 text-lg font-bold transition"
+                className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 text-lg font-bold transition"
               >
                 ✕
               </button>
             </div>
 
             <form onSubmit={handleSaveCommunity} className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+              {draftRestored && !editingCommunity && (
+                <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+                  <span>{t('connectivity.draftRestored')}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentUser?.uid) clearFormDraft(currentUser.uid, COMMUNITY_DRAFT_KEY);
+                      resetForm();
+                    }}
+                    className="shrink-0 font-semibold text-[#05224C] underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
               {errorMsg && (
                 <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -342,14 +453,14 @@ export const CommunityView: React.FC = () => {
               )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Community Name
+                  {t('community.nameLabel')}
                 </label>
                 <input
                   type="text"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Asaba Development Association UK"
+                  placeholder={t('community.namePlaceholder')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
                 />
               </div>
@@ -397,47 +508,47 @@ export const CommunityView: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Custom Label (Optional)
+                  {t('community.customLabel')}
                 </label>
                 <input
                   type="text"
                   value={humanLabel}
                   onChange={(e) => setHumanLabel(e.target.value)}
-                  placeholder="e.g. London Chapter Secretary or Active Member"
+                  placeholder={t('community.customPlaceholder')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Description / Purpose (Optional)
+                  {t('community.descLabel')}
                 </label>
                 <textarea
                   rows={2}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Brief description of the community..."
+                  placeholder={t('community.descPlaceholder')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Personal Notes (Optional)
+                  {t('community.notesLabel')}
                 </label>
                 <textarea
                   rows={2}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   maxLength={600}
-                  placeholder="Add a private note about your connection..."
+                  placeholder={t('community.notesPlaceholder')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
                 />
-                <p className="mt-1 text-[10px] text-slate-500">Only you can see these notes.</p>
+                <p className="mt-1 text-[10px] text-slate-500">{t('community.notesPrivateHint')}</p>
               </div>
 
               <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                Community connections are private to your account. Sharing them with others is not available yet.
+                {t('community.privacyNotice')}
               </p>
 
               <div className="pt-2 flex items-center justify-end space-x-3">
@@ -447,22 +558,20 @@ export const CommunityView: React.FC = () => {
                     setShowAddModal(false);
                     resetForm();
                   }}
-                  className="px-4 py-2 text-sm text-slate-600 hover:text-slate-900 font-medium"
+                  className="min-h-10 px-4 py-2 text-sm text-slate-600 hover:text-slate-900 font-medium"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-medium transition disabled:opacity-60"
+                  className="min-h-10 px-5 py-2 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-medium transition disabled:opacity-60"
                 >
                   {submitting
-                    ? editingCommunity
-                      ? 'Saving...'
-                      : 'Connecting...'
+                    ? t('common.saving')
                     : editingCommunity
-                    ? 'Save Changes'
-                    : 'Connect Community'}
+                    ? t('community.saveEdit')
+                    : t('community.saveAdd')}
                 </button>
               </div>
             </form>
@@ -478,9 +587,9 @@ export const CommunityView: React.FC = () => {
               <Trash2 className="w-6 h-6" />
             </div>
             <div className="text-center space-y-1.5">
-              <h3 className="font-bold text-slate-900 text-base">Disconnect Community?</h3>
+              <h3 className="font-bold text-slate-900 text-base">{t('community.disconnectTitle')}</h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Are you sure you want to disconnect from <span className="font-semibold text-slate-800">{disconnectTarget.name}</span>?
+                {t('community.disconnectBody', { name: disconnectTarget.name })}
               </p>
             </div>
             <div className="flex gap-2 pt-2">
@@ -488,9 +597,9 @@ export const CommunityView: React.FC = () => {
                 type="button"
                 disabled={disconnecting}
                 onClick={() => setDisconnectTarget(null)}
-                className="flex-1 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+                className="flex-1 min-h-11 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -504,9 +613,9 @@ export const CommunityView: React.FC = () => {
                     setDisconnecting(false);
                   }
                 }}
-                className="flex-1 px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl transition disabled:opacity-50"
+                className="flex-1 min-h-11 px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl transition disabled:opacity-50"
               >
-                {disconnecting ? 'Disconnecting...' : 'Disconnect'}
+                {disconnecting ? t('common.disconnecting') : t('common.disconnect')}
               </button>
             </div>
           </div>

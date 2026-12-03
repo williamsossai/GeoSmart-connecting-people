@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RotateCw } from 'lucide-react';
+import { translate, type SupportedUiLocale } from '../i18n/translations.ts';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -18,7 +19,7 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let displayMessage = 'Something went wrong while communicating with GeoSmart data storage.';
+    let displayMessage = 'Something went wrong while loading GeoSmart.';
     try {
       const parsed = JSON.parse(error.message);
       if (parsed && typeof parsed.error === 'string') {
@@ -42,6 +43,11 @@ export class ErrorBoundary extends React.Component<
 
   render() {
     if (this.state.hasError) {
+      const stored =
+        typeof window !== 'undefined'
+          ? (window.localStorage.getItem('geosmart_ui_locale') as SupportedUiLocale | null)
+          : null;
+      const locale: SupportedUiLocale = stored || 'en';
       return (
         <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
           <div className="max-w-md w-full bg-white rounded-2xl border border-red-200 p-8 text-center space-y-4 shadow-md">
@@ -55,10 +61,10 @@ export class ErrorBoundary extends React.Component<
               onClick={() => {
                 window.location.reload();
               }}
-              className="inline-flex items-center space-x-2 rounded-lg bg-[#05224C] px-4 py-2 text-sm font-medium text-white hover:bg-[#07306b] transition"
+              className="inline-flex min-h-10 items-center space-x-2 rounded-lg bg-[#05224C] px-4 py-2 text-sm font-medium text-white hover:bg-[#07306b] transition"
             >
               <RotateCw className="w-4 h-4" />
-              <span>Reload GeoSmart</span>
+              <span>{translate(locale, 'common.reloadApp')}</span>
             </button>
           </div>
         </div>

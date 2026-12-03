@@ -21,6 +21,8 @@ import {
   completeOnboardingFs,
   updateUserProfileFs,
 } from '../lib/firestore-repo.ts';
+import { formatFirestoreUiError } from '../lib/firebase.ts';
+import { useTranslation } from '../i18n/LanguageContext.tsx';
 
 interface OnboardingModalProps {
   onComplete: () => void;
@@ -28,6 +30,7 @@ interface OnboardingModalProps {
 
 export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) => {
   const { currentUser, userOverview, refreshOverview } = useAuth();
+  const { t } = useTranslation();
   const [currentStep, setCurrentStep] = useState(2); // Step 1 was account creation
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -190,7 +193,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
       onComplete();
     } catch (err) {
       console.error('Failed to complete onboarding:', err);
-      setSaveError(err instanceof Error ? err.message : 'Could not save your onboarding details. Please try again.');
+      setSaveError(
+        formatFirestoreUiError(err, 'Could not save your onboarding details. Please try again.'),
+      );
     } finally {
       setSaving(false);
     }
@@ -202,8 +207,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
         {/* Progress header */}
         <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between">
           <div className="flex items-center space-x-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-sky-300">
-              Step {currentStep} of 9
+            <span className="text-xs font-semibold uppercase tracking-wider text-sky-300 tabular-nums">
+              {t('onboarding.stepOf', { step: currentStep })}
             </span>
           </div>
           <div className="flex space-x-1">
@@ -237,7 +242,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
               </div>
               <div>
                 <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-                  Welcome to GeoSmart
+                  {t('onboarding.welcomeTitle')}
                 </h2>
                 <p className="mt-3 text-slate-600 leading-relaxed text-base">
                   GeoSmart helps you build a simple picture of who you are, the people you're
@@ -680,10 +685,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
                 type="button"
                 onClick={prevStep}
                 disabled={saving}
-                className="inline-flex items-center space-x-1 text-sm font-medium text-slate-600 hover:text-slate-900 transition"
+                className="inline-flex min-h-10 items-center space-x-1 text-sm font-medium text-slate-600 hover:text-slate-900 transition"
               >
                 <ArrowLeft className="w-4 h-4" />
-                <span>Back</span>
+                <span>{t('common.back')}</span>
               </button>
             )}
           </div>
@@ -695,9 +700,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
                 type="button"
                 onClick={nextStep}
                 disabled={saving}
-                className="text-sm text-slate-500 hover:text-slate-700 font-medium px-3 py-1.5"
+                className="min-h-10 text-sm text-slate-500 hover:text-slate-700 font-medium px-3 py-1.5"
               >
-                Skip for now
+                {t('common.skipForNow')}
               </button>
             )}
 
@@ -705,9 +710,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
               type="button"
               onClick={nextStep}
               disabled={saving}
-              className="inline-flex items-center space-x-2 py-2 px-5 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-medium transition shadow-xs disabled:opacity-60"
+              className="inline-flex min-h-10 items-center space-x-2 py-2 px-5 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-medium transition shadow-xs disabled:opacity-60"
             >
-              <span>{currentStep === 9 ? 'Finish & Open GeoSmart' : 'Continue'}</span>
+              <span>{currentStep === 9 ? t('onboarding.finish') : t('common.continue')}</span>
               {currentStep === 9 ? <Check className="w-4 h-4" /> : <ArrowRight className="w-4 h-4" />}
             </button>
           </div>

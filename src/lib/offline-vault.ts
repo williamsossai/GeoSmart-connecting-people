@@ -1,4 +1,10 @@
 import type { AvatarStyle } from './avatar-presets.ts';
+import type {
+  LifeHighlightItem,
+  PersonProfileFieldVisibilityMap,
+  UserTraitSelection,
+} from '../types.ts';
+import { clearAllFormDraftsForUser, clearOfflineMutationsForUser } from './offline-sync.ts';
 
 const DATABASE_NAME = 'geosmart-offline-vault';
 const DATABASE_VERSION = 1;
@@ -12,6 +18,15 @@ export interface OfflineProfileValues {
   lastName: string;
   otherNames: string;
   bio: string;
+  tagline?: string;
+  occupation?: string;
+  currentCity?: string;
+  languages?: string[];
+  traits?: UserTraitSelection[];
+  lifeHighlights?: LifeHighlightItem[];
+  birthDate?: string;
+  anniversaryDate?: string;
+  fieldVisibility?: PersonProfileFieldVisibilityMap;
   currentResidenceSummary: string;
   originSummary: string;
   visibility: 'private' | 'shared' | 'public';
@@ -193,6 +208,8 @@ export async function removeOfflineProfileDraft(userId: string) {
 }
 
 export async function clearOfflineUserData(userId: string) {
+  clearAllFormDraftsForUser(userId);
+  await clearOfflineMutationsForUser(userId).catch(() => undefined);
   const database = await openDatabase();
   const transaction = database.transaction([KEY_STORE, RECORD_STORE], 'readwrite');
   transaction.objectStore(KEY_STORE).delete(userId);

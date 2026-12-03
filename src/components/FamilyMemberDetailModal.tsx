@@ -14,7 +14,14 @@ import {
   Link2,
   MessageSquare,
   FileText,
+  Briefcase,
+  Languages,
+  Tag,
+  Sparkles,
+  UserCheck,
+  UserX,
 } from 'lucide-react';
+import { TRAIT_CATEGORY_LABELS } from '../lib/trait-catalog.ts';
 import type {
   BranchPermissionLevel,
   FamilyMemberWithPerson,
@@ -37,12 +44,17 @@ import {
 import { useAuth } from './AuthContext.tsx';
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu.tsx';
 import { PersonMemoriesPanel } from './PersonMemoriesPanel.tsx';
+import { SuggestProfileFactModal } from './SuggestProfileFactModal.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 import {
+  blockRelativeFs,
   createFamilyInvitationFs,
+  listBlockedRelativesFs,
   recordBranchShareChannelFs,
+  unblockRelativeFs,
   updateFamilyRelationshipFs,
 } from '../lib/firestore-repo.ts';
+import { formatFirestoreUiError } from '../lib/firebase.ts';
 import {
   buildBranchOptions,
   buildInvitationShareText,
@@ -156,8 +168,36 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
+
+  // Suggest trait/fact & relative blocking states
+  const [suggestModalOpen, setSuggestModalOpen] = useState(false);
+  const [isBlockedRelative, setIsBlockedRelative] = useState(false);
+  const [confirmBlockRelative, setConfirmBlockRelative] = useState(false);
+  const [blockingRelative, setBlockingRelative] = useState(false);
+  const [blockRelativeError, setBlockRelativeError] = useState<string | null>(null);
+
   const notesTextareaRef = useRef<HTMLTextAreaElement>(null);
   const firstDateInputRef = useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    if (!currentUser?.uid || isSelf || !node.linkedUid) {
+      setIsBlockedRelative(false);
+      return;
+    }
+    let cancelled = false;
+    void listBlockedRelativesFs(currentUser.uid)
+      .then((list) => {
+        if (!cancelled) {
+          setIsBlockedRelative(list.some((b) => b.blockedUid === node.linkedUid));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setIsBlockedRelative(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.uid, isSelf, node.linkedUid]);
 
   const normalizedEditAnchorId =
     editRelType === 'child' && editCoAnchorPersonId === -1 && editAnchorPersonId > 0
@@ -483,6 +523,59 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       },
     });
   }
+  if (!isSelf && node.isLiving && node.relationshipConfidence === 'confirmed' && !isBlockedRelative) {
+    overflowItems.push({
+      id: 'suggest-trait-fact',
+      label: `Suggest trait or fact for ${node.firstName}`,
+      icon: <Sparkles className="w-4 h-4" />,
+      onClick: () => {
+        setEditPopupMode(null);
+        setExtendPopupOpen(false);
+        setInvitePopupOpen(false);
+        setConfirmDisconnect(false);
+        setSuggestModalOpen(true);
+      },
+    });
+  }
+  if (!isSelf && node.hasAccount && node.linkedUid) {
+    overflowItems.push(
+      isBlockedRelative
+        ? {
+            id: 'unblock-relative',
+            label: blockingRelative ? 'Unblocking…' : `Unblock ${node.firstName}`,
+            icon: <UserCheck className="w-4 h-4" />,
+            disabled: blockingRelative,
+            onClick: async () => {
+              if (!currentUser?.uid || !node.linkedUid) return;
+              setBlockingRelative(true);
+              setBlockRelativeError(null);
+              try {
+                await unblockRelativeFs(currentUser.uid, node.linkedUid);
+                setIsBlockedRelative(false);
+                onUpdated();
+              } catch (err) {
+                setBlockRelativeError(formatFirestoreUiError(err, 'Could not unblock relative.'));
+              } finally {
+                setBlockingRelative(false);
+              }
+            },
+          }
+        : {
+            id: 'block-relative',
+            label: `Block ${node.firstName} from suggesting`,
+            icon: <UserX className="w-4 h-4" />,
+            destructive: true,
+            onClick: () => {
+              setEditPopupMode(null);
+              setExtendPopupOpen(false);
+              setInvitePopupOpen(false);
+              setConfirmDisconnect(false);
+              setBlockRelativeError(null);
+              setConfirmBlockRelative(true);
+            },
+          },
+    );
+  }
   if (!isSelf && (node.relationshipId || node.personId)) {
     overflowItems.push({
       id: 'disconnect-member',
@@ -567,24 +660,123 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             </div>
           )}
 
-          {/* 1. Personal Story & Character First */}
-          {node.notes && (
-            <section className="space-y-1.5">
-              <h4 className="text-xs font-semibold text-slate-500">
-                {!node.isLiving
-                  ? `Remembering ${node.firstName}`
-                  : isSelf
-                  ? 'About you'
-                  : `About ${node.firstName}`}
-              </h4>
-              <p className="text-[15px] leading-relaxed text-slate-800 whitespace-pre-line">
-                {node.notes}
-              </p>
+          {/* 1. Personal Story, Tagline & Character First */}
+          {(node.tagline || node.bio || node.notes) && (
+            <section className="space-y-2">
+              {node.tagline && (isSelf || node.hasAccount) && (
+                <p className="text-sm font-medium text-[#05224C]">{node.tagline}</p>
+              )}
+              {node.bio && (isSelf || node.hasAccount) && (
+                <div className="space-y-1">
+                  <h4 className="text-xs font-semibold text-slate-500">
+                    {isSelf ? 'About you' : `About ${node.firstName}`}
+                  </h4>
+                  <p className="text-[15px] leading-relaxed text-slate-800 whitespace-pre-line">
+                    {node.bio}
+                  </p>
+                </div>
+              )}
+              {node.notes && (
+                <div className="space-y-1">
+                  <h4 className="text-xs font-semibold text-slate-500">
+                    {!node.isLiving
+                      ? `Remembering ${node.firstName}`
+                      : isSelf
+                      ? 'Your note'
+                      : `Family note about ${node.firstName}`}
+                  </h4>
+                  <p className="text-[15px] leading-relaxed text-slate-800 whitespace-pre-line">
+                    {node.notes}
+                  </p>
+                </div>
+              )}
             </section>
           )}
 
-          {/* 2. Roots, Life Dates & Family Circle (Clean hairline summary) */}
+          {/* 2. Roots, Shared Living Details, Life Dates & Family Circle */}
           <section className="divide-y divide-slate-100 border-y border-slate-100">
+            {/* Shared Occupation, Current City, Languages & Traits (linked living relatives only) */}
+            {(isSelf || node.hasAccount) &&
+              (node.occupation ||
+                node.currentCity ||
+                (node.languages && node.languages.length > 0) ||
+                (node.traits && node.traits.length > 0)) && (
+                <div className="py-3 space-y-2.5">
+                  {node.occupation && (
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Briefcase className="w-4 h-4 text-[#05224C]/70 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <span className="block text-xs font-medium text-slate-500">Occupation</span>
+                        <span className="block text-sm font-medium text-slate-800 mt-0.5">
+                          {node.occupation}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                  {node.currentCity && (
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <MapPin className="w-4 h-4 text-[#05224C]/70 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <span className="block text-xs font-medium text-slate-500">Current city</span>
+                        <span className="block text-sm font-medium text-slate-800 mt-0.5">
+                          {node.currentCity}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                  {node.languages && node.languages.length > 0 && (
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Languages className="w-4 h-4 text-[#05224C]/70 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <span className="block text-xs font-medium text-slate-500">Languages</span>
+                        <span className="block text-sm font-medium text-slate-800 mt-0.5">
+                          {node.languages.join(', ')}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                  {node.traits && node.traits.length > 0 && (
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Tag className="w-4 h-4 text-[#05224C]/70 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <span className="block text-xs font-medium text-slate-500">
+                          Traits &amp; interests
+                        </span>
+                        <div className="flex flex-wrap gap-1.5 mt-1">
+                          {node.traits.map((trait) => (
+                            <span
+                              key={trait.id}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-800"
+                            >
+                              <span>{trait.name}</span>
+                              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                                {TRAIT_CATEGORY_LABELS[trait.category]}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+            {/* Shared Life Highlights */}
+            {(isSelf || node.hasAccount) && node.lifeHighlights && node.lifeHighlights.length > 0 && (
+              <div className="py-3 space-y-2">
+                <span className="block text-xs font-medium text-slate-500">Life highlights</span>
+                <ul className="space-y-2">
+                  {node.lifeHighlights.map((hl) => (
+                    <li key={hl.id} className="text-xs text-slate-700">
+                      <span className="font-semibold text-slate-900">{hl.title}</span>
+                      {hl.period && <span className="text-slate-500 ml-1.5">({hl.period})</span>}
+                      {hl.detail && <p className="text-slate-600 mt-0.5 leading-relaxed">{hl.detail}</p>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {/* Geographic Roots */}
             <div className="py-3 flex items-start gap-2.5 min-w-0">
               <MapPin className="w-4 h-4 text-[#05224C]/70 shrink-0 mt-0.5" />
@@ -662,6 +854,37 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
               </div>
             )}
           </section>
+
+          {!isSelf && node.isLiving && (
+            <section className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-xs font-semibold text-slate-900">
+                  {isBlockedRelative
+                    ? `${node.firstName} is blocked from suggestions`
+                    : node.relationshipConfidence === 'unconfirmed'
+                      ? `Confirm ${node.firstName}'s relationship to suggest profile additions`
+                      : `Know a skill, hobby, or fact about ${node.firstName}?`}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {!node.hasAccount
+                    ? `Stays private to you until ${node.firstName} joins GeoSmart.`
+                    : isBlockedRelative
+                      ? 'Unblock in options to resume exchanging suggestions.'
+                      : `Only you and ${node.firstName} see your suggestion until accepted.`}
+                </p>
+              </div>
+              {!isBlockedRelative && node.relationshipConfidence === 'confirmed' && (
+                <button
+                  type="button"
+                  onClick={() => setSuggestModalOpen(true)}
+                  className="min-h-11 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-[#05224C] whitespace-nowrap shrink-0 transition"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Suggest trait or fact</span>
+                </button>
+              )}
+            </section>
+          )}
 
           {/* 3. Stories, Photos & Voice Notes */}
           <PersonMemoriesPanel
@@ -1662,6 +1885,92 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             </div>
           </div>
         </div>
+      )}
+
+      {/* Block Relative Confirmation Popup */}
+      {!isSelf && node.hasAccount && node.linkedUid && confirmBlockRelative && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !blockingRelative) {
+              setConfirmBlockRelative(false);
+              setBlockRelativeError(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="block-relative-title"
+            className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
+          >
+            <div className="flex items-start gap-2.5 text-red-800">
+              <UserX className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h4 id="block-relative-title" className="text-base font-bold text-slate-900">
+                  Block {fullName}?
+                </h4>
+                <p className="text-xs leading-relaxed text-slate-600">
+                  {fullName} will not be able to suggest any traits or facts on your profile, and any pending suggestions from them will be dismissed. You can unblock them anytime in Privacy Dashboard.
+                </p>
+              </div>
+            </div>
+            {blockRelativeError && (
+              <p className="text-xs text-red-600 font-medium">{blockRelativeError}</p>
+            )}
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={blockingRelative}
+                onClick={() => {
+                  setConfirmBlockRelative(false);
+                  setBlockRelativeError(null);
+                }}
+                className="min-h-11 flex-1 rounded-xl bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 transition disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={blockingRelative}
+                onClick={async () => {
+                  if (!currentUser?.uid || !node.linkedUid) return;
+                  setBlockingRelative(true);
+                  setBlockRelativeError(null);
+                  try {
+                    await blockRelativeFs(currentUser.uid, {
+                      blockedUid: node.linkedUid,
+                      blockedName: fullName,
+                      reason: 'Blocked from family profile',
+                    });
+                    setIsBlockedRelative(true);
+                    setConfirmBlockRelative(false);
+                    onUpdated();
+                  } catch (err) {
+                    setBlockRelativeError(
+                      formatFirestoreUiError(err, 'Could not block this relative.'),
+                    );
+                  } finally {
+                    setBlockingRelative(false);
+                  }
+                }}
+                className="min-h-11 flex-1 rounded-xl bg-red-600 hover:bg-red-700 px-4 py-2 text-xs font-bold text-white transition disabled:opacity-50 whitespace-nowrap"
+              >
+                {blockingRelative ? 'Blocking…' : 'Confirm block'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {currentUser?.uid && suggestModalOpen && (
+        <SuggestProfileFactModal
+          isOpen={suggestModalOpen}
+          onClose={() => setSuggestModalOpen(false)}
+          suggesterUid={currentUser.uid}
+          node={node}
+          onSubmitted={onUpdated}
+        />
       )}
     </div>
   );

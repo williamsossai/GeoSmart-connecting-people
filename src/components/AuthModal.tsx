@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { useAuth } from './AuthContext.tsx';
 import { ShieldCheck, Mail, Lock, User, AlertCircle, CheckCircle2, Share2 } from 'lucide-react';
 import { getPendingInviteCode } from '../lib/branch-sharing.ts';
+import { LanguageSelector } from './LanguageSelector.tsx';
+import { useTranslation } from '../i18n/LanguageContext.tsx';
 
-function mapAuthErrorMessage(err: any): string {
+function mapAuthErrorMessage(err: any, fallbackMessage: string): string {
   switch (err?.code) {
     case 'auth/operation-not-allowed':
       return 'Email & password sign-in is not enabled in this Firebase project yet. Click "Continue with Google" above, or enable the Email/Password sign-in method in the Firebase Console.';
@@ -24,14 +26,15 @@ function mapAuthErrorMessage(err: any): string {
     case 'auth/popup-blocked':
       return 'Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again.';
     case 'auth/unauthorized-domain':
-      return `This app domain (${window.location.hostname}) is not authorized for Firebase sign-in. Add it to Firebase Console → Authentication → Settings → Authorized domains.`;
+      return `This app domain (${window.location.hostname}) is not authorized for Firebase sign-in. Add it to Firebase Console -> Authentication -> Settings -> Authorized domains.`;
     default:
-      return err?.message || 'Authentication failed. Please check your details and try again.';
+      return err?.message || fallbackMessage;
   }
 }
 
 export const AuthModal: React.FC = () => {
   const { signInWithGoogle, signInWithEmail, signUpWithEmail, resetPassword } = useAuth();
+  const { t } = useTranslation();
   const [pendingInviteCode] = useState<string | null>(() => getPendingInviteCode());
   const [mode, setMode] = useState<'signin' | 'signup'>(() => (getPendingInviteCode() ? 'signup' : 'signin'));
   const [displayName, setDisplayName] = useState('');
@@ -54,7 +57,7 @@ export const AuthModal: React.FC = () => {
         await signInWithEmail(email, password);
       }
     } catch (err: any) {
-      setError(mapAuthErrorMessage(err));
+      setError(mapAuthErrorMessage(err, t('auth.errorGeneric')));
     } finally {
       setSubmitting(false);
     }
@@ -67,7 +70,7 @@ export const AuthModal: React.FC = () => {
     try {
       await signInWithGoogle();
     } catch (err: any) {
-      setError(mapAuthErrorMessage(err));
+      setError(mapAuthErrorMessage(err, t('auth.errorGeneric')));
     } finally {
       setSubmitting(false);
     }
@@ -79,9 +82,9 @@ export const AuthModal: React.FC = () => {
     setSubmitting(true);
     try {
       await resetPassword(email);
-      setNotice(`Password reset email sent to ${email.trim()}. Check your inbox to set a new password.`);
+      setNotice(t('auth.resetSent', { email: email.trim() }));
     } catch (err: any) {
-      setError(mapAuthErrorMessage(err));
+      setError(mapAuthErrorMessage(err, t('auth.errorGeneric')));
     } finally {
       setSubmitting(false);
     }
@@ -95,9 +98,9 @@ export const AuthModal: React.FC = () => {
           <div className="inline-flex items-center justify-center w-12 h-12 rounded-lg bg-white/10 text-sky-300 font-bold text-xl mb-3 shadow-sm">
             GS
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">GeoSmart</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{t('app.name')}</h1>
           <p className="text-sm text-slate-300 mt-1 font-light">
-            Individual Relationship Foundation
+            {t('app.taglineFull')}
           </p>
         </div>
 
@@ -107,9 +110,9 @@ export const AuthModal: React.FC = () => {
             <div className="mb-5 p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-[#05224C] text-xs flex items-start space-x-2.5">
               <Share2 className="w-4 h-4 text-sky-700 flex-shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <p className="font-bold">You have a GeoSmart family branch invitation</p>
+                <p className="font-bold">{t('auth.inviteBannerTitle')}</p>
                 <p className="text-slate-600 leading-relaxed">
-                  Create your own verified GeoSmart account (or sign in) to review the invited branch and permission level, then accept or decline.
+                  {t('auth.inviteBannerBody')}
                 </p>
               </div>
             </div>
@@ -133,7 +136,7 @@ export const AuthModal: React.FC = () => {
           <button
             onClick={handleGoogleSignIn}
             disabled={submitting}
-            className="w-full flex items-center justify-center space-x-3 py-2.5 px-4 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-400 font-medium text-sm transition shadow-xs disabled:opacity-60"
+            className="w-full min-h-11 flex items-center justify-center space-x-3 py-2.5 px-4 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-400 font-medium text-sm transition shadow-xs disabled:opacity-60"
           >
             <svg className="w-5 h-5" viewBox="0 0 24 24">
               <path
@@ -153,7 +156,7 @@ export const AuthModal: React.FC = () => {
                 d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.25 2.63 1.26 6.58l4.02 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
               />
             </svg>
-            <span>Continue with Google</span>
+            <span>{t('auth.continueGoogle')}</span>
           </button>
 
           <div className="relative my-6 text-center">
@@ -161,7 +164,7 @@ export const AuthModal: React.FC = () => {
               <div className="w-full border-t border-slate-200"></div>
             </div>
             <span className="relative px-3 bg-white text-xs text-slate-500 font-medium uppercase tracking-wider">
-              {mode === 'signup' ? 'Create email & password account' : 'Email & password account'}
+              {mode === 'signup' ? t('auth.createEmailDivider') : t('auth.signInEmailDivider')}
             </span>
           </div>
 
@@ -170,7 +173,7 @@ export const AuthModal: React.FC = () => {
             {mode === 'signup' && (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
-                  Full Name
+                  {t('auth.fullName')}
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -178,7 +181,7 @@ export const AuthModal: React.FC = () => {
                     type="text"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="Your name"
+                    placeholder={t('auth.fullNamePlaceholder')}
                     className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C] focus:border-transparent"
                   />
                 </div>
@@ -187,7 +190,7 @@ export const AuthModal: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1">
-                Email Address
+                {t('auth.email')}
               </label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -196,7 +199,7 @@ export const AuthModal: React.FC = () => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
+                  placeholder={t('auth.emailPlaceholder')}
                   className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C] focus:border-transparent"
                 />
               </div>
@@ -205,7 +208,7 @@ export const AuthModal: React.FC = () => {
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide">
-                  Password
+                  {t('auth.password')}
                 </label>
                 {mode === 'signin' && (
                   <button
@@ -214,7 +217,7 @@ export const AuthModal: React.FC = () => {
                     onClick={() => void handleForgotPassword()}
                     className="text-[11px] font-medium text-[#05224C] hover:underline disabled:opacity-50"
                   >
-                    Forgot password?
+                    {t('auth.forgotPassword')}
                   </button>
                 )}
               </div>
@@ -235,16 +238,16 @@ export const AuthModal: React.FC = () => {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full mt-2 py-2.5 px-4 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white font-medium text-sm flex items-center justify-center space-x-2 transition shadow-sm disabled:opacity-60"
+              className="w-full min-h-11 mt-2 py-2.5 px-4 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white font-medium text-sm flex items-center justify-center space-x-2 transition shadow-sm disabled:opacity-60"
             >
-              <span>{mode === 'signup' ? 'Create account' : 'Sign in'}</span>
+              <span>{mode === 'signup' ? t('auth.createAccount') : t('auth.signIn')}</span>
             </button>
           </form>
 
           <div className="mt-6 pt-4 border-t border-slate-100 text-center text-xs text-slate-600">
             {mode === 'signin' ? (
               <p>
-                New to GeoSmart?{' '}
+                {t('auth.newToApp')}{' '}
                 <button
                   type="button"
                   onClick={() => {
@@ -254,12 +257,12 @@ export const AuthModal: React.FC = () => {
                   }}
                   className="font-semibold text-[#05224C] hover:underline"
                 >
-                  Create an email account
+                  {t('auth.createEmailLink')}
                 </button>
               </p>
             ) : (
               <p>
-                Already have an account?{' '}
+                {t('auth.alreadyHaveAccount')}{' '}
                 <button
                   type="button"
                   onClick={() => {
@@ -269,15 +272,18 @@ export const AuthModal: React.FC = () => {
                   }}
                   className="font-semibold text-[#05224C] hover:underline"
                 >
-                  Sign in instead
+                  {t('auth.signInInstead')}
                 </button>
               </p>
             )}
           </div>
 
-          <div className="mt-4 flex items-center justify-center space-x-1.5 text-[11px] text-slate-400 text-center">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Secure authentication & encrypted data storage</span>
+          <div className="mt-4 pt-3 border-t border-slate-100 flex flex-col items-center gap-2.5">
+            <LanguageSelector variant="compact" />
+            <div className="flex items-center justify-center space-x-1.5 text-[11px] text-slate-400 text-center">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+              <span>{t('auth.securityFooter')}</span>
+            </div>
           </div>
         </div>
       </div>

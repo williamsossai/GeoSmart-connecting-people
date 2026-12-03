@@ -60,6 +60,84 @@
           "description": "Personal biography",
           "maxLength": 1500
         },
+        "tagline": {
+          "type": "string",
+          "description": "Short personal tagline or life motto",
+          "maxLength": 160
+        },
+        "occupation": {
+          "type": "string",
+          "description": "Current work, craft, or occupation",
+          "maxLength": 120
+        },
+        "currentCity": {
+          "type": "string",
+          "description": "Current city or town of residence",
+          "maxLength": 120
+        },
+        "languages": {
+          "type": "array",
+          "description": "Spoken or heritage languages (max 12 items, each 1-40 chars)",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "traits": {
+          "type": "array",
+          "description": "Selected traits from the catalog (max 24 items across allowed categories only: talent, hobby, skill, passion, language, sport, craft)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "category": { "type": "string", "enum": ["talent", "hobby", "skill", "passion", "language", "sport", "craft"], "maxLength": 16 }
+            },
+            "required": ["id", "name", "category"]
+          }
+        },
+        "lifeHighlights": {
+          "type": "array",
+          "description": "Key personal life milestones and highlights (max 12 items)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "period": { "type": "string", "maxLength": 40 },
+              "detail": { "type": "string", "maxLength": 400 }
+            },
+            "required": ["id", "title", "period", "detail"]
+          }
+        },
+        "fieldVisibility": {
+          "type": "object",
+          "description": "Per-field visibility level (private by default, kin, or community)",
+          "properties": {
+            "photo": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "bio": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "tagline": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "occupation": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "currentCity": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "languages": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "traits": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "lifeHighlights": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "originSummary": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "birthDate": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "anniversaryDate": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 }
+          }
+        },
+        "birthDate": {
+          "type": "string",
+          "description": "Optional owner birth date in YYYY-MM-DD format (private by default)",
+          "maxLength": 16
+        },
+        "anniversaryDate": {
+          "type": "string",
+          "description": "Optional owner anniversary date in YYYY-MM-DD format (private by default)",
+          "maxLength": 16
+        },
         "currentResidenceSummary": {
           "type": "string",
           "description": "Current residence summary",
@@ -170,7 +248,7 @@
     },
     "SharedProfile": {
       "title": "SharedProfile",
-      "description": "Non-PII shareable profile summary for connected family members when profile visibility is shared or public.",
+      "description": "Non-PII shareable profile summary for connected family members when one or more profile fields or profile visibility are shared.",
       "type": "object",
       "properties": {
         "uid": {
@@ -203,6 +281,81 @@
           "type": "string",
           "enum": ["female", "male", "non_binary", "another", "unspecified"],
           "maxLength": 20
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "tagline": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "occupation": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "currentCity": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        "traits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "category": { "type": "string", "enum": ["talent", "hobby", "skill", "passion", "language", "sport", "craft"], "maxLength": 16 }
+            },
+            "required": ["id", "name", "category"]
+          }
+        },
+        "lifeHighlights": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "period": { "type": "string", "maxLength": 40 },
+              "detail": { "type": "string", "maxLength": 400 }
+            },
+            "required": ["id", "title", "period", "detail"]
+          }
+        },
+        "fieldVisibility": {
+          "type": "object",
+          "properties": {
+            "photo": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "bio": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "tagline": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "occupation": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "currentCity": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "languages": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "traits": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "lifeHighlights": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "originSummary": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "birthDate": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+            "anniversaryDate": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 }
+          }
+        },
+        "birthDate": {
+          "type": "string",
+          "description": "Shared only when fieldVisibility.birthDate is kin or community",
+          "maxLength": 16
+        },
+        "anniversaryDate": {
+          "type": "string",
+          "description": "Shared only when fieldVisibility.anniversaryDate is kin or community",
+          "maxLength": 16
         },
         "originSummary": {
           "type": "string",
@@ -1115,6 +1268,34 @@
           "enum": ["private", "family"],
           "maxLength": 16
         },
+        "promptId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "promptQuestion": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "narratorMode": {
+          "type": "string",
+          "enum": ["self", "elder_dictation"],
+          "maxLength": 32
+        },
+        "narratorName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "dictatedByPersonNumericId": {
+          "type": "integer"
+        },
+        "elderConsentId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "elderConsentSummary": {
+          "type": "string",
+          "maxLength": 280
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -1208,6 +1389,34 @@
         "allowedUids": {
           "type": "array",
           "description": "Bounded array (1..50) containing ownerUid and connected GeoSmart relative UIDs allowed to view and play the story"
+        },
+        "promptId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "promptQuestion": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "narratorMode": {
+          "type": "string",
+          "enum": ["self", "elder_dictation"],
+          "maxLength": 32
+        },
+        "narratorName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "dictatedByPersonNumericId": {
+          "type": "integer"
+        },
+        "elderConsentId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "elderConsentSummary": {
+          "type": "string",
+          "maxLength": 280
         },
         "createdAt": {
           "type": "string",
@@ -1674,6 +1883,332 @@
         "body",
         "createdAt"
       ]
+    },
+    "InternalMetricSummary": {
+      "title": "InternalMetricSummary",
+      "description": "Count-only platform summary metrics (total users, users with home place set, returning users, invitations sent and accepted). Never stores names, stories, emails, UIDs, or tracking events.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^global$"
+        },
+        "totalUsersCount": {
+          "type": "integer"
+        },
+        "usersWithHomePlaceCount": {
+          "type": "integer"
+        },
+        "returningUsersCount": {
+          "type": "integer"
+        },
+        "invitationsSentCount": {
+          "type": "integer"
+        },
+        "invitationsAcceptedCount": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "totalUsersCount",
+        "usersWithHomePlaceCount",
+        "returningUsersCount",
+        "invitationsSentCount",
+        "invitationsAcceptedCount",
+        "updatedAt"
+      ]
+    },
+    "InternalWeeklyMetrics": {
+      "title": "InternalWeeklyMetrics",
+      "description": "Count-only ISO weekly aggregate metrics (active families, returning users, invitations sent, invitations accepted). Contains zero personal content or user identifiers.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 13,
+          "maxLength": 16,
+          "pattern": "^week_[0-9]{4}_W[0-9]{2}$"
+        },
+        "weekKey": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 8,
+          "pattern": "^[0-9]{4}-W[0-9]{2}$"
+        },
+        "weekStartIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "weekEndIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "activeFamiliesCount": {
+          "type": "integer"
+        },
+        "returningUsersCount": {
+          "type": "integer"
+        },
+        "invitationsSentCount": {
+          "type": "integer"
+        },
+        "invitationsAcceptedCount": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "weekKey",
+        "weekStartIso",
+        "weekEndIso",
+        "activeFamiliesCount",
+        "returningUsersCount",
+        "invitationsSentCount",
+        "invitationsAcceptedCount",
+        "updatedAt"
+      ]
+    },
+    "TraitCatalogItem": {
+      "title": "TraitCatalogItem",
+      "description": "Admin-curated trait catalog entry across the 7 allowed categories only (talent, hobby, skill, passion, language, sport, craft).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "normalizedName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": {
+          "type": "string",
+          "enum": ["talent", "hobby", "skill", "passion", "language", "sport", "craft"],
+          "maxLength": 16
+        },
+        "aliases": {
+          "type": "array",
+          "description": "Normalized or display aliases (max 24 items, 1-60 chars)",
+          "items": { "type": "string", "minLength": 1, "maxLength": 60 }
+        },
+        "active": { "type": "boolean" },
+        "approvedFromSuggestionId": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "name", "normalizedName", "category",
+        "aliases", "active", "approvedFromSuggestionId", "createdByUid",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "TraitSuggestion": {
+      "title": "TraitSuggestion",
+      "description": "Private catalog suggestion submitted when an owner's typed trait matches no catalog name or alias. Visible strictly to submitter and admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "term": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "normalizedTerm": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": {
+          "type": "string",
+          "enum": ["talent", "hobby", "skill", "passion", "language", "sport", "craft"],
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "merged", "rejected"],
+          "maxLength": 16
+        },
+        "matchedTraitId": { "type": "string", "maxLength": 128 },
+        "matchedTraitName": { "type": "string", "maxLength": 80 },
+        "adminNote": { "type": "string", "maxLength": 240 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "submittedByUid", "term", "normalizedTerm",
+        "category", "status", "matchedTraitId", "matchedTraitName",
+        "adminNote", "reviewedByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "BlockedRelative": {
+      "title": "BlockedRelative",
+      "description": "Owner-managed blocklist entry preventing a connected relative from sending profile suggestions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "blockedUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "blockedName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "numericId", "ownerUid", "blockedUid", "blockedName", "reason", "createdAt"]
+    },
+    "KinProfileSuggestion": {
+      "title": "KinProfileSuggestion",
+      "description": "Private trait or profile fact suggested by a confirmed, unblocked relative with permission. Visible strictly to suggester and target owner (or suggester alone while target living relative has not joined).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "suggesterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "suggesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "relationshipLabel": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "targetMemberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetIsLiving": { "type": "boolean" },
+        "permissionProofType": {
+          "type": "string",
+          "enum": ["branch_permission", "confirmed_invite", "unjoined_living_private"],
+          "maxLength": 32
+        },
+        "permissionProofId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["trait", "fact"], "maxLength": 16 },
+        "trait": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+            "category": {
+              "type": "string",
+              "enum": ["talent", "hobby", "skill", "passion", "language", "sport", "craft"]
+            }
+          }
+        },
+        "factField": { "type": "string", "maxLength": 24 },
+        "factValue": { "type": "string", "maxLength": 1500 },
+        "factHighlight": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "period": { "type": "string", "maxLength": 40 },
+            "detail": { "type": "string", "maxLength": 400 }
+          }
+        },
+        "note": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"], "maxLength": 16 },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "offeredAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "suggesterUid", "suggesterName", "relationshipLabel",
+        "targetUid", "targetMemberId", "targetName", "targetIsLiving",
+        "permissionProofType", "permissionProofId", "kind", "factField", "factValue",
+        "note", "status", "reviewNote", "createdAt", "updatedAt"
+      ]
+    },
+    "FamilyEvent": {
+      "title": "FamilyEvent",
+      "description": "Branch-scoped family event (birthday, wedding, reunion, memorial, other) visible solely to authorized branch participants.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "branchOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchKey": { "type": "string", "minLength": 1, "maxLength": 180, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchScope": { "type": "string", "enum": ["all", "ancestors", "descendants", "siblings", "spouse_children", "person"], "maxLength": 24 },
+        "branchRootPersonId": { "type": "integer" },
+        "branchLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "eventType": { "type": "string", "enum": ["birthday", "wedding", "reunion", "memorial", "other"], "maxLength": 16 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "place": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "recurrence": { "type": "string", "enum": ["none", "yearly"], "maxLength": 16 },
+        "sourceDate": { "type": "string", "maxLength": 16 },
+        "isAutoGenerated": { "type": "boolean" },
+        "sourceKind": { "type": "string", "enum": ["manual", "profile_birthday", "profile_anniversary"], "maxLength": 24 },
+        "participantUids": { "type": "array", "description": "Bounded array (1..60) of UIDs with branch access allowed to view and RSVP" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "creatorUid", "creatorName", "branchOwnerUid", "branchKey",
+        "branchId", "branchScope", "branchRootPersonId", "branchLabel", "eventType",
+        "title", "date", "place", "description", "recurrence", "sourceDate",
+        "isAutoGenerated", "sourceKind", "participantUids", "createdAt", "updatedAt"
+      ]
+    },
+    "FamilyEventRsvp": {
+      "title": "FamilyEventRsvp",
+      "description": "Individual participant RSVP (going, maybe, no) under a branch-scoped family event.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "responderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["going", "maybe", "no"], "maxLength": 16 },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "numericId", "eventId", "responderName", "status", "note", "createdAt", "updatedAt"]
+    },
+    "ConsentRecord": {
+      "title": "ConsentRecord",
+      "description": "Revocable consent record capturing who consented to what and when (such as elder story dictation).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "personNumericId": { "type": "integer" },
+        "scope": { "type": "string", "enum": ["elder_story_dictation"], "maxLength": 40 },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "method": { "type": "string", "enum": ["verbal_in_person", "verbal_phone_video", "written_note"], "maxLength": 32 },
+        "storyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "revoked"], "maxLength": 16 },
+        "note": { "type": "string", "maxLength": 300 },
+        "consentedAtIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "revokedAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "ownerUid", "subjectName", "personNumericId",
+        "scope", "purpose", "method", "storyId", "status", "note",
+        "consentedAtIso", "revokedAtIso", "createdAt", "updatedAt"
+      ]
+    },
+    "PromptSkipRecord": {
+      "title": "PromptSkipRecord",
+      "description": "Per-user marker for a skipped gentle family prompt.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "skippedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "skippedAt"]
     }
   },
   "firestore": {
@@ -1704,6 +2239,18 @@
     "/users/{uid}/stories/{storyId}": {
       "schema": { "$ref": "#/entities/FamilyStoryRecord" },
       "description": "User family story metadata."
+    },
+    "/users/{uid}/blockedRelatives/{blockedUid}": {
+      "schema": { "$ref": "#/entities/BlockedRelative" },
+      "description": "Owner-only list of blocked relatives prevented from sending suggestions."
+    },
+    "/users/{uid}/consentRecords/{consentId}": {
+      "schema": { "$ref": "#/entities/ConsentRecord" },
+      "description": "Owner-only revocable consent records for elder story dictation."
+    },
+    "/users/{uid}/promptSkips/{promptId}": {
+      "schema": { "$ref": "#/entities/PromptSkipRecord" },
+      "description": "Owner-only skipped family prompt markers."
     },
     "/sharedFamilyStories/{storyId}": {
       "schema": { "$ref": "#/entities/SharedFamilyStory" },
@@ -1749,6 +2296,26 @@
       "schema": { "$ref": "#/entities/FamilyGroupInvitation" },
       "description": "Pending, accepted, declined, or revoked invitations to family groups."
     },
+    "/traitCatalog/{traitId}": {
+      "schema": { "$ref": "#/entities/TraitCatalogItem" },
+      "description": "Curated trait catalog readable by verified users when active; writable strictly by platform administrators."
+    },
+    "/traitSuggestions/{suggestionId}": {
+      "schema": { "$ref": "#/entities/TraitSuggestion" },
+      "description": "Private pending trait catalog suggestions visible strictly to the submitting user and platform administrators."
+    },
+    "/kinProfileSuggestions/{suggestionId}": {
+      "schema": { "$ref": "#/entities/KinProfileSuggestion" },
+      "description": "Private kin-suggested traits and profile facts visible strictly to the suggester and target profile owner (or suggester alone while target living person has not joined)."
+    },
+    "/familyEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/FamilyEvent" },
+      "description": "Branch-scoped family events accessible strictly to participants with branch access."
+    },
+    "/familyEvents/{eventId}/rsvps/{responderUid}": {
+      "schema": { "$ref": "#/entities/FamilyEventRsvp" },
+      "description": "Participant RSVPs (going, maybe, no) under a family event."
+    },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRole" },
       "description": "Trusted administrator directory (read-only to clients)."
@@ -1756,6 +2323,14 @@
     "/adminLogs/{logId}": {
       "schema": { "$ref": "#/entities/AdminAccessLog" },
       "description": "Immutable platform administrator audit logs."
+    },
+    "/internalMetricSummary/{summaryId}": {
+      "schema": { "$ref": "#/entities/InternalMetricSummary" },
+      "description": "Count-only cumulative internal metrics readable strictly by platform administrators."
+    },
+    "/internalWeeklyMetrics/{weekId}": {
+      "schema": { "$ref": "#/entities/InternalWeeklyMetrics" },
+      "description": "Count-only ISO weekly internal metrics readable strictly by platform administrators."
     }
   }
 }

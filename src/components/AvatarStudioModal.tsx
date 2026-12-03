@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
 import {
   Camera,
   Check,
@@ -25,8 +24,11 @@ import {
   normalizeAvatarStyle,
   type AvatarStyle,
 } from '../lib/avatar-presets.ts';
+import { optimizeImageForAvatar } from '../lib/story-media-utils.ts';
 import { CharacterIllustration, FlairIcon, UserAvatar } from './UserAvatar.tsx';
 import { useAuth } from './AuthContext.tsx';
+import { formatFirestoreUiError } from '../lib/firebase.ts';
+import { useTranslation } from '../i18n/LanguageContext.tsx';
 
 interface AvatarStudioModalProps {
   isOpen: boolean;
@@ -41,7 +43,7 @@ interface AvatarStudioModalProps {
 
 type StudioTab = 'characters' | 'frames' | 'photo';
 
-const CROP_CANVAS_SIZE = 320;
+const CROP_CANVAS_SIZE = 256;
 
 export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
   isOpen,
@@ -54,6 +56,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
   onSave,
 }) => {
   const { currentUser, idToken } = useAuth();
+  const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragStateRef = useRef<{ dragging: boolean; lastX: number; lastY: number }>({
@@ -66,6 +69,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
   const [style, setStyle] = useState<AvatarStyle>(() => normalizeAvatarStyle(initialAvatarStyle));
   const [avatarUrl, setAvatarUrl] = useState<string | null>(initialAvatarUrl || null);
   const [popKey, setPopKey] = useState(0);
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -160,7 +164,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
     setPopKey((k) => k + 1);
   };
 
-  const handleSelectFile = (selectedFile: File | null | undefined) => {
+  const handleSelectFile = async (selectedFile: File | null | undefined) => {
     if (!selectedFile) return;
     setErrorMsg(null);
     if (!selectedFile.type.startsWith('image/')) {
@@ -172,26 +176,35 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
       return;
     }
 
-    const nextObjectUrl = URL.createObjectURL(selectedFile);
-    const img = new Image();
-    img.onload = () => {
-      if (stagedObjectUrl) URL.revokeObjectURL(stagedObjectUrl);
-      setStagedObjectUrl(nextObjectUrl);
-      setStagedImage(img);
-      setZoom(1.1);
-      setOffsetX(0);
-      setOffsetY(0);
-      setRotationDeg(0);
-      setFlipX(false);
-      setFilterId('natural');
-      setStyle((prev) => ({ ...prev, mode: 'photo' }));
-      setPopKey((k) => k + 1);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(nextObjectUrl);
-      setErrorMsg('Could not read that image file. Try another photo.');
-    };
-    img.src = nextObjectUrl;
+    setPreparingPhoto(true);
+    try {
+      const optimizedBlob = await optimizeImageForAvatar(selectedFile);
+      const nextObjectUrl = URL.createObjectURL(optimizedBlob);
+      const img = new Image();
+      img.onload = () => {
+        if (stagedObjectUrl) URL.revokeObjectURL(stagedObjectUrl);
+        setStagedObjectUrl(nextObjectUrl);
+        setStagedImage(img);
+        setZoom(1.1);
+        setOffsetX(0);
+        setOffsetY(0);
+        setRotationDeg(0);
+        setFlipX(false);
+        setFilterId('natural');
+        setStyle((prev) => ({ ...prev, mode: 'photo' }));
+        setPopKey((k) => k + 1);
+        setPreparingPhoto(false);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(nextObjectUrl);
+        setPreparingPhoto(false);
+        setErrorMsg('Could not read that image file. Try another photo.');
+      };
+      img.src = nextObjectUrl;
+    } catch {
+      setPreparingPhoto(false);
+      setErrorMsg('Could not prepare that photo. Try another image.');
+    }
   };
 
   const exportCroppedBlob = async (img: HTMLImageElement): Promise<{ blob: Blob; contentType: 'image/webp' | 'image/jpeg' }> => {
@@ -199,15 +212,19 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
     drawStagedToCanvas(offscreen, img, CROP_CANVAS_SIZE);
 
     const webpBlob = await new Promise<Blob | null>((resolve) =>
-      offscreen.toBlob(resolve, 'image/webp', 0.85),
+      offscreen.toBlob(resolve, 'image/webp', 0.78),
     );
     if (webpBlob && webpBlob.type === 'image/webp' && webpBlob.size <= 512 * 1024) {
+      offscreen.width = 0;
+      offscreen.height = 0;
       return { blob: webpBlob, contentType: 'image/webp' };
     }
 
     const jpegBlob = await new Promise<Blob | null>((resolve) =>
-      offscreen.toBlob(resolve, 'image/jpeg', 0.84),
+      offscreen.toBlob(resolve, 'image/jpeg', 0.78),
     );
+    offscreen.width = 0;
+    offscreen.height = 0;
     if (!jpegBlob) {
       throw new Error('Could not process this image in your browser.');
     }
@@ -264,7 +281,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
       });
       onClose();
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Could not save your profile picture.');
+      setErrorMsg(formatFirestoreUiError(err, 'Could not save your profile picture.'));
     } finally {
       setSaving(false);
     }
@@ -307,16 +324,16 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 id="avatar-studio-title" className="font-bold text-base truncate">
-                Avatar &amp; Photo Studio
+                {t('avatar.title')}
               </h3>
               <p className="text-xs text-sky-200 truncate">
-                Upload a photo, craft an illustrated character, or roll the dice
+                {t('avatar.subtitle')}
               </p>
             </div>
           </div>
           <button
             type="button"
-            aria-label="Close avatar studio"
+            aria-label={t('common.close')}
             disabled={saving}
             onClick={onClose}
             className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition"
@@ -330,12 +347,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
           {/* Live Stage Preview + Surprise Me */}
           <div className="rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-50 via-white to-sky-50/70 p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-4">
-              <motion.div
-                key={popKey}
-                initial={{ scale: 0.88, rotate: -4 }}
-                animate={{ scale: 1, rotate: 0 }}
-                transition={{ type: 'spring', stiffness: 360, damping: 20 }}
-              >
+              <div key={popKey} className="transition-transform duration-200">
                 <UserAvatar
                   firstName={firstName}
                   lastName={lastName}
@@ -344,7 +356,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                   avatarStyle={style}
                   size="xl"
                 />
-              </motion.div>
+              </div>
 
               <div className="space-y-1">
                 <p className="text-sm font-bold text-slate-900">
@@ -353,7 +365,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                 <p className="text-xs font-medium text-sky-800">{statusLine}</p>
                 {/* Live mini previews for Nav & Family Tree */}
                 <div className="flex items-center gap-2 pt-1">
-                  <span className="text-[11px] text-slate-500">Tree &amp; Nav preview:</span>
+                  <span className="text-[11px] text-slate-500">{t('avatar.previewLabel')}</span>
                   <UserAvatar
                     firstName={firstName}
                     lastName={lastName}
@@ -381,7 +393,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 px-3.5 py-2 text-xs font-bold shadow-xs transition active:scale-95"
               >
                 <Dices className="w-4 h-4" />
-                <span>Surprise Me!</span>
+                <span>{t('avatar.surpriseMe')}</span>
               </button>
               <button
                 type="button"
@@ -398,7 +410,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                 }`}
               >
                 <UserIcon className="w-3.5 h-3.5" />
-                <span>Initials</span>
+                <span>{t('avatar.initials')}</span>
               </button>
             </div>
           </div>
@@ -421,7 +433,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
               }`}
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>Characters</span>
+              <span>{t('avatar.tabCharacters')}</span>
             </button>
             <button
               type="button"
@@ -433,7 +445,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
               }`}
             >
               <FlairIcon flair="crown" className="w-3.5 h-3.5 shrink-0" />
-              <span>Frames &amp; Flair</span>
+              <span>{t('avatar.tabFrames')}</span>
             </button>
             <button
               type="button"
@@ -445,7 +457,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
               }`}
             >
               <Camera className="w-3.5 h-3.5 shrink-0" />
-              <span>My Photo</span>
+              <span>{t('avatar.tabPhoto')}</span>
             </button>
           </div>
 
@@ -617,7 +629,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                 accept="image/jpeg,image/png,image/webp,image/gif"
                 className="hidden"
                 onChange={(e) => {
-                  handleSelectFile(e.target.files?.[0]);
+                  void handleSelectFile(e.target.files?.[0]);
                   e.target.value = '';
                 }}
               />
@@ -625,11 +637,12 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={preparingPhoto}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white px-4 py-2 text-xs font-semibold shadow-xs transition"
+                  className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white px-4 py-2 text-xs font-semibold shadow-xs transition disabled:opacity-60"
                 >
                   <ImagePlus className="w-4 h-4" />
-                  <span>{stagedImage ? 'Choose Another Photo' : 'Upload Photo'}</span>
+                  <span>{preparingPhoto ? t('avatar.preparingPhoto') : stagedImage ? t('avatar.chooseAnother') : t('avatar.uploadPhoto')}</span>
                 </button>
 
                 {googlePhotoUrl && (
@@ -645,7 +658,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                     className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 px-3.5 py-2 text-xs font-semibold transition"
                   >
                     <Camera className="w-3.5 h-3.5 text-sky-600" />
-                    <span>Use Google Photo</span>
+                    <span>{t('avatar.useGooglePhoto')}</span>
                   </button>
                 )}
 
@@ -661,12 +674,16 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                     className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-3 py-2 text-xs font-semibold transition"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Remove Photo</span>
+                    <span>{t('avatar.removePhoto')}</span>
                   </button>
                 )}
               </div>
 
-              {stagedImage ? (
+              {preparingPhoto ? (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center text-xs font-medium text-slate-600">
+                  {t('avatar.preparingPhoto')}
+                </div>
+              ) : stagedImage ? (
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-4">
                   <div className="flex flex-col sm:flex-row items-center gap-5">
                     {/* Interactive Drag-to-Pan Circular Cropper */}
@@ -693,15 +710,15 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                         }}
                         className="h-44 w-44 rounded-full border-4 border-white shadow-md cursor-grab active:cursor-grabbing touch-none bg-slate-200"
                       />
-                      <p className="text-[11px] text-slate-500">Drag photo to reposition</p>
+                      <p className="text-[11px] text-slate-500">{t('avatar.dragToReposition')}</p>
                     </div>
 
                     {/* Zoom / Rotate / Flip / Mood Filter Controls */}
                     <div className="flex-1 w-full space-y-3">
                       <div>
                         <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
-                          <span>Zoom</span>
-                          <span>{zoom.toFixed(1)}×</span>
+                          <span>{t('avatar.zoom')}</span>
+                          <span className="tabular-nums">{zoom.toFixed(1)}×</span>
                         </div>
                         <input
                           type="range"
@@ -721,7 +738,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                           className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                         >
                           <RotateCw className="w-3.5 h-3.5" />
-                          <span>Rotate 90°</span>
+                          <span>{t('avatar.rotate90')}</span>
                         </button>
                         <button
                           type="button"
@@ -733,13 +750,13 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                           }`}
                         >
                           <FlipHorizontal className="w-3.5 h-3.5" />
-                          <span>Flip</span>
+                          <span>{t('avatar.flip')}</span>
                         </button>
                       </div>
 
                       <div>
                         <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          Fun Photo Filter
+                          {t('avatar.photoFilter')}
                         </span>
                         <div className="grid grid-cols-3 gap-1.5">
                           {PHOTO_FILTER_PRESETS.map((preset) => (
@@ -778,10 +795,10 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                     <ImagePlus className="w-5 h-5" />
                   </div>
                   <p className="text-xs font-bold text-slate-800">
-                    Tap to choose a photo from your device
+                    {t('avatar.tapChoosePhoto')}
                   </p>
                   <p className="text-[11px] text-slate-500">
-                    Zoom, crop, rotate, add fun filters, and pair it with any frame in the Frames tab.
+                    {t('avatar.tapChoosePhotoHint')}
                   </p>
                 </div>
               )}
@@ -797,15 +814,15 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
             onClick={onClose}
             className="min-h-10 px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900"
           >
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || preparingPhoto}
             onClick={() => void handleSave()}
             className="min-h-10 px-5 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs sm:text-sm font-semibold transition shadow-xs disabled:opacity-60"
           >
-            {saving ? 'Saving look...' : 'Apply Profile Picture'}
+            {saving ? t('avatar.saving') : t('avatar.apply')}
           </button>
         </div>
       </div>

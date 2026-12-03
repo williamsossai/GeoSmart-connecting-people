@@ -10,7 +10,7 @@ import {
   signOut as fbSignOut,
   updateProfile,
 } from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase.ts';
+import { auth, formatFirestoreUiError, googleAuthProvider } from '../lib/firebase.ts';
 import { ensureUserDocumentFs, getUserOverviewFs } from '../lib/firestore-repo.ts';
 import type { GeoSmartOverview } from '../types.ts';
 import { getOfflineOverview, saveOfflineOverview, setOfflineUserScope } from '../lib/offline-vault.ts';
@@ -69,10 +69,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setServiceError(null);
         return true;
       }
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Your account is signed in, but GeoSmart could not load your details. Check your connection and try again.';
+      const message = formatFirestoreUiError(
+        err,
+        'Your account is signed in, but GeoSmart could not load your details. Check your connection and try again.',
+      );
       setServiceError(message);
       return false;
     }

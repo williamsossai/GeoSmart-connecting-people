@@ -38,6 +38,7 @@ export const FamilyStoriesView: React.FC<FamilyStoriesViewProps> = ({ members: p
     <div className="mx-auto max-w-5xl px-3 py-3 sm:px-6 sm:py-8">
       <PersonMemoriesPanel
         variant="page"
+        showPrompts
         members={loadedMembers}
         selfDisplayName={selfDisplayName}
         selfTreePersonId={userOverview?.person?.id}

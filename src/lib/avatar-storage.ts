@@ -1,7 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
-const AVATAR_BUCKET = process.env.SUPABASE_AVATAR_BUCKET?.trim() || 'profile-avatars';
 const AVATAR_LOCAL_DIR = path.join(process.cwd(), '.geosmart-avatars');
 const MAX_AVATAR_BYTES = 512 * 1024; // 512 KB
 
@@ -50,7 +49,8 @@ function getSupabaseAvatarConfig() {
   } catch {
     // Keep trimmed URL
   }
-  return { baseUrl, secretKey, bucket: AVATAR_BUCKET };
+  const bucket = process.env.SUPABASE_AVATAR_BUCKET?.trim() || 'profile-avatars';
+  return { baseUrl, secretKey, bucket };
 }
 
 function supabaseHeaders(secretKey: string, contentType?: string) {
@@ -132,9 +132,12 @@ export async function saveProfileAvatar(
           await fs.unlink(metaPath).catch(() => {});
           return;
         }
-      } catch {
-        // Fall through to local persistent fallback
+        console.warn(`[GeoSmart] Supabase avatar upload returned HTTP ${res.status}; using local fallback.`);
+      } catch (err) {
+        console.warn('[GeoSmart] Supabase avatar upload failed; using local fallback.', err instanceof Error ? err.message : '');
       }
+    } else {
+      console.warn('[GeoSmart] Supabase avatar bucket check failed; using local fallback.');
     }
   }
 
@@ -195,6 +198,18 @@ export async function readProfileAvatar(
             return { bytes: Buffer.from(arr), contentType };
           }
         }
+      }
+
+      const directRes = await fetch(
+        `${supa.baseUrl}/storage/v1/object/authenticated/${encodeURIComponent(supa.bucket)}/${encodeURIComponent(uid)}`,
+        {
+          headers: supabaseHeaders(supa.secretKey),
+        },
+      );
+      if (directRes.ok) {
+        const arr = await directRes.arrayBuffer();
+        const contentType = directRes.headers.get('content-type') || 'image/webp';
+        return { bytes: Buffer.from(arr), contentType };
       }
     } catch {
       return null;

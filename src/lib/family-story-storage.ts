@@ -193,9 +193,12 @@ export async function uploadFamilyStoryObject(
         if (response.ok) {
           return;
         }
-      } catch {
-        // Fall through to local persistent storage
+        console.warn(`[GeoSmart] Supabase story upload returned HTTP ${response.status}; using local fallback.`);
+      } catch (err) {
+        console.warn('[GeoSmart] Supabase story upload failed; using local fallback.', err instanceof Error ? err.message : '');
       }
+    } else {
+      console.warn(`[GeoSmart] Supabase story bucket unavailable (${supaStatus.reason || 'unknown'}); using local fallback.`);
     }
   }
 
@@ -236,6 +239,97 @@ export async function deleteFamilyStoryObject(storagePath: string) {
   }
 }
 
+type SupabaseStorageErrorBody = {
+  statusCode?: string | number;
+  code?: string;
+  message?: string;
+  error?: string;
+} | null;
+
+function isSupabaseNotFoundResponse(status: number, errBody: SupabaseStorageErrorBody): boolean {
+  if (status === 404) return true;
+  if (status === 400) {
+    const code = String(errBody?.statusCode || '');
+    const text = `${errBody?.code || ''} ${errBody?.error || ''} ${errBody?.message || ''}`;
+    if (
+      code === '404' ||
+      /NoSuchBucket|NoSuchKey|not[_ ]?found/i.test(text)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function deleteAllUserStoryObjects(
+  uid: string,
+  extraStoragePaths: string[] = [],
+): Promise<void> {
+  const sanitizedUid = uid.replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!sanitizedUid || sanitizedUid !== uid) {
+    throw new Error('Invalid user identifier for media cleanup.');
+  }
+
+  // 1. Delete all locally stored story media files for this user
+  const userLocalDir = path.join(STORY_LOCAL_DIR, sanitizedUid);
+  await fs.rm(userLocalDir, { recursive: true, force: true }).catch(() => {});
+
+  // 2. Delete all remote story media objects under `${uid}/` in Supabase Storage if configured
+  const config = getStorageConfig();
+  if (!config) return;
+
+  const keysToDelete = new Set<string>();
+  for (const raw of extraStoragePaths) {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (trimmed.startsWith(`${sanitizedUid}/`)) {
+      keysToDelete.add(trimmed);
+    }
+  }
+
+  try {
+    let offset = 0;
+    const pageSize = 500;
+    while (offset < 5000) {
+      const listRes = await fetch(
+        `${config.baseUrl}/storage/v1/object/list/${encodeURIComponent(config.bucket)}`,
+        {
+          method: 'POST',
+          headers: storageHeaders(config.secretKey, 'application/json'),
+          body: JSON.stringify({ prefix: `${sanitizedUid}/`, limit: pageSize, offset }),
+        },
+      );
+      if (!listRes.ok) break;
+      const items = (await listRes.json().catch(() => [])) as Array<{ name?: string }>;
+      if (!Array.isArray(items) || items.length === 0) break;
+      for (const item of items) {
+        if (item?.name) {
+          const fullKey = item.name.startsWith(`${sanitizedUid}/`)
+            ? item.name
+            : `${sanitizedUid}/${item.name}`;
+          keysToDelete.add(fullKey);
+        }
+      }
+      if (items.length < pageSize) break;
+      offset += pageSize;
+    }
+  } catch {
+    // Continue with any explicitly supplied paths
+  }
+
+  const allKeys = Array.from(keysToDelete);
+  for (let i = 0; i < allKeys.length; i += 100) {
+    const chunk = allKeys.slice(i, i + 100);
+    await fetch(
+      `${config.baseUrl}/storage/v1/object/${encodeURIComponent(config.bucket)}`,
+      {
+        method: 'DELETE',
+        headers: { ...storageHeaders(config.secretKey, 'application/json') },
+        body: JSON.stringify({ prefixes: chunk }),
+      },
+    ).catch(() => {});
+  }
+}
+
 export interface StoryMediaFetchResult {
   ok: boolean;
   status: number;
@@ -245,6 +339,17 @@ export interface StoryMediaFetchResult {
   acceptRanges: string | null;
   stream?: NodeJS.ReadableStream | null;
   webBody?: ReadableStream<Uint8Array> | null;
+}
+
+function emptyMediaFailure(status: number): StoryMediaFetchResult {
+  return {
+    ok: false,
+    status,
+    contentType: null,
+    contentLength: null,
+    contentRange: null,
+    acceptRanges: null,
+  };
 }
 
 export async function fetchFamilyStoryObject(
@@ -300,15 +405,33 @@ export async function fetchFamilyStoryObject(
 
   const config = getStorageConfig();
   if (!config) {
-    return {
-      ok: false,
-      status: 404,
-      contentType: null,
-      contentLength: null,
-      contentRange: null,
-      acceptRanges: null,
-    };
+    return emptyMediaFailure(404);
   }
+
+  const fetchAuthenticatedDirect = async (): Promise<StoryMediaFetchResult> => {
+    const directRes = await fetch(
+      `${config.baseUrl}/storage/v1/object/authenticated/${encodeURIComponent(config.bucket)}/${encodedPath(storagePath)}`,
+      {
+        headers: {
+          ...storageHeaders(config.secretKey),
+          ...(range ? { Range: range } : {}),
+        },
+      },
+    );
+    if (!directRes.ok && directRes.status !== 206) {
+      const errBody = (await directRes.clone().json().catch(() => null)) as SupabaseStorageErrorBody;
+      return emptyMediaFailure(isSupabaseNotFoundResponse(directRes.status, errBody) ? 404 : directRes.status);
+    }
+    return {
+      ok: true,
+      status: directRes.status,
+      contentType: directRes.headers.get('content-type'),
+      contentLength: directRes.headers.get('content-length'),
+      contentRange: directRes.headers.get('content-range'),
+      acceptRanges: directRes.headers.get('accept-ranges'),
+      webBody: directRes.body as ReadableStream<Uint8Array> | null,
+    };
+  };
 
   const signResponse = await fetch(
     `${config.baseUrl}/storage/v1/object/sign/${encodeURIComponent(config.bucket)}/${encodedPath(storagePath)}`,
@@ -319,12 +442,17 @@ export async function fetchFamilyStoryObject(
     },
   );
   if (!signResponse.ok) {
-    throw new Error(`Could not authorize media playback (${signResponse.status}).`);
+    const signErrBody = (await signResponse.clone().json().catch(() => null)) as SupabaseStorageErrorBody;
+    if (isSupabaseNotFoundResponse(signResponse.status, signErrBody)) {
+      return emptyMediaFailure(404);
+    }
+    return fetchAuthenticatedDirect();
   }
-  const result = (await signResponse.json()) as { signedURL?: string; signedUrl?: string };
+
+  const result = (await signResponse.json().catch(() => ({}))) as { signedURL?: string; signedUrl?: string };
   const signedUrl = result.signedURL || result.signedUrl;
   if (!signedUrl) {
-    throw new Error('Storage did not return a media URL.');
+    return fetchAuthenticatedDirect();
   }
   const mediaUrl =
     signedUrl.startsWith('http://') || signedUrl.startsWith('https://')
@@ -333,8 +461,12 @@ export async function fetchFamilyStoryObject(
         ? `${config.baseUrl}${signedUrl}`
         : `${config.baseUrl}/storage/v1${signedUrl.startsWith('/') ? signedUrl : `/${signedUrl}`}`;
   const response = await fetch(mediaUrl, { headers: range ? { Range: range } : undefined });
+  if (!response.ok && response.status !== 206) {
+    const mediaErrBody = (await response.clone().json().catch(() => null)) as SupabaseStorageErrorBody;
+    return emptyMediaFailure(isSupabaseNotFoundResponse(response.status, mediaErrBody) ? 404 : response.status);
+  }
   return {
-    ok: response.ok,
+    ok: true,
     status: response.status,
     contentType: response.headers.get('content-type'),
     contentLength: response.headers.get('content-length'),

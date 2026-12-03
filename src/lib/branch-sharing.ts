@@ -3,8 +3,10 @@ import type {
   BranchOption,
   BranchPermissionLevel,
   BranchScope,
+  FamilyEventType,
   FamilyMemberWithPerson,
 } from '../types.ts';
+import { formatFriendlyDateYmd } from './profile-visibility.ts';
 
 export const PENDING_INVITE_STORAGE_KEY = 'geosmart_pending_invite_code';
 
@@ -106,6 +108,70 @@ export function buildWhatsAppShareHref(shareText: string): string {
 
 export function buildSmsShareHref(shareText: string): string {
   return `sms:?&body=${encodeURIComponent(shareText)}`;
+}
+
+export function buildFamilyEventsLink(): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return `${origin}/family/events`;
+}
+
+export function formatFamilyEventTypeLabel(eventType: FamilyEventType): string {
+  switch (eventType) {
+    case 'birthday':
+      return 'Birthday';
+    case 'wedding':
+      return 'Wedding';
+    case 'reunion':
+      return 'Reunion';
+    case 'memorial':
+      return 'Memorial';
+    default:
+      return 'Family event';
+  }
+}
+
+export function buildEventInvitationShareText(opts: {
+  title: string;
+  eventType: FamilyEventType;
+  date: string;
+  place?: string | null;
+  branchLabel: string;
+  description?: string | null;
+  inviterName?: string | null;
+  eventsUrl?: string;
+}): string {
+  const cleanDate = formatFriendlyDateYmd(opts.date) || opts.date;
+  const cleanPlace = (opts.place || '').trim();
+  const cleanDesc = (opts.description || '').trim().slice(0, 180);
+  const url = opts.eventsUrl || buildFamilyEventsLink();
+
+  if (opts.eventType === 'memorial') {
+    const lines = [
+      `Family memorial notice: ${opts.title}`,
+      `Date: ${cleanDate}`,
+      ...(cleanPlace ? [`Place: ${cleanPlace}`] : []),
+      `Branch: ${opts.branchLabel}`,
+      ...(cleanDesc ? ['', cleanDesc] : []),
+      '',
+      `Kindly share your attendance (Attending, May attend, or Unable to attend) in GeoSmart: ${url}`,
+    ];
+    return lines.join('\n');
+  }
+
+  const header = opts.inviterName
+    ? `${opts.inviterName} invited you to a family ${formatFamilyEventTypeLabel(opts.eventType).toLowerCase()}: ${opts.title}`
+    : `Family ${formatFamilyEventTypeLabel(opts.eventType).toLowerCase()} invitation: ${opts.title}`;
+
+  const lines = [
+    header,
+    `Date: ${cleanDate}`,
+    ...(cleanPlace ? [`Place: ${cleanPlace}`] : []),
+    `Branch: ${opts.branchLabel}`,
+    ...(cleanDesc ? ['', cleanDesc] : []),
+    '',
+    `Reply Going, Maybe, or No in GeoSmart Family Events: ${url}`,
+  ];
+  return lines.join('\n');
 }
 
 export function filterMembersForBranch(

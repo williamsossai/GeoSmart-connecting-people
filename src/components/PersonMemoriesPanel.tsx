@@ -9,26 +9,36 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ShieldOff,
   Square,
   Trash2,
   Upload,
+  UserCheck,
   Users,
   Video,
   X,
 } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
+import { FamilyPromptsPanel } from './FamilyPromptsPanel.tsx';
 import { OverflowMenu } from './OverflowMenu.tsx';
 import type {
+  ElderConsentMethod,
   FamilyMemberWithPerson,
   FamilyStorySummary,
   StoryItemKind,
   StoryMediaType,
+  StoryNarratorMode,
 } from '../types.ts';
 import {
   deleteFamilyStoryFs,
   getFamilyStoriesFs,
+  listSkippedPromptIdsFs,
+  revokeConsentRecordFs,
+  skipFamilyPromptFs,
+  unskipFamilyPromptFs,
   updateFamilyStorySharingFs,
 } from '../lib/firestore-repo.ts';
+import { getPromptById, type FamilyPromptItem } from '../lib/family-prompts.ts';
 import {
   formatCompactFileSize,
   formatDurationSeconds,
@@ -46,6 +56,14 @@ import {
   processPendingStoryUpload,
   type PendingStoryUploadItem,
 } from '../lib/story-upload-queue.ts';
+import {
+  clearFormDraft,
+  loadFormDraft,
+  OFFLINE_SYNC_COMPLETE_EVENT,
+  refreshPendingSyncCount,
+  saveFormDraft,
+} from '../lib/offline-sync.ts';
+import { useTranslation } from '../i18n/LanguageContext.tsx';
 
 type ComposerKind = 'voice_note' | 'photo' | 'story' | 'video';
 
@@ -68,6 +86,8 @@ interface PersonMemoriesPanelProps {
   onStoriesChanged?: (stories: FamilyStorySummary[]) => void;
   /** Compact embedding inside a modal vs full page view */
   variant?: 'modal' | 'page';
+  /** Show the Gentle Family Prompts library and Prompt of the Week */
+  showPrompts?: boolean;
 }
 
 export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
@@ -78,13 +98,34 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   selfDisplayName = 'You',
   onStoriesChanged,
   variant = 'page',
+  showPrompts = false,
 }) => {
   const { currentUser, idToken } = useAuth();
+  const { t } = useTranslation();
   const isPersonLocked = typeof lockedPersonNumericId === 'number';
+  const MEMORY_DRAFT_KEY = `memory-composer-${isPersonLocked ? lockedPersonNumericId : 'hub'}`;
+
+  interface MemoryComposerDraft {
+    composerKind: ComposerKind;
+    selectedPersonId: number;
+    title: string;
+    description: string;
+    languageChoice: string;
+    customLanguage: string;
+    visibility: 'private' | 'family';
+    promptId?: string;
+    narratorMode?: StoryNarratorMode;
+    elderPersonNumericId?: number;
+    elderManualName?: string;
+    elderConsentMethod?: ElderConsentMethod;
+    elderConsentNote?: string;
+  }
 
   // Data state
   const [stories, setStories] = useState<FamilyStorySummary[]>([]);
   const [pendingItems, setPendingItems] = useState<PendingStoryUploadItem[]>([]);
+  const [skippedPromptIds, setSkippedPromptIds] = useState<string[]>([]);
+  const [busyPromptId, setBusyPromptId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -101,6 +142,14 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   const [customLanguage, setCustomLanguage] = useState<string>('');
   const [visibility, setVisibility] = useState<'private' | 'family'>('private');
   const [consentConfirmed, setConsentConfirmed] = useState(false);
+  const [selectedPrompt, setSelectedPrompt] = useState<FamilyPromptItem | null>(null);
+  const [narratorMode, setNarratorMode] = useState<StoryNarratorMode>('self');
+  const [elderPersonNumericId, setElderPersonNumericId] = useState<number>(0);
+  const [elderManualName, setElderManualName] = useState('');
+  const [elderConsentMethod, setElderConsentMethod] =
+    useState<ElderConsentMethod>('verbal_in_person');
+  const [elderConsentNote, setElderConsentNote] = useState('');
+  const [draftRestored, setDraftRestored] = useState(false);
 
   // File / Voice recording state
   const [selectedBlob, setSelectedBlob] = useState<Blob | null>(null);
@@ -138,9 +187,12 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   // Item actions
   const [sharingId, setSharingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [revokingConsentId, setRevokingConsentId] = useState<string | null>(null);
   const [retryingQueueId, setRetryingQueueId] = useState<string | null>(null);
   const [pendingShareStory, setPendingShareStory] = useState<FamilyStorySummary | null>(null);
   const [pendingDeleteStory, setPendingDeleteStory] = useState<FamilyStorySummary | null>(null);
+  const [pendingRevokeConsentStory, setPendingRevokeConsentStory] =
+    useState<FamilyStorySummary | null>(null);
   const [isOffline, setIsOffline] = useState(
     typeof navigator !== 'undefined' ? !navigator.onLine : false,
   );
@@ -192,12 +244,18 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
     if (!currentUser?.uid) return;
     setLoading(true);
     try {
-      const [remoteStories, queued] = await Promise.all([
+      const [remoteStories, queued, skips] = await Promise.all([
         getFamilyStoriesFs(currentUser.uid),
         listPendingStoryUploads(currentUser.uid),
+        showPrompts
+          ? listSkippedPromptIdsFs(currentUser.uid).catch(() => [] as string[])
+          : Promise.resolve([] as string[]),
       ]);
       setStories(remoteStories);
       setPendingItems(queued);
+      if (showPrompts) {
+        setSkippedPromptIds(skips);
+      }
       onStoriesChanged?.(remoteStories);
     } catch (loadErr: any) {
       setError(loadErr?.message || 'Could not load saved memories.');
@@ -219,14 +277,69 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
     const onOffline = () => setIsOffline(true);
     const onOnline = () => {
       setIsOffline(false);
+      void loadAll();
+    };
+    const onSynced = () => {
+      void loadAll();
     };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
+    window.addEventListener(OFFLINE_SYNC_COMPLETE_EVENT, onSynced);
     return () => {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener(OFFLINE_SYNC_COMPLETE_EVENT, onSynced);
     };
-  }, []);
+  }, [currentUser?.uid]);
+
+  useEffect(() => {
+    if (!composerOpen || !currentUser?.uid) return;
+    if (
+      !title.trim() &&
+      !description.trim() &&
+      !languageChoice &&
+      !customLanguage.trim() &&
+      !selectedPrompt &&
+      narratorMode === 'self'
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      saveFormDraft<MemoryComposerDraft>(currentUser.uid, MEMORY_DRAFT_KEY, {
+        composerKind,
+        selectedPersonId,
+        title,
+        description,
+        languageChoice,
+        customLanguage,
+        visibility,
+        promptId: selectedPrompt?.id || '',
+        narratorMode,
+        elderPersonNumericId,
+        elderManualName,
+        elderConsentMethod,
+        elderConsentNote,
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [
+    composerOpen,
+    currentUser?.uid,
+    MEMORY_DRAFT_KEY,
+    composerKind,
+    selectedPersonId,
+    title,
+    description,
+    languageChoice,
+    customLanguage,
+    visibility,
+    selectedPrompt,
+    narratorMode,
+    elderPersonNumericId,
+    elderManualName,
+    elderConsentMethod,
+    elderConsentNote,
+  ]);
 
   // Clean up preview URLs & microphone streams on unmount
   useEffect(() => {
@@ -290,7 +403,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
     if (audioVideoInputRef.current) audioVideoInputRef.current.value = '';
   };
 
-  const resetComposer = () => {
+  const resetComposer = (clearStoredDraft = false) => {
     clearDraftMedia();
     setTitle('');
     setDescription('');
@@ -298,8 +411,18 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
     setCustomLanguage('');
     setVisibility('private');
     setConsentConfirmed(false);
+    setSelectedPrompt(null);
+    setNarratorMode('self');
+    setElderPersonNumericId(0);
+    setElderManualName('');
+    setElderConsentMethod('verbal_in_person');
+    setElderConsentNote('');
     setRecorderError(null);
     setRecordingSeconds(0);
+    setDraftRestored(false);
+    if (clearStoredDraft && currentUser?.uid) {
+      clearFormDraft(currentUser.uid, MEMORY_DRAFT_KEY);
+    }
   };
 
   const activePersonName = useMemo(() => {
@@ -526,6 +649,36 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
     return languageChoice.trim().slice(0, 60);
   }, [languageChoice, customLanguage]);
 
+  const elderMemberOptions = useMemo(() => {
+    return members
+      .map((m) => ({
+        personId: m.personId,
+        label: `${m.firstName} ${m.lastName}`.trim(),
+        isLiving: m.isLiving,
+      }))
+      .filter((m) => m.label.length > 0);
+  }, [members]);
+
+  const resolvedElderName = useMemo(() => {
+    if (narratorMode !== 'elder_dictation') return '';
+    if (elderPersonNumericId > 0) {
+      const matched = elderMemberOptions.find((m) => m.personId === elderPersonNumericId);
+      if (matched) return matched.label;
+      if (isPersonLocked && lockedPersonNumericId === elderPersonNumericId && lockedPersonName) {
+        return lockedPersonName;
+      }
+    }
+    return elderManualName.trim().slice(0, 120);
+  }, [
+    narratorMode,
+    elderPersonNumericId,
+    elderMemberOptions,
+    elderManualName,
+    isPersonLocked,
+    lockedPersonNumericId,
+    lockedPersonName,
+  ]);
+
   const handleSaveItem = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!currentUser?.uid) return;
@@ -570,8 +723,17 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       itemKind = mediaType === 'audio' ? 'voice_note' : 'video';
     }
 
+    if (narratorMode === 'elder_dictation' && !resolvedElderName) {
+      setError('Select a family elder or enter the name of the elder who dictated this answer.');
+      return;
+    }
+
     if (!consentConfirmed) {
-      setError('Confirm you have permission from any living people included in this item.');
+      setError(
+        narratorMode === 'elder_dictation'
+          ? `Confirm that ${resolvedElderName || 'the elder'} agreed to record this answer and save the permission record.`
+          : 'Confirm you have permission from any living people included in this item.',
+      );
       return;
     }
 
@@ -599,6 +761,14 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
         personName: targetPersonName,
         visibility,
         consentConfirmed,
+        promptId: selectedPrompt?.id || '',
+        promptQuestion: selectedPrompt?.question || '',
+        narratorMode,
+        narratorName: narratorMode === 'elder_dictation' ? resolvedElderName : '',
+        dictatedByPersonNumericId:
+          narratorMode === 'elder_dictation' ? elderPersonNumericId : 0,
+        elderConsentMethod: narratorMode === 'elder_dictation' ? elderConsentMethod : undefined,
+        elderConsentNote: narratorMode === 'elder_dictation' ? elderConsentNote.trim() : '',
         fileBlob: mediaType === 'text' ? null : selectedBlob,
         fileName: mediaType === 'text' ? 'story.txt' : selectedFileName || 'upload',
         contentType: mediaType === 'text' ? 'text/plain' : selectedContentType,
@@ -606,24 +776,34 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       });
 
       setPendingItems((prev) => [queued, ...prev]);
+      clearFormDraft(currentUser.uid, MEMORY_DRAFT_KEY);
+      setDraftRestored(false);
+      void refreshPendingSyncCount(currentUser.uid);
 
       const result = await processPendingStoryUpload(queued, currentUser.uid, getFreshToken);
       const updatedQueue = await listPendingStoryUploads(currentUser.uid);
       setPendingItems(updatedQueue);
+      void refreshPendingSyncCount(currentUser.uid);
 
       if (result.success) {
-        resetComposer();
+        const wasElderDictation = narratorMode === 'elder_dictation';
+        const chosenVisibility = visibility;
+        resetComposer(true);
         setComposerOpen(false);
         const refreshed = await getFamilyStoriesFs(currentUser.uid);
         setStories(refreshed);
         onStoriesChanged?.(refreshed);
         setNotice(
-          visibility === 'family'
-            ? 'Saved and shared with direct family connections.'
-            : 'Saved privately to this person.',
+          wasElderDictation
+            ? chosenVisibility === 'family'
+              ? 'Saved with elder permission recorded and shared with direct family connections.'
+              : 'Saved privately to your profile with elder permission recorded.'
+            : chosenVisibility === 'family'
+              ? 'Saved and shared with direct family connections.'
+              : 'Saved privately.',
         );
       } else {
-        resetComposer();
+        resetComposer(true);
         setComposerOpen(false);
         setError('error' in result ? result.error : 'Upload failed.');
       }
@@ -643,6 +823,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       const result = await processPendingStoryUpload(item.id, currentUser.uid, getFreshToken);
       const updatedQueue = await listPendingStoryUploads(currentUser.uid);
       setPendingItems(updatedQueue);
+      void refreshPendingSyncCount(currentUser.uid);
       if (result.success) {
         const refreshed = await getFamilyStoriesFs(currentUser.uid);
         setStories(refreshed);
@@ -668,6 +849,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
     }
     const updatedQueue = await listPendingStoryUploads(currentUser.uid);
     setPendingItems(updatedQueue);
+    void refreshPendingSyncCount(currentUser.uid);
   };
 
   const handlePreviewPendingBlob = (item: PendingStoryUploadItem) => {
@@ -789,29 +971,99 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
     }
   };
 
-  const matchesPerson = (personNumericId: number) => {
+  const executeRevokeElderConsent = async (story: FamilyStorySummary) => {
+    if (!currentUser?.uid || !story.elderConsentId) return;
+    setRevokingConsentId(story.elderConsentId);
+    setError(null);
+    setNotice(null);
+    try {
+      await revokeConsentRecordFs(currentUser.uid, story.elderConsentId);
+      const refreshed = await getFamilyStoriesFs(currentUser.uid);
+      setStories(refreshed);
+      onStoriesChanged?.(refreshed);
+      setNotice(
+        story.visibility === 'family'
+          ? 'Elder permission revoked and this story has been returned to private.'
+          : 'Elder permission revoked.',
+      );
+    } catch (revokeErr: any) {
+      setError(revokeErr?.message || 'Could not revoke permission.');
+    } finally {
+      setRevokingConsentId(null);
+      setPendingRevokeConsentStory(null);
+    }
+  };
+
+  const handleSkipPrompt = async (promptId: string) => {
+    if (!currentUser?.uid) return;
+    setBusyPromptId(promptId);
+    setError(null);
+    try {
+      await skipFamilyPromptFs(currentUser.uid, promptId);
+      setSkippedPromptIds((prev) => (prev.includes(promptId) ? prev : [...prev, promptId]));
+    } catch (skipErr: any) {
+      setError(skipErr?.message || 'Could not skip prompt.');
+    } finally {
+      setBusyPromptId(null);
+    }
+  };
+
+  const handleUnskipPrompt = async (promptId: string) => {
+    if (!currentUser?.uid) return;
+    setBusyPromptId(promptId);
+    setError(null);
+    try {
+      await unskipFamilyPromptFs(currentUser.uid, promptId);
+      setSkippedPromptIds((prev) => prev.filter((id) => id !== promptId));
+    } catch (unskipErr: any) {
+      setError(unskipErr?.message || 'Could not restore prompt.');
+    } finally {
+      setBusyPromptId(null);
+    }
+  };
+
+  const matchesPerson = (personNumericId: number, dictatedByPersonNumericId?: number) => {
     if (isPersonLocked) {
       if (lockedPersonNumericId === 0) {
         return personNumericId === 0 || (selfTreePersonId ? personNumericId === selfTreePersonId : false);
       }
-      return personNumericId === lockedPersonNumericId;
+      return (
+        personNumericId === lockedPersonNumericId ||
+        dictatedByPersonNumericId === lockedPersonNumericId
+      );
     }
     if (filterPersonId === 'all') return true;
     if (filterPersonId === 0) {
       return personNumericId === 0 || (selfTreePersonId ? personNumericId === selfTreePersonId : false);
     }
-    return personNumericId === filterPersonId;
+    return (
+      personNumericId === filterPersonId ||
+      dictatedByPersonNumericId === filterPersonId
+    );
   };
 
+  const answeredPromptIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const s of stories) {
+      if (s.isOwner && s.promptId) {
+        ids.add(s.promptId);
+      }
+    }
+    return ids;
+  }, [stories]);
+
   const visiblePendingItems = useMemo(
-    () => pendingItems.filter((item) => matchesPerson(item.personNumericId)),
+    () =>
+      pendingItems.filter((item) =>
+        matchesPerson(item.personNumericId, item.dictatedByPersonNumericId),
+      ),
     [pendingItems, isPersonLocked, lockedPersonNumericId, filterPersonId, selfTreePersonId],
   );
 
   const visibleStories = useMemo(
     () =>
       stories.filter((story) => {
-        if (!matchesPerson(story.personNumericId)) return false;
+        if (!matchesPerson(story.personNumericId, story.dictatedByPersonNumericId)) return false;
         if (!isPersonLocked && filterKind !== 'all' && story.itemKind !== filterKind) return false;
         return true;
       }),
@@ -847,11 +1099,61 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   const openQuickAction = (kind: ComposerKind) => {
     setError(null);
     setRecorderError(null);
+    if (!composerOpen && !title.trim() && !description.trim()) {
+      const saved = loadFormDraft<MemoryComposerDraft>(currentUser?.uid, MEMORY_DRAFT_KEY);
+      if (saved?.data) {
+        if (!isPersonLocked && typeof saved.data.selectedPersonId === 'number') {
+          setSelectedPersonId(saved.data.selectedPersonId);
+        }
+        setTitle(saved.data.title || '');
+        setDescription(saved.data.description || '');
+        setLanguageChoice(saved.data.languageChoice || '');
+        setCustomLanguage(saved.data.customLanguage || '');
+        setVisibility(saved.data.visibility === 'family' ? 'family' : 'private');
+        setSelectedPrompt(getPromptById(saved.data.promptId) || null);
+        setNarratorMode(saved.data.narratorMode === 'elder_dictation' ? 'elder_dictation' : 'self');
+        setElderPersonNumericId(saved.data.elderPersonNumericId || 0);
+        setElderManualName(saved.data.elderManualName || '');
+        setElderConsentMethod(saved.data.elderConsentMethod || 'verbal_in_person');
+        setElderConsentNote(saved.data.elderConsentNote || '');
+        setDraftRestored(true);
+      }
+    }
     setComposerKind(kind);
     setComposerOpen(true);
     if (kind !== composerKind) {
       clearDraftMedia();
     }
+  };
+
+  const openPromptComposer = (
+    prompt: FamilyPromptItem,
+    mode: 'story' | 'photo' | 'voice_note',
+    elderMode = false,
+  ) => {
+    setError(null);
+    setRecorderError(null);
+    clearDraftMedia();
+    setSelectedPrompt(prompt);
+    if (!isPersonLocked) {
+      setSelectedPersonId(0);
+    }
+    setComposerKind(mode);
+    setTitle(prompt.question.slice(0, 120));
+    setDescription('');
+    setVisibility('private');
+    setConsentConfirmed(false);
+    setDraftRestored(false);
+    if (elderMode) {
+      setNarratorMode('elder_dictation');
+      if (isPersonLocked && lockedPersonNumericId && lockedPersonNumericId > 0) {
+        setElderPersonNumericId(lockedPersonNumericId);
+        setElderManualName(lockedPersonName || '');
+      }
+    } else {
+      setNarratorMode('self');
+    }
+    setComposerOpen(true);
   };
 
   return (
@@ -868,13 +1170,13 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           >
             {isPersonLocked
               ? lockedPersonNumericId === 0
-                ? 'Your memories'
-                : `Memories of ${activeShortPersonName}`
-              : 'Stories, photos & voice notes'}
+                ? t('stories.yourMemories')
+                : t('stories.memoriesOf', { name: activeShortPersonName })
+              : t('stories.hubTitle')}
           </h4>
           {variant === 'page' && (
             <p className="mt-0.5 text-xs text-slate-600">
-              Every item is private by default. Voice notes work with one tap and retry if your connection drops.
+              {t('stories.subtitle')}
             </p>
           )}
         </div>
@@ -888,9 +1190,22 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
         >
           <AlertCircle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
           <span>
-            You are offline. You can still record a voice note, pick a photo, or write a story — it will save on this device so you can retry upload when connected.
+            {t('stories.offlineNotice')}
           </span>
         </div>
+      )}
+
+      {/* Prompt of the Week & Gentle Prompt Library */}
+      {showPrompts && (
+        <FamilyPromptsPanel
+          skippedPromptIds={skippedPromptIds}
+          answeredPromptIds={answeredPromptIds}
+          onSelectPrompt={openPromptComposer}
+          onSkipPrompt={handleSkipPrompt}
+          onUnskipPrompt={handleUnskipPrompt}
+          busyPromptId={busyPromptId}
+          compact={variant === 'modal'}
+        />
       )}
 
       {/* Always-mounted hidden photo input so mobile browsers allow synchronous picker trigger */}
@@ -909,7 +1224,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       <div className={variant === 'modal' ? 'grid grid-cols-3 gap-2' : 'grid grid-cols-1 sm:grid-cols-3 gap-2'}>
         <button
           type="button"
-          aria-label={isRecording ? 'Tap to stop recording voice note' : 'Tap to record voice note'}
+          aria-label={isRecording ? 'Tap to stop recording voice note' : t('stories.tapRecord')}
           onClick={() => void handleOneTapRecordToggle()}
           className={`${
             variant === 'modal' ? 'min-h-11 px-2.5' : 'min-h-12 px-3.5'
@@ -922,12 +1237,12 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           {isRecording ? (
             <>
               <Square className="h-3.5 w-3.5 fill-current shrink-0" />
-              <span className="tabular-nums">Stop · {formatDurationSeconds(recordingSeconds)}</span>
+              <span className="tabular-nums">{t('stories.stop')} · {formatDurationSeconds(recordingSeconds)}</span>
             </>
           ) : (
             <>
               <Mic className="h-3.5 w-3.5 shrink-0" />
-              <span>{variant === 'modal' ? 'Voice note' : 'Tap to record voice note'}</span>
+              <span>{variant === 'modal' ? t('stories.tapRecordShort') : t('stories.tapRecord')}</span>
             </>
           )}
         </button>
@@ -944,7 +1259,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           } rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap disabled:opacity-50`}
         >
           <Camera className="h-3.5 w-3.5 shrink-0" />
-          <span>{variant === 'modal' ? 'Photo' : 'Add photo'}</span>
+          <span>{variant === 'modal' ? t('stories.addPhotoShort') : t('stories.addPhoto')}</span>
         </button>
 
         <button
@@ -956,7 +1271,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           } rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap disabled:opacity-50`}
         >
           <Plus className="h-3.5 w-3.5 shrink-0" />
-          <span>{variant === 'modal' ? 'Story' : 'Write story'}</span>
+          <span>{variant === 'modal' ? t('stories.writeStoryShort') : t('stories.writeStory')}</span>
         </button>
       </div>
 
@@ -1074,6 +1389,19 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 ))}
               </div>
 
+              {draftRestored && (
+                <div role="status" className="flex items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                  <span>{t('connectivity.draftRestored')}</span>
+                  <button
+                    type="button"
+                    onClick={() => resetComposer(true)}
+                    className="shrink-0 font-semibold text-[#05224C] underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+
               {(error || recorderError) && (
                 <div
                   role="alert"
@@ -1083,10 +1411,132 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 </div>
               )}
 
+              {selectedPrompt && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-3.5 py-2.5 flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-amber-900">Answering family prompt</p>
+                    <p className="text-xs font-semibold text-[#05224C] mt-0.5 leading-snug">
+                      {selectedPrompt.question}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPrompt(null)}
+                    className="min-h-9 px-2 text-xs font-semibold text-slate-600 hover:text-slate-900 shrink-0 underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+
+              {/* Narrator mode selector: own answer vs elder dictating */}
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <p className="text-xs font-semibold text-slate-800">Whose answer is this?</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={narratorMode === 'self'}
+                    onClick={() => {
+                      setNarratorMode('self');
+                      setConsentConfirmed(false);
+                    }}
+                    className={`min-h-11 rounded-lg border px-2.5 text-xs font-semibold transition ${
+                      narratorMode === 'self'
+                        ? 'border-[#05224C] bg-[#05224C] text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    My own answer
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={narratorMode === 'elder_dictation'}
+                    onClick={() => {
+                      setNarratorMode('elder_dictation');
+                      setConsentConfirmed(false);
+                      if (isPersonLocked && lockedPersonNumericId && lockedPersonNumericId > 0) {
+                        setElderPersonNumericId(lockedPersonNumericId);
+                        setElderManualName(lockedPersonName || '');
+                      }
+                    }}
+                    className={`min-h-11 rounded-lg border px-2.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
+                      narratorMode === 'elder_dictation'
+                        ? 'border-[#05224C] bg-[#05224C] text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                    <span>Elder dictating</span>
+                  </button>
+                </div>
+
+                {narratorMode === 'elder_dictation' && (
+                  <div className="space-y-2.5 pt-1 border-t border-slate-200">
+                    {elderMemberOptions.length > 0 && (
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Which elder is dictating?
+                        <select
+                          value={elderPersonNumericId}
+                          onChange={(e) => setElderPersonNumericId(Number(e.target.value))}
+                          className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                        >
+                          <option value={0}>Enter elder's name manually…</option>
+                          {elderMemberOptions.map((m) => (
+                            <option key={m.personId} value={m.personId}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+
+                    {elderPersonNumericId === 0 && (
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Elder's name *
+                        <input
+                          type="text"
+                          value={elderManualName}
+                          onChange={(e) => setElderManualName(e.target.value)}
+                          maxLength={120}
+                          required={narratorMode === 'elder_dictation' && elderPersonNumericId === 0}
+                          placeholder="e.g. Grandma Grace or Uncle Tunde"
+                          className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                        />
+                      </label>
+                    )}
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      How the elder gave permission
+                      <select
+                        value={elderConsentMethod}
+                        onChange={(e) => setElderConsentMethod(e.target.value as ElderConsentMethod)}
+                        className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                      >
+                        <option value="verbal_in_person">Verbal permission (in person)</option>
+                        <option value="verbal_phone_video">Verbal permission (phone or video call)</option>
+                        <option value="written_note">Written permission note</option>
+                      </select>
+                    </label>
+
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Permission note (optional)
+                      <input
+                        type="text"
+                        value={elderConsentNote}
+                        onChange={(e) => setElderConsentNote(e.target.value)}
+                        maxLength={300}
+                        placeholder="e.g. Sitting together in the compound on Sunday afternoon"
+                        className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
               {/* Person picker when not locked */}
               {!isPersonLocked && (
                 <label className="block text-xs font-semibold text-slate-700">
-                  Attach to person
+                  Save to profile / person
                   <select
                     value={selectedPersonId}
                     onChange={(e) => setSelectedPersonId(Number(e.target.value))}
@@ -1109,12 +1559,12 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-600 animate-pulse" />
                         <div className="text-xs text-slate-800 min-w-0">
-                          <span className="font-semibold text-red-700">Recording voice note</span>
+                          <span className="font-semibold text-red-700">{t('stories.recording')}</span>
                           <span className="ml-2 font-mono font-semibold tabular-nums text-slate-900">
                             {formatDurationSeconds(recordingSeconds)}
                           </span>
                           <p className="mt-0.5 text-xs text-slate-500">
-                            Speak clearly — tap Stop when finished.
+                            {t('stories.recordingHint')}
                           </p>
                         </div>
                       </div>
@@ -1124,7 +1574,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                         className="min-h-11 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 shadow-xs"
                       >
                         <Square className="h-3.5 w-3.5 fill-current" />
-                        <span>Stop</span>
+                        <span>{t('stories.stop')}</span>
                       </button>
                     </div>
                   ) : previewObjectUrl && selectedBlob ? (
@@ -1318,7 +1768,9 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                   className="mt-0.5 h-4 w-4 shrink-0 accent-[#05224C]"
                 />
                 <span>
-                  I confirm I have permission from any living people featured in this memory.
+                  {narratorMode === 'elder_dictation'
+                    ? `${resolvedElderName || 'This elder'} agreed for me to record this answer and store this permission record (which can be revoked anytime).`
+                    : 'I confirm I have permission from any living people featured in this memory.'}
                 </span>
               </label>
             </div>
@@ -1330,12 +1782,11 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 disabled={isRecording || saving}
                 onClick={() => {
                   setComposerOpen(false);
-                  resetComposer();
                   setError(null);
                 }}
                 className="min-h-11 px-4 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 transition disabled:opacity-40"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
@@ -1345,14 +1796,14 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 <Upload className="h-4 w-4" />
                 <span>
                   {saving
-                    ? 'Saving…'
+                    ? t('common.saving')
                     : composerKind === 'story'
-                      ? 'Save story'
+                      ? t('stories.saveStory')
                       : composerKind === 'photo'
-                        ? 'Save photo'
+                        ? t('stories.savePhoto')
                         : composerKind === 'voice_note'
-                          ? 'Save voice note'
-                          : 'Save video'}
+                          ? t('stories.saveVoiceNote')
+                          : t('stories.saveVideo')}
                 </span>
               </button>
             </div>
@@ -1365,7 +1816,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
         <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <h5 className="text-xs font-bold text-amber-950">
-              Saved on this device ({visiblePendingItems.length} waiting to upload)
+              {t('stories.pendingHeading', { count: visiblePendingItems.length })}
             </h5>
           </div>
           <div className="space-y-2">
@@ -1390,7 +1841,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                         onClick={() => handlePreviewPendingBlob(item)}
                         className="min-h-11 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 whitespace-nowrap"
                       >
-                        Preview
+                        {t('stories.preview')}
                       </button>
                     )}
                     <button
@@ -1400,7 +1851,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                       className="min-h-11 px-3 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
-                      <span>{retryingQueueId === item.id ? 'Retrying…' : 'Retry upload'}</span>
+                      <span>{retryingQueueId === item.id ? t('stories.retrying') : t('stories.retryUpload')}</span>
                     </button>
                     <button
                       type="button"
@@ -1471,13 +1922,13 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       {/* Saved Items List */}
       {loading ? (
         <p className="py-3 text-xs text-slate-500">
-          Loading saved memories…
+          {t('common.loading')}
         </p>
       ) : visibleStories.length === 0 ? (
         <p className="py-2 text-xs leading-relaxed text-slate-500">
           {isPersonLocked
-            ? `No memories saved for ${lockedPersonNumericId === 0 ? 'you' : activeShortPersonName} yet. Every story, photo, or voice note is private by default.`
-            : 'No matching stories, photos, or voice notes yet.'}
+            ? t('stories.emptyLocked', { name: lockedPersonNumericId === 0 ? 'you' : activeShortPersonName })
+            : t('stories.emptyPage')}
         </p>
       ) : (
         <div className={variant === 'modal' ? 'space-y-3' : 'grid gap-3 md:grid-cols-2'}>
@@ -1502,10 +1953,25 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                       {renderKindIcon(story.itemKind)}
                     </div>
                     <div className="min-w-0">
+                      {story.promptQuestion && (
+                        <p className="text-[11px] font-medium text-sky-900 leading-snug mb-0.5">
+                          Prompt: {story.promptQuestion}
+                        </p>
+                      )}
                       <h5 className="text-sm font-bold text-slate-900 truncate">{story.title}</h5>
                       <p className="mt-0.5 text-[11px] text-slate-600">
                         {metadataParts.join(' · ')}
                       </p>
+                      {story.narratorMode === 'elder_dictation' && story.narratorName && (
+                        <p className="mt-0.5 text-[11px] text-amber-900">
+                          Dictated by {story.narratorName}
+                          {story.elderConsentRevoked
+                            ? ' · Permission revoked (kept private)'
+                            : story.elderConsentSummary
+                              ? ` · ${story.elderConsentSummary}`
+                              : ' · Permission recorded'}
+                        </p>
+                      )}
                       {!story.isOwner && (
                         <p className="mt-0.5 text-[11px] text-slate-500">
                           Added by {story.ownerName}
@@ -1522,14 +1988,20 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                         {
                           id: 'toggle-sharing',
                           label:
-                            story.visibility === 'private' ? 'Share with family' : 'Make private',
+                            story.visibility === 'private'
+                              ? story.elderConsentRevoked
+                                ? 'Cannot share (permission revoked)'
+                                : 'Share with family'
+                              : 'Make private',
                           icon:
                             story.visibility === 'private' ? (
                               <Users className="h-4 w-4" />
                             ) : (
                               <Lock className="h-4 w-4" />
                             ),
-                          disabled: sharingId === story.id,
+                          disabled:
+                            sharingId === story.id ||
+                            (story.visibility === 'private' && Boolean(story.elderConsentRevoked)),
                           onClick: () => {
                             if (story.visibility === 'private') {
                               setPendingShareStory(story);
@@ -1538,6 +2010,19 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                             }
                           },
                         },
+                        ...(story.narratorMode === 'elder_dictation' &&
+                        story.elderConsentId &&
+                        !story.elderConsentRevoked
+                          ? [
+                              {
+                                id: 'revoke-elder-consent',
+                                label: 'Revoke elder permission',
+                                icon: <ShieldOff className="h-4 w-4" />,
+                                disabled: revokingConsentId === story.elderConsentId,
+                                onClick: () => setPendingRevokeConsentStory(story),
+                              },
+                            ]
+                          : []),
                         {
                           id: 'delete-story',
                           label: 'Delete item',
@@ -1705,6 +2190,52 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 className="min-h-11 flex-1 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
               >
                 {deletingId !== null ? 'Deleting…' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Revoke elder permission confirmation dialog */}
+      {pendingRevokeConsentStory && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && revokingConsentId === null) {
+              setPendingRevokeConsentStory(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="revoke-consent-title"
+            className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+          >
+            <div className="space-y-1.5">
+              <h2 id="revoke-consent-title" className="text-base font-bold text-[#05224C]">
+                Revoke elder permission for “{pendingRevokeConsentStory.title}”?
+              </h2>
+              <p className="text-xs leading-relaxed text-slate-600">
+                This marks the permission recorded for {pendingRevokeConsentStory.narratorName || 'the elder'} as revoked, returns the story to Private if it was shared with family, and logs the change in your privacy audit trail.
+              </p>
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                disabled={revokingConsentId !== null}
+                onClick={() => setPendingRevokeConsentStory(null)}
+                className="min-h-11 flex-1 rounded-xl bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={revokingConsentId !== null}
+                onClick={() => void executeRevokeElderConsent(pendingRevokeConsentStory)}
+                className="min-h-11 flex-1 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {revokingConsentId !== null ? 'Revoking…' : 'Revoke permission'}
               </button>
             </div>
           </div>

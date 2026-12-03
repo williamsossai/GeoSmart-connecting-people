@@ -1,5 +1,10 @@
 import { createFamilyStoryFs } from './firestore-repo.ts';
-import type { StoryItemKind, StoryMediaType } from '../types.ts';
+import type {
+  ElderConsentMethod,
+  StoryItemKind,
+  StoryMediaType,
+  StoryNarratorMode,
+} from '../types.ts';
 
 const DB_NAME = 'geosmart-story-upload-queue';
 const DB_VERSION = 1;
@@ -20,6 +25,13 @@ export interface PendingStoryUploadItem {
   personName: string;
   visibility: 'private' | 'family';
   consentConfirmed: boolean;
+  promptId?: string;
+  promptQuestion?: string;
+  narratorMode?: StoryNarratorMode;
+  narratorName?: string;
+  dictatedByPersonNumericId?: number;
+  elderConsentMethod?: ElderConsentMethod;
+  elderConsentNote?: string;
   fileBlob: Blob | null;
   fileName: string;
   contentType: string;
@@ -103,6 +115,13 @@ export async function enqueuePendingStoryUpload(input: {
   personName: string;
   visibility?: 'private' | 'family';
   consentConfirmed: boolean;
+  promptId?: string;
+  promptQuestion?: string;
+  narratorMode?: StoryNarratorMode;
+  narratorName?: string;
+  dictatedByPersonNumericId?: number;
+  elderConsentMethod?: ElderConsentMethod;
+  elderConsentNote?: string;
   fileBlob: Blob | null;
   fileName: string;
   contentType: string;
@@ -120,6 +139,13 @@ export async function enqueuePendingStoryUpload(input: {
     personName: input.personName,
     visibility: input.visibility === 'family' ? 'family' : 'private',
     consentConfirmed: input.consentConfirmed,
+    promptId: input.promptId || '',
+    promptQuestion: input.promptQuestion || '',
+    narratorMode: input.narratorMode || 'self',
+    narratorName: input.narratorName || '',
+    dictatedByPersonNumericId: input.dictatedByPersonNumericId || 0,
+    elderConsentMethod: input.elderConsentMethod,
+    elderConsentNote: input.elderConsentNote || '',
     fileBlob: input.fileBlob,
     fileName: input.fileName,
     contentType: input.contentType,
@@ -314,6 +340,13 @@ export async function processPendingStoryUpload(
       personName: current.personName,
       language: current.language,
       visibility: current.visibility,
+      promptId: current.promptId,
+      promptQuestion: current.promptQuestion,
+      narratorMode: current.narratorMode,
+      narratorName: current.narratorName,
+      dictatedByPersonNumericId: current.dictatedByPersonNumericId,
+      elderConsentMethod: current.elderConsentMethod,
+      elderConsentNote: current.elderConsentNote,
     });
 
     // Cleanly remove from pending queue now that Firestore confirmed persistence

@@ -4,6 +4,7 @@ import { useAuth } from './AuthContext.tsx';
 import { getRelationshipLabel } from '../lib/family-relationships.ts';
 import { OverflowMenu } from './OverflowMenu.tsx';
 import { notifyInvitationNotificationsChanged } from './InvitationNotificationsContext.tsx';
+import { useTranslation } from '../i18n/LanguageContext.tsx';
 import {
   createUserFamilyGroupFs,
   createFamilyGroupCommentFs,
@@ -29,6 +30,7 @@ import type {
 
 export const FamilyGroupsView: React.FC = () => {
   const { currentUser } = useAuth();
+  const { t } = useTranslation();
   const [groups, setGroups] = useState<FamilyGroup[]>([]);
   const [invitations, setInvitations] = useState<FamilyGroupInvitationSummary[]>([]);
   const [familyMembers, setFamilyMembers] = useState<FamilyMemberWithPerson[]>([]);
@@ -365,9 +367,9 @@ export const FamilyGroupsView: React.FC = () => {
     <div className="mx-auto max-w-6xl space-y-4 sm:space-y-6 px-3 py-3 sm:px-6 sm:py-8">
       <header className="flex items-start justify-between gap-3 sm:items-end">
         <div className="min-w-0">
-          <h1 className="text-xl font-bold tracking-tight text-[#05224C] sm:text-3xl">Family groups</h1>
+          <h1 className="text-xl font-bold tracking-tight text-[#05224C] sm:text-3xl">{t('subnav.groups')}</h1>
           <p className="hidden sm:block mt-1.5 max-w-2xl text-sm text-slate-600">
-            Organise relatives into smaller circles such as siblings, cousins, or an extended family branch.
+            {t('subnav.groupsHint')}.
           </p>
         </div>
         <button

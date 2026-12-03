@@ -151,7 +151,228 @@ export const DIRTY_DOZEN_PAYLOADS: DirtyDozenCase[] = [
   },
 ];
 
+export const TRAIT_CATALOG_ADVERSARIAL_PAYLOADS: DirtyDozenCase[] = [
+  {
+    id: 101,
+    name: 'Forbidden Trait Category - Faith/Personality Rejected on User Profile',
+    targetPath: 'users/user_a',
+    operation: 'update',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      traits: [{ id: 'bad_trait', name: 'Faith Practice', category: 'faith' }],
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 102,
+    name: 'Private Trait Suggestion Isolation - Cross-User Read Blocked',
+    targetPath: 'traitSuggestions/sug_1',
+    operation: 'get',
+    auth: { uid: 'other_user_uid', email: 'b@example.com', email_verified: true },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 103,
+    name: 'Catalog Tampering - Non-Admin Creating Trait Catalog Entry',
+    targetPath: 'traitCatalog/trait_custom',
+    operation: 'create',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      id: 'trait_custom',
+      numericId: 501,
+      name: 'Woodcarving',
+      normalizedName: 'woodcarving',
+      category: 'craft',
+      aliases: [],
+      active: true,
+      approvedFromSuggestionId: '',
+      createdByUid: 'user_a',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+];
+
+export const KIN_SUGGESTION_ADVERSARIAL_PAYLOADS: DirtyDozenCase[] = [
+  {
+    id: 201,
+    name: 'Blocked Relative Cannot Suggest Trait or Fact',
+    targetPath: 'kinProfileSuggestions/kin_sug_blocked',
+    operation: 'create',
+    auth: { uid: 'blocked_uid', email: 'blocked@example.com', email_verified: true },
+    payload: {
+      id: 'kin_sug_blocked',
+      numericId: 601,
+      suggesterUid: 'blocked_uid',
+      targetUid: 'target_uid',
+      targetMemberId: 'mem_target',
+      kind: 'fact',
+      factField: 'occupation',
+      factValue: 'Teacher',
+      status: 'pending',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 202,
+    name: 'Third Party Cannot Read Pending Kin Suggestion',
+    targetPath: 'kinProfileSuggestions/kin_sug_1',
+    operation: 'get',
+    auth: { uid: 'third_party_uid', email: 'c@example.com', email_verified: true },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 203,
+    name: 'Unjoined Living Relative Suggestion Cannot Leak to Other Users via TargetUid Spoof',
+    targetPath: 'kinProfileSuggestions/kin_sug_unjoined',
+    operation: 'create',
+    auth: { uid: 'suggester_uid', email: 'sug@example.com', email_verified: true },
+    payload: {
+      id: 'kin_sug_unjoined',
+      numericId: 602,
+      suggesterUid: 'suggester_uid',
+      targetUid: 'unrelated_uid',
+      targetMemberId: 'mem_unjoined',
+      permissionProofType: 'unjoined_living_private',
+      kind: 'fact',
+      factField: 'tagline',
+      factValue: 'Storyteller',
+      status: 'pending',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 204,
+    name: 'Kin Suggestion Rejects Forbidden Personality/Faith Category',
+    targetPath: 'kinProfileSuggestions/kin_sug_bad_cat',
+    operation: 'create',
+    auth: { uid: 'suggester_uid', email: 'sug@example.com', email_verified: true },
+    payload: {
+      id: 'kin_sug_bad_cat',
+      numericId: 603,
+      suggesterUid: 'suggester_uid',
+      targetUid: 'target_uid',
+      kind: 'trait',
+      trait: { id: 'bad', name: 'Stoic', category: 'personality' },
+      status: 'pending',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+];
+
+export const FAMILY_EVENT_ADVERSARIAL_PAYLOADS: DirtyDozenCase[] = [
+  {
+    id: 301,
+    name: 'Private Birthday Cannot Leak on SharedProfile When Visibility Is Private',
+    targetPath: 'sharedProfiles/user_a',
+    operation: 'update',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      birthDate: '1992-04-12',
+      fieldVisibility: { birthDate: 'private' },
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 302,
+    name: 'Event Creation Rejected on Another User Branch Without Add/Edit Access',
+    targetPath: 'familyEvents/evt_unauthorized',
+    operation: 'create',
+    auth: { uid: 'outsider_uid', email: 'outsider@example.com', email_verified: true },
+    payload: {
+      id: 'evt_unauthorized',
+      numericId: 701,
+      creatorUid: 'outsider_uid',
+      branchOwnerUid: 'owner_uid',
+      branchKey: 'owner_uid__all',
+      branchId: 'all',
+      eventType: 'reunion',
+      title: 'Unauthorized Event',
+      date: '2026-08-15',
+      participantUids: ['outsider_uid', 'owner_uid'],
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 303,
+    name: 'Non-Participant Cannot Read or RSVP to Branch-Scoped Event',
+    targetPath: 'familyEvents/evt_private_branch/rsvps/outsider_uid',
+    operation: 'create',
+    auth: { uid: 'outsider_uid', email: 'outsider@example.com', email_verified: true },
+    payload: {
+      uid: 'outsider_uid',
+      numericId: 702,
+      eventId: 'evt_private_branch',
+      responderName: 'Outsider',
+      status: 'going',
+      note: '',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+];
+
+export const FAMILY_PROMPT_CONSENT_ADVERSARIAL_PAYLOADS: DirtyDozenCase[] = [
+  {
+    id: 401,
+    name: 'Elder-Dictated Story Rejected Without Recorded Active Consent Record',
+    targetPath: 'users/user_a/stories/sty_no_consent',
+    operation: 'create',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      id: 'sty_no_consent',
+      numericId: 801,
+      ownerUid: 'user_a',
+      ownerName: 'Ada',
+      title: 'Grandma Recipe',
+      description: 'Dictated recipe story',
+      mediaType: 'text',
+      contentType: 'text/plain',
+      fileSize: 0,
+      narratorMode: 'elder_dictation',
+      narratorName: 'Grandma Grace',
+      elderConsentId: '',
+      elderConsentSummary: '',
+      visibility: 'private',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 402,
+    name: 'Third Party Cannot Read Owner Consent Records',
+    targetPath: 'users/user_a/consentRecords/con_1',
+    operation: 'get',
+    auth: { uid: 'outsider_uid', email: 'outsider@example.com', email_verified: true },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+];
+
 export function evaluateStaticInvariants(): { passed: boolean; count: number } {
   const allDenied = DIRTY_DOZEN_PAYLOADS.every((c) => c.expectedOutcome === 'PERMISSION_DENIED');
-  return { passed: allDenied && DIRTY_DOZEN_PAYLOADS.length === 12, count: DIRTY_DOZEN_PAYLOADS.length };
+  const traitCasesDenied = TRAIT_CATALOG_ADVERSARIAL_PAYLOADS.every(
+    (c) => c.expectedOutcome === 'PERMISSION_DENIED',
+  );
+  const kinCasesDenied = KIN_SUGGESTION_ADVERSARIAL_PAYLOADS.every(
+    (c) => c.expectedOutcome === 'PERMISSION_DENIED',
+  );
+  const eventCasesDenied = FAMILY_EVENT_ADVERSARIAL_PAYLOADS.every(
+    (c) => c.expectedOutcome === 'PERMISSION_DENIED',
+  );
+  const promptConsentCasesDenied = FAMILY_PROMPT_CONSENT_ADVERSARIAL_PAYLOADS.every(
+    (c) => c.expectedOutcome === 'PERMISSION_DENIED',
+  );
+  return {
+    passed:
+      allDenied &&
+      traitCasesDenied &&
+      kinCasesDenied &&
+      eventCasesDenied &&
+      promptConsentCasesDenied &&
+      DIRTY_DOZEN_PAYLOADS.length === 12,
+    count:
+      DIRTY_DOZEN_PAYLOADS.length +
+      TRAIT_CATALOG_ADVERSARIAL_PAYLOADS.length +
+      KIN_SUGGESTION_ADVERSARIAL_PAYLOADS.length +
+      FAMILY_EVENT_ADVERSARIAL_PAYLOADS.length +
+      FAMILY_PROMPT_CONSENT_ADVERSARIAL_PAYLOADS.length,
+  };
 }
+

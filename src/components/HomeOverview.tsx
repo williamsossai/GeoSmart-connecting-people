@@ -2,6 +2,7 @@ import React from 'react';
 import { useAuth } from './AuthContext.tsx';
 import { User, Users, Compass, MapPin, ArrowRight, Shield } from 'lucide-react';
 import { UserAvatar } from './UserAvatar.tsx';
+import { useTranslation } from '../i18n/LanguageContext.tsx';
 
 interface HomeOverviewProps {
   onNavigate: (tab: 'profile' | 'family' | 'community' | 'place') => void;
@@ -9,6 +10,7 @@ interface HomeOverviewProps {
 
 export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate }) => {
   const { userOverview } = useAuth();
+  const { t } = useTranslation();
 
   const stats = userOverview?.stats || {
     countriesCount: 0,
@@ -29,7 +31,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate }) => {
           <button
             type="button"
             onClick={() => onNavigate('profile')}
-            aria-label="Open your profile and picture settings"
+            aria-label={t('home.profileCta')}
             className="rounded-full shrink-0 transition hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#05224C] focus-visible:ring-offset-2"
           >
             <UserAvatar
@@ -42,16 +44,15 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate }) => {
             />
           </button>
           <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-[#05224C]">
-            Welcome, {displayName}
+            {t('home.welcome', { name: displayName })}
           </h1>
         </div>
         <p className="text-sm sm:text-base text-slate-600 max-w-2xl leading-relaxed">
-          Here is the living picture of who you are, the people you are connected to, the communities you
-          belong to, and the places that shape your journey.
+          {t('home.subtitle')}
         </p>
 
         {/* Quiet inline summary */}
-        <p className="pt-0.5 text-xs font-medium text-slate-600">
+        <p className="pt-0.5 text-xs font-medium text-slate-600 tabular-nums">
           <span className="font-bold text-[#05224C]">{stats.countriesCount}</span>{' '}
           {stats.countriesCount === 1 ? 'country' : 'countries'}
           <span className="mx-1.5 text-slate-300">·</span>
@@ -79,17 +80,16 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate }) => {
             </div>
             <div>
               <h2 className="text-xl font-bold text-slate-900 group-hover:text-[#05224C] transition">
-                My Profile
+                {t('home.profileTitle')}
               </h2>
-              <p className="text-sm font-medium text-slate-500 mt-0.5">Who am I?</p>
+              <p className="text-sm font-medium text-slate-500 mt-0.5">{t('home.profilePrompt')}</p>
               <p className="text-xs text-slate-600 mt-2.5 leading-relaxed line-clamp-2">
-                {userOverview?.profile.bio ||
-                  'Your foundational identity, biographical context, and personal privacy controls.'}
+                {userOverview?.profile.bio || t('home.profileFallbackDesc')}
               </p>
             </div>
           </div>
           <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-[#05224C]">
-            <span>View & manage profile</span>
+            <span>{t('home.profileCta')}</span>
             <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition duration-200" />
           </div>
         </button>
@@ -105,18 +105,18 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate }) => {
             </div>
             <div>
               <h2 className="text-xl font-bold text-slate-900 group-hover:text-[#05224C] transition">
-                My Family
+                {t('home.familyTitle')}
               </h2>
-              <p className="text-sm font-medium text-slate-500 mt-0.5">Who am I connected to?</p>
+              <p className="text-sm font-medium text-slate-500 mt-0.5">{t('home.familyPrompt')}</p>
               <p className="text-xs text-slate-600 mt-2.5 leading-relaxed">
                 {stats.familyCount > 0
-                  ? `${stats.familyCount} active connections across your multi-generational family tree.`
-                  : 'Explore your family overview, invite relatives, and view your family tree.'}
+                  ? t('home.familyCountDesc', { count: stats.familyCount })
+                  : t('home.familyEmptyDesc')}
               </p>
             </div>
           </div>
           <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-[#05224C]">
-            <span>View family overview & tree</span>
+            <span>{t('home.familyCta')}</span>
             <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition duration-200" />
           </div>
         </button>
@@ -132,18 +132,18 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate }) => {
             </div>
             <div>
               <h2 className="text-xl font-bold text-slate-900 group-hover:text-[#05224C] transition">
-                My Community
+                {t('home.communityTitle')}
               </h2>
-              <p className="text-sm font-medium text-slate-500 mt-0.5">Where do I belong?</p>
+              <p className="text-sm font-medium text-slate-500 mt-0.5">{t('home.communityPrompt')}</p>
               <p className="text-xs text-slate-600 mt-2.5 leading-relaxed">
                 {stats.communitiesCount > 0
-                  ? `${stats.communitiesCount} connected communities, hometown associations, or diaspora chapters.`
-                  : 'Connect with your hometown community, diaspora group, or cultural association.'}
+                  ? t('home.communityCountDesc', { count: stats.communitiesCount })
+                  : t('home.communityEmptyDesc')}
               </p>
             </div>
           </div>
           <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-[#05224C]">
-            <span>View communities</span>
+            <span>{t('home.communityCta')}</span>
             <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition duration-200" />
           </div>
         </button>
@@ -159,20 +159,20 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate }) => {
             </div>
             <div>
               <h2 className="text-xl font-bold text-slate-900 group-hover:text-[#05224C] transition">
-                My Place
+                {t('home.placeTitle')}
               </h2>
               <p className="text-sm font-medium text-slate-500 mt-0.5">
-                What places connect to my story?
+                {t('home.placePrompt')}
               </p>
               <p className="text-xs text-slate-600 mt-2.5 leading-relaxed">
                 {stats.placesCount > 0
-                  ? `${stats.placesCount} geographic places mapped: where you live, where you are from, and ancestral roots.`
-                  : 'Document where you live, where you are from, and your ancestral or work locations.'}
+                  ? t('home.placeCountDesc', { count: stats.placesCount })
+                  : t('home.placeEmptyDesc')}
               </p>
             </div>
           </div>
           <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-[#05224C]">
-            <span>View connected places</span>
+            <span>{t('home.placeCta')}</span>
             <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition duration-200" />
           </div>
         </button>
@@ -182,8 +182,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate }) => {
       <div className="p-4 rounded-xl bg-slate-100/70 border border-slate-200/80 flex items-center space-x-3 text-xs text-slate-600">
         <Shield className="w-4 h-4 text-emerald-700 flex-shrink-0" />
         <span>
-          <strong>Privacy By Design:</strong> Your relationships and personal records remain under your
-          sole control. You can export a full copy of your data or delete your account at any time in My Profile.
+          <strong>{t('home.privacyNoteTitle')}</strong> {t('home.privacyNoteBody')}
         </span>
       </div>
     </div>

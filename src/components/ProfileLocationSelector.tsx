@@ -186,6 +186,58 @@ export const ProfileLocationSelector: React.FC<ProfileLocationSelectorProps> = (
           {places.map((place) => <option key={place.id} value={place.id}>{place.name}</option>)}
         </select>
       </div>
+      {!countriesLoading && countries.length === 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+          <input
+            type="text"
+            aria-label={`${label} town or city manual`}
+            placeholder="Town / City (e.g. Lagos)"
+            onChange={(e) => {
+              const town = e.target.value;
+              const currentCountry = value.includes(',') ? value.split(',').pop()?.trim() || '' : '';
+              const nextSummary = [town.trim(), currentCountry].filter(Boolean).join(', ');
+              onChange(nextSummary);
+              if (town.trim() && currentCountry) {
+                onSelectionChange?.({
+                  name: town.trim(),
+                  country: currentCountry,
+                  countryCode: '',
+                  stateRegion: null,
+                  townCity: town.trim(),
+                  summary: nextSummary,
+                });
+              } else {
+                onSelectionChange?.(null);
+              }
+            }}
+            className={selectClassName}
+          />
+          <input
+            type="text"
+            aria-label={`${label} country manual`}
+            placeholder="Country (e.g. Nigeria)"
+            onChange={(e) => {
+              const nextCountry = e.target.value;
+              const currentTown = value.includes(',') ? value.split(',')[0]?.trim() || '' : value.trim();
+              const nextSummary = [currentTown, nextCountry.trim()].filter(Boolean).join(', ');
+              onChange(nextSummary);
+              if (nextCountry.trim()) {
+                onSelectionChange?.({
+                  name: currentTown || nextCountry.trim(),
+                  country: nextCountry.trim(),
+                  countryCode: '',
+                  stateRegion: null,
+                  townCity: currentTown || null,
+                  summary: nextSummary,
+                });
+              } else {
+                onSelectionChange?.(null);
+              }
+            }}
+            className={selectClassName}
+          />
+        </div>
+      )}
       {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
     </div>
   );

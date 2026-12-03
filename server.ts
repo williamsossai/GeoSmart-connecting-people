@@ -47,6 +47,7 @@ import firebaseConfig from './firebase-applet-config.json';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import {
   ALLOWED_STORY_PHOTO_MIME_TYPES,
+  deleteAllUserStoryObjects,
   deleteFamilyStoryObject,
   fetchFamilyStoryObject,
   getFamilyStoryStorageStatus,
@@ -490,6 +491,14 @@ type FirestoreRestDoc = {
     storagePath?: { stringValue?: string };
     visibility?: { stringValue?: string };
     contentType?: { stringValue?: string };
+    avatarUrl?: { stringValue?: string };
+    fieldVisibility?: {
+      mapValue?: {
+        fields?: {
+          photo?: { stringValue?: string };
+        };
+      };
+    };
   };
 };
 
@@ -552,7 +561,14 @@ app.get('/api/profile/avatar/:uid', requireFirebaseVerifiedAuth, async (req: Fir
     if (callerUid !== targetUid) {
       const spResult = await fetchFirestoreDocAsCaller(`sharedProfiles/${targetUid}`, req.firebaseToken!);
       const visibility = spResult.doc?.fields?.visibility?.stringValue?.trim();
-      if (!spResult.doc || (visibility !== 'shared' && visibility !== 'public')) {
+      const photoVisibility = spResult.doc?.fields?.fieldVisibility?.mapValue?.fields?.photo?.stringValue?.trim();
+      const sharedAvatarUrl = spResult.doc?.fields?.avatarUrl?.stringValue?.trim();
+      if (
+        !spResult.doc ||
+        (visibility !== 'shared' && visibility !== 'public') ||
+        photoVisibility === 'private' ||
+        !sharedAvatarUrl
+      ) {
         return res.status(403).json({ error: 'You do not have access to this profile picture.' });
       }
     }
@@ -722,7 +738,12 @@ app.get('/api/family/stories/:storyDocId/media', requireFirebaseVerifiedAuth, as
     const media = await fetchFamilyStoryObject(storagePath, req.header('range') || undefined);
     if (!media.ok && media.status !== 206) {
       const status = media.status === 404 ? 404 : 502;
-      return res.status(status).json({ error: 'Story media could not be loaded.' });
+      return res.status(status).json({
+        error:
+          status === 404
+            ? 'Story media file could not be found. It may need to be re-uploaded.'
+            : 'Story media could not be loaded.',
+      });
     }
 
     const firestoreContentType = fields?.contentType?.stringValue?.trim() || '';
@@ -747,6 +768,27 @@ app.get('/api/family/stories/:storyDocId/media', requireFirebaseVerifiedAuth, as
   } catch (error) {
     console.error('Error in GET /api/family/stories/:storyDocId/media:', error);
     res.status(500).json({ error: 'Story media could not be loaded.' });
+  }
+});
+
+app.delete('/api/account/media', requireFirebaseVerifiedAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const uid = req.firebaseUid!;
+    const rawPaths = Array.isArray(req.body?.storagePaths) ? req.body.storagePaths : [];
+    const safePaths = rawPaths
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim())
+      .filter((item) => SAFE_STORAGE_PATH_RE.test(item) && item.startsWith(`${uid}/`))
+      .slice(0, 500);
+
+    await Promise.all([
+      deleteProfileAvatar(uid),
+      deleteAllUserStoryObjects(uid, safePaths),
+    ]);
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Error in DELETE /api/account/media:', error);
+    res.status(500).json({ error: 'Could not delete uploaded media files.' });
   }
 });
 

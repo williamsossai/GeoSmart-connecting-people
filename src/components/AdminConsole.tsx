@@ -15,18 +15,50 @@ import {
   FileText,
   Clock,
   RotateCw,
+  Tag,
+  Plus,
+  Link2,
+  XCircle,
 } from 'lucide-react';
-import { adminUpdateUserStatusFs, getAdminDashboardDataFs } from '../lib/firestore-repo.ts';
+import {
+  adminListTraitSuggestionsFs,
+  adminReviewTraitSuggestionFs,
+  adminUpdateUserStatusFs,
+  getAdminDashboardDataFs,
+  getInternalMetricsFs,
+} from '../lib/firestore-repo.ts';
+import {
+  TRAIT_CATEGORIES,
+  TRAIT_CATEGORY_LABELS,
+  filterTraitCatalog,
+} from '../lib/trait-catalog.ts';
+import type {
+  InternalMetricsOverview,
+  TraitCatalogEntry,
+  TraitCategory,
+  TraitSuggestionRecord,
+} from '../types.ts';
+import { useTranslation } from '../i18n/LanguageContext.tsx';
 
 export const AdminConsole: React.FC = () => {
   const { currentUser, userOverview } = useAuth();
+  const { t } = useTranslation();
   const [metrics, setMetrics] = useState<any>(null);
+  const [internalMetrics, setInternalMetrics] = useState<InternalMetricsOverview | null>(null);
+  const [internalMetricsLoading, setInternalMetricsLoading] = useState(true);
   const [health, setHealth] = useState<any>(null);
   const [activity, setActivity] = useState<any[]>([]);
   const [usersList, setUsersList] = useState<any[]>([]);
   const [logs, setLogs] = useState<any[]>([]);
+  const [traitSuggestions, setTraitSuggestions] = useState<TraitSuggestionRecord[]>([]);
+  const [traitCatalog, setTraitCatalog] = useState<TraitCatalogEntry[]>([]);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [catalogCategoryFilter, setCatalogCategoryFilter] = useState<TraitCategory | 'all'>('all');
+  const [traitReviewNotice, setTraitReviewNotice] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<'overview' | 'users' | 'activity' | 'logs'>('overview');
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'users' | 'traits' | 'activity' | 'logs'
+  >('overview');
   const [, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -38,16 +70,33 @@ export const AdminConsole: React.FC = () => {
   const fetchAllAdminData = async () => {
     if (!currentUser?.uid) return;
     setRefreshing(true);
+    setInternalMetricsLoading(true);
     try {
-      const data = await getAdminDashboardDataFs(searchQuery);
-      setMetrics(data.metrics);
-      setHealth(data.health);
-      setActivity(data.activity);
-      setUsersList(data.usersList);
-      setLogs(data.logs);
+      try {
+        const data = await getAdminDashboardDataFs(searchQuery);
+        setMetrics(data.metrics);
+        setHealth(data.health);
+        setActivity(data.activity);
+        setUsersList(data.usersList);
+        setLogs(data.logs);
+      } catch (err) {
+        console.error('Failed to fetch admin directory data:', err);
+      }
+
+      try {
+        const traitData = await adminListTraitSuggestionsFs();
+        setTraitSuggestions(traitData.suggestions);
+        setTraitCatalog(traitData.catalog);
+      } catch (err) {
+        console.error('Failed to fetch trait catalog suggestions:', err);
+      }
+
+      const countsOverview = await getInternalMetricsFs(8);
+      setInternalMetrics(countsOverview);
     } catch (err) {
-      console.error('Failed to fetch admin data:', err);
+      console.error('Failed to fetch internal metrics:', err);
     } finally {
+      setInternalMetricsLoading(false);
       setLoading(false);
       setRefreshing(false);
     }
@@ -96,6 +145,15 @@ export const AdminConsole: React.FC = () => {
     );
   }
 
+  const pendingTraitSuggestions = traitSuggestions.filter((s) => s.status === 'pending');
+  const reviewedTraitSuggestions = traitSuggestions.filter((s) => s.status !== 'pending');
+  const pendingTraitsCount = pendingTraitSuggestions.length;
+  const filteredAdminCatalog = filterTraitCatalog(
+    traitCatalog,
+    catalogSearch,
+    catalogCategoryFilter,
+  );
+
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 sm:py-10 space-y-8">
       {/* Header */}
@@ -128,17 +186,24 @@ export const AdminConsole: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="border-b border-slate-200 flex space-x-4">
+      <div className="border-b border-slate-200 flex flex-wrap gap-x-5 gap-y-1">
         {[
           { id: 'overview' as const, label: 'Platform & Health' },
           { id: 'users' as const, label: 'User Governance' },
+          {
+            id: 'traits' as const,
+            label:
+              pendingTraitsCount > 0
+                ? `Trait Catalog (${pendingTraitsCount} pending)`
+                : 'Trait Catalog',
+          },
           { id: 'activity' as const, label: 'Activity Stream' },
           { id: 'logs' as const, label: 'Admin Audit Logs' },
         ].map((tab) => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`pb-3 text-sm font-semibold transition border-b-2 ${
+            className={`pb-3 text-sm font-semibold transition border-b-2 whitespace-nowrap ${
               activeTab === tab.id
                 ? 'border-[#05224C] text-[#05224C]'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -196,6 +261,149 @@ export const AdminConsole: React.FC = () => {
                 </p>
               </div>
             </div>
+          </div>
+
+          {/* Internal Metrics (Counts Only, Zero Personal Content) */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  {t('admin.internalMetricsTitle')}
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {t('admin.internalMetricsSubtitle')}
+                </p>
+              </div>
+              {internalMetrics && (
+                <p className="text-xs text-slate-500 tabular-nums shrink-0">
+                  Week {internalMetrics.currentWeek.weekKey} ({internalMetrics.currentWeek.weekStartIso} – {internalMetrics.currentWeek.weekEndIso})
+                </p>
+              )}
+            </div>
+
+            {internalMetricsLoading && !internalMetrics ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                {[0, 1, 2, 3, 4].map((idx) => (
+                  <div
+                    key={idx}
+                    className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2 animate-pulse"
+                  >
+                    <div className="h-3 w-28 bg-slate-200 rounded" />
+                    <div className="h-7 w-16 bg-slate-200 rounded" />
+                    <div className="h-3 w-24 bg-slate-200 rounded" />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
+                    <p className="text-xs text-slate-600 font-medium">
+                      {t('admin.metricActiveFamilies')}
+                    </p>
+                    <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                      {internalMetrics?.currentWeek.activeFamiliesCount ?? 0}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                      Week {internalMetrics?.currentWeek.weekKey || '—'}
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
+                    <p className="text-xs text-slate-600 font-medium">
+                      {t('admin.metricReturningUsers')}
+                    </p>
+                    <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                      {internalMetrics?.currentWeek.returningUsersCount ?? 0}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                      {internalMetrics?.summary.returningUsersCount ?? 0} all-time check-ins
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
+                    <p className="text-xs text-slate-600 font-medium">
+                      {t('admin.metricInvitedPerFamily')}
+                    </p>
+                    <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                      {(internalMetrics?.currentWeek.relativesInvitedPerActiveFamily ?? 0).toFixed(1)}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                      {internalMetrics?.currentWeek.invitationsSentCount ?? 0} invites this week
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
+                    <p className="text-xs text-slate-600 font-medium">
+                      {t('admin.metricInvitationsAccepted')}
+                    </p>
+                    <p className="text-2xl font-bold text-emerald-700 mt-1 tabular-nums">
+                      {internalMetrics?.currentWeek.invitationsAcceptedCount ?? 0}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                      {internalMetrics?.summary.invitationsAcceptedCount ?? 0} total accepted
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
+                    <p className="text-xs text-slate-600 font-medium">
+                      {t('admin.metricHomePlaceShare')}
+                    </p>
+                    <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                      {internalMetrics?.homePlaceSharePercent ?? 0}%
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                      {internalMetrics?.summary.usersWithHomePlaceCount ?? 0} of{' '}
+                      {internalMetrics?.summary.totalUsersCount ?? 0} users
+                    </p>
+                  </div>
+                </div>
+
+                {/* 8-week tabular summary (counts only) */}
+                <div className="space-y-2 pt-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    {t('admin.weeklyTableTitle')}
+                  </h3>
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-left text-xs text-slate-700">
+                      <thead className="bg-slate-50 text-slate-600 font-semibold text-[11px] border-b border-slate-200">
+                        <tr>
+                          <th className="px-3 py-2.5">{t('admin.colWeek')}</th>
+                          <th className="px-3 py-2.5 text-right">{t('admin.colActiveFamilies')}</th>
+                          <th className="px-3 py-2.5 text-right">{t('admin.colReturningUsers')}</th>
+                          <th className="px-3 py-2.5 text-right">{t('admin.colInvitedPerFamily')}</th>
+                          <th className="px-3 py-2.5 text-right">{t('admin.colInvitationsAccepted')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 tabular-nums">
+                        {(internalMetrics?.weeklyHistory || []).map((row) => (
+                          <tr key={row.id} className="hover:bg-slate-50/60 transition">
+                            <td className="px-3 py-2.5 font-medium text-slate-900">
+                              <span>{row.weekKey}</span>
+                              <span className="ml-2 text-[11px] text-slate-400">
+                                ({row.weekStartIso} – {row.weekEndIso})
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold text-[#05224C]">
+                              {row.activeFamiliesCount}
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              {row.returningUsersCount}
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              {row.relativesInvitedPerActiveFamily.toFixed(1)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold text-emerald-700">
+                              {row.invitationsAcceptedCount}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Platform Metrics Grid */}
@@ -403,7 +611,210 @@ export const AdminConsole: React.FC = () => {
         </div>
       )}
 
-      {/* 3. Activity Stream */}
+      {/* 3. Trait Catalog & Pending Suggestions */}
+      {activeTab === 'traits' && (
+        <div className="space-y-6">
+          {/* Category counts (7 allowed categories only) */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Allowed Trait Catalog ({traitCatalog.length} active entries)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Limited strictly to Talent, Hobby, Skill, Passion, Language, Sport, and Craft. Faith, belief, values, cause, and personality categories are excluded.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 shrink-0">
+                <Lock className="w-3.5 h-3.5 text-slate-500" />
+                <span>{pendingTraitsCount} pending suggestions</span>
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+              {TRAIT_CATEGORIES.map((category) => {
+                const count = traitCatalog.filter((c) => c.category === category).length;
+                return (
+                  <button
+                    key={category}
+                    type="button"
+                    onClick={() =>
+                      setCatalogCategoryFilter((prev) => (prev === category ? 'all' : category))
+                    }
+                    className={`p-3 rounded-xl border text-left transition ${
+                      catalogCategoryFilter === category
+                        ? 'border-[#05224C] bg-[#05224C] text-white'
+                        : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-800'
+                    }`}
+                  >
+                    <p
+                      className={`text-[11px] font-semibold uppercase tracking-wide ${
+                        catalogCategoryFilter === category ? 'text-sky-200' : 'text-slate-500'
+                      }`}
+                    >
+                      {TRAIT_CATEGORY_LABELS[category]}
+                    </p>
+                    <p className="text-xl font-bold mt-0.5 tabular-nums">{count}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Pending Suggestions Queue */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Pending Catalog Suggestions ({pendingTraitSuggestions.length})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Unmatched terms submitted by profile owners. Only the submitting user and admins can view pending suggestions until they are approved into the catalog or mapped as an alias.
+              </p>
+            </div>
+
+            {traitReviewNotice && (
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900 flex items-center gap-2"
+              >
+                <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{traitReviewNotice}</span>
+              </div>
+            )}
+
+            {pendingTraitSuggestions.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-5 text-xs text-slate-600">
+                No pending trait suggestions in the queue right now.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {pendingTraitSuggestions.map((suggestion) => (
+                  <TraitSuggestionReviewCard
+                    key={suggestion.id}
+                    suggestion={suggestion}
+                    catalog={traitCatalog}
+                    onReviewed={async (message) => {
+                      setTraitReviewNotice(message);
+                      await fetchAllAdminData();
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Active Catalog Browser */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Catalog Entries &amp; Aliases</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Search canonical traits and aliases across all 7 allowed categories.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={catalogSearch}
+                    onChange={(e) => setCatalogSearch(e.target.value)}
+                    placeholder="Filter catalog or aliases..."
+                    className="min-h-10 pl-9 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C] w-56"
+                  />
+                </div>
+                {catalogCategoryFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setCatalogCategoryFilter('all')}
+                    className="min-h-10 px-3 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    All categories
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {filteredAdminCatalog.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 flex items-start justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-slate-900">{entry.name}</span>
+                      <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                        {TRAIT_CATEGORY_LABELS[entry.category]}
+                      </span>
+                    </div>
+                    {entry.aliases.length > 0 && (
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Aliases: {entry.aliases.join(', ')}
+                      </p>
+                    )}
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                    {entry.source === 'starter' ? 'starter' : 'catalog'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Reviewed History */}
+          {reviewedTraitSuggestions.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-3">
+              <h2 className="text-base font-bold text-slate-900">
+                Recently Reviewed Suggestions ({reviewedTraitSuggestions.length})
+              </h2>
+              <div className="space-y-2">
+                {reviewedTraitSuggestions.slice(0, 20).map((sug) => (
+                  <div
+                    key={sug.id}
+                    className="rounded-xl border border-slate-100 bg-slate-50/60 px-3.5 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div>
+                      <span className="font-semibold text-slate-900">{sug.term}</span>
+                      <span className="mx-1.5 text-slate-300">·</span>
+                      <span className="text-slate-600">{TRAIT_CATEGORY_LABELS[sug.category]}</span>
+                      {sug.matchedTraitName && (
+                        <>
+                          <span className="mx-1.5 text-slate-300">→</span>
+                          <span className="font-medium text-emerald-700">
+                            {sug.matchedTraitName}
+                          </span>
+                        </>
+                      )}
+                      {sug.adminNote && (
+                        <span className="ml-2 text-slate-500">({sug.adminNote})</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] shrink-0">
+                      <span
+                        className={`rounded-md px-2 py-0.5 font-semibold uppercase ${
+                          sug.status === 'rejected'
+                            ? 'bg-slate-200 text-slate-700'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {sug.status}
+                      </span>
+                      <span className="text-slate-400">
+                        {sug.reviewedAt
+                          ? new Date(sug.reviewedAt).toLocaleDateString()
+                          : new Date(sug.createdAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 4. Activity Stream */}
       {activeTab === 'activity' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-4">
           <h2 className="text-base font-bold text-slate-900">Recent Platform Activity</h2>
@@ -515,5 +926,219 @@ export const AdminConsole: React.FC = () => {
         </div>
       )}
     </div>
+  );
+};
+
+interface TraitSuggestionReviewCardProps {
+  suggestion: TraitSuggestionRecord;
+  catalog: TraitCatalogEntry[];
+  onReviewed: (message: string) => Promise<void>;
+}
+
+const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
+  suggestion,
+  catalog,
+  onReviewed,
+}) => {
+  const [mode, setMode] = useState<'approve_new' | 'merge_existing' | 'reject'>('approve_new');
+  const [canonicalName, setCanonicalName] = useState(suggestion.term);
+  const [category, setCategory] = useState<TraitCategory>(suggestion.category);
+  const [aliasesInput, setAliasesInput] = useState('');
+  const [targetTraitId, setTargetTraitId] = useState(() => catalog[0]?.id || '');
+  const [adminNote, setAdminNote] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!targetTraitId && catalog.length > 0) {
+      setTargetTraitId(catalog[0].id);
+    }
+  }, [catalog, targetTraitId]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setErrMsg(null);
+    try {
+      const aliases = aliasesInput
+        .split(',')
+        .map((a) => a.trim())
+        .filter(Boolean);
+      await adminReviewTraitSuggestionFs({
+        suggestionId: suggestion.id,
+        decision: mode,
+        canonicalName: canonicalName.trim(),
+        category,
+        aliases,
+        targetTraitId,
+        adminNote: adminNote.trim(),
+      });
+      const summaryMsg =
+        mode === 'approve_new'
+          ? `Added "${canonicalName.trim() || suggestion.term}" (${TRAIT_CATEGORY_LABELS[category]}) to the catalog.`
+          : mode === 'merge_existing'
+            ? `Mapped "${suggestion.term}" as an alias in the catalog.`
+            : `Marked suggestion "${suggestion.term}" as not added.`;
+      await onReviewed(summaryMsg);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Could not save review decision.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+    >
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Tag className="w-4 h-4 text-[#05224C] shrink-0" />
+          <span className="text-sm font-bold text-slate-900">{suggestion.term}</span>
+          <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-600">
+            Suggested: {TRAIT_CATEGORY_LABELS[suggestion.category]}
+          </span>
+        </div>
+        <span className="text-[11px] text-slate-500">
+          Submitted {new Date(suggestion.createdAt).toLocaleDateString()}
+        </span>
+      </div>
+
+      {/* Action mode switcher */}
+      <div className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onClick={() => setMode('approve_new')}
+          className={`min-h-9 px-3 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+            mode === 'approve_new'
+              ? 'bg-[#05224C] border-[#05224C] text-white'
+              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Add to catalog</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('merge_existing')}
+          className={`min-h-9 px-3 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+            mode === 'merge_existing'
+              ? 'bg-[#05224C] border-[#05224C] text-white'
+              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <Link2 className="w-3.5 h-3.5" />
+          <span>Map as alias to existing</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('reject')}
+          className={`min-h-9 px-3 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+            mode === 'reject'
+              ? 'bg-red-700 border-red-700 text-white'
+              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <XCircle className="w-3.5 h-3.5" />
+          <span>Do not add</span>
+        </button>
+      </div>
+
+      {mode === 'approve_new' && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+              Canonical name
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={80}
+              value={canonicalName}
+              onChange={(e) => setCanonicalName(e.target.value)}
+              className="w-full min-h-10 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+              Allowed category
+            </label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value as TraitCategory)}
+              className="w-full min-h-10 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+            >
+              {TRAIT_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {TRAIT_CATEGORY_LABELS[cat]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+              Extra aliases (comma-separated)
+            </label>
+            <input
+              type="text"
+              value={aliasesInput}
+              onChange={(e) => setAliasesInput(e.target.value)}
+              placeholder="e.g. local name, alternate spelling"
+              className="w-full min-h-10 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+            />
+          </div>
+        </div>
+      )}
+
+      {mode === 'merge_existing' && (
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+            Add &ldquo;{suggestion.term}&rdquo; as an alias for:
+          </label>
+          <select
+            value={targetTraitId}
+            onChange={(e) => setTargetTraitId(e.target.value)}
+            className="w-full min-h-10 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+          >
+            {catalog.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.name} ({TRAIT_CATEGORY_LABELS[entry.category]})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+        <input
+          type="text"
+          maxLength={240}
+          value={adminNote}
+          onChange={(e) => setAdminNote(e.target.value)}
+          placeholder="Optional admin note..."
+          className="flex-1 min-h-10 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+        />
+        <button
+          type="submit"
+          disabled={submitting}
+          className="min-h-10 px-4 py-1.5 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold disabled:opacity-60 shrink-0"
+        >
+          {submitting
+            ? 'Saving...'
+            : mode === 'approve_new'
+              ? 'Approve & Add to Catalog'
+              : mode === 'merge_existing'
+                ? 'Map Alias'
+                : 'Reject Suggestion'}
+        </button>
+      </div>
+
+      {errMsg && (
+        <p role="alert" className="text-xs font-medium text-red-700">
+          {errMsg}
+        </p>
+      )}
+    </form>
   );
 };

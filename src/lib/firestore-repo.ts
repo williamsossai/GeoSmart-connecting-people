@@ -7,6 +7,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   query,
   serverTimestamp,
@@ -15,10 +16,13 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type DocumentSnapshot,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase.ts';
 import type {
+  AccessibleEventBranch,
   AdminAccessLogEntry,
+  BlockedRelativeRecord,
   BranchAuditAction,
   BranchAuditLogEntry,
   BranchPermissionLevel,
@@ -27,6 +31,14 @@ import type {
   CommunityConnectionType,
   CommunityType,
   CommunityWithConnection,
+  ConsentRecord,
+  ElderConsentMethod,
+  FamilyEventRecord,
+  FamilyEventRecurrence,
+  FamilyEventRsvpRecord,
+  FamilyEventRsvpStatus,
+  FamilyEventSourceKind,
+  FamilyEventType,
   FamilyGroup,
   FamilyGroupComment,
   FamilyGroupInvitationSummary,
@@ -37,17 +49,33 @@ import type {
   FamilyStorySummary,
   FamilyTreeGraph,
   FamilyTreeNode,
+  FieldVisibilityLevel,
   GeoSmartOverview,
   InvitationShareMode,
+  KinProfileSuggestionRecord,
+  KinSuggestionFactField,
+  KinSuggestionKind,
+  KinSuggestionPermissionProof,
+  KinSuggestionStatus,
   KinshipDiscoveryMatch,
+  LifeHighlightItem,
+  PersonProfileFieldKey,
+  PersonProfileFieldVisibilityMap,
   PlaceConnectionType,
   PlaceWithConnection,
   RelationshipConfidence,
   RelationshipType,
   SharedBranchMemberRecord,
   SharedBranchSummary,
+  SharingAuditEntry,
   StoryItemKind,
   StoryMediaType,
+  StoryNarratorMode,
+  TraitCatalogEntry,
+  TraitCategory,
+  TraitSuggestionRecord,
+  TraitSuggestionStatus,
+  UserTraitSelection,
   VisibilitySetting,
 } from '../types.ts';
 import {
@@ -57,8 +85,33 @@ import {
   type AvatarStyle,
 } from './avatar-presets.ts';
 import {
+  DEFAULT_PROFILE_FIELD_VISIBILITY,
+  PROFILE_FIELD_KEYS,
+  PROFILE_FIELD_LABELS,
+  computeNextAnnualOccurrenceYmd,
+  deriveProfileVisibilityFromFields,
+  formatFieldVisibilityLabel,
+  normalizeFieldVisibility,
+  normalizeIsoDateYmd,
+  normalizeLanguagesList,
+  normalizeLifeHighlightsList,
+  safeFieldVisibilityLevel,
+} from './profile-visibility.ts';
+import {
+  STARTER_TRAIT_CATALOG,
+  isAllowedTraitCategory,
+  matchTraitInCatalog,
+  mergeTraitCatalog,
+  normalizeTraitTerm,
+  normalizeUserTraitsList,
+  safeTraitCategory,
+  type TraitCatalogMatch,
+} from './trait-catalog.ts';
+import {
+  buildBranchOptions,
   buildInvitationLink,
   filterMembersForBranch,
+  formatAuditActionLabel,
 } from './branch-sharing.ts';
 import {
   getRelationshipGenerationDelta,
@@ -66,8 +119,22 @@ import {
   resolveKinshipForChain,
   validateFamilyRecordConstraints,
 } from './family-relationships.ts';
+import {
+  getInternalMetricsFs,
+  getUtcIsoWeekInfo,
+  reconcileInternalMetricsBaselineFs,
+  BOOTSTRAP_ADMIN_EMAIL,
+  recordAccountDeletedMetricFs,
+  recordActiveFamilyThisWeekFs,
+  recordHomePlaceTransitionMetricFs,
+  recordInvitationAcceptedMetricFs,
+  recordInvitationSentMetricFs,
+  recordNewUserMetricFs,
+  recordReturningUserIfEligibleFs,
+  userHasHomePlaceSet,
+} from './internal-metrics.ts';
 
-const BOOTSTRAP_ADMIN_EMAIL = 'alphaonesolutionsltd@gmail.com';
+export { getInternalMetricsFs };
 const SUPPORTED_GENDERS = new Set(['female', 'male', 'non_binary', 'another', 'unspecified']);
 const SUPPORTED_VISIBILITIES = new Set<VisibilitySetting>(['private', 'shared', 'public']);
 const SUPPORTED_RELATIONSHIPS = new Set<RelationshipType>([
@@ -209,6 +276,15 @@ interface UserAccountDoc {
   gender: string;
   isLiving: boolean;
   bio: string;
+  tagline?: string;
+  occupation?: string;
+  currentCity?: string;
+  languages?: string[];
+  traits?: UserTraitSelection[];
+  lifeHighlights?: LifeHighlightItem[];
+  birthDate?: string;
+  anniversaryDate?: string;
+  fieldVisibility?: Partial<PersonProfileFieldVisibilityMap>;
   currentResidenceSummary: string;
   originSummary: string;
   avatarUrl?: string;
@@ -221,6 +297,790 @@ interface UserAccountDoc {
   activityReadAt: unknown;
   createdAt: unknown;
   updatedAt: unknown;
+}
+
+const USER_ACCOUNT_ALLOWED_KEYS = new Set<string>([
+  'uid',
+  'numericId',
+  'email',
+  'displayName',
+  'firstName',
+  'lastName',
+  'otherNames',
+  'gender',
+  'isLiving',
+  'bio',
+  'tagline',
+  'occupation',
+  'currentCity',
+  'languages',
+  'traits',
+  'lifeHighlights',
+  'birthDate',
+  'anniversaryDate',
+  'fieldVisibility',
+  'currentResidenceSummary',
+  'originSummary',
+  'avatarUrl',
+  'avatarStyle',
+  'visibility',
+  'role',
+  'status',
+  'onboardingCompleted',
+  'alertsEnabled',
+  'activityReadAt',
+  'createdAt',
+  'updatedAt',
+]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isValidSafeDocId(val: unknown): val is string {
+  return typeof val === 'string' && val.length >= 1 && val.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(val);
+}
+
+function isValidEmailFormat(val: unknown): val is string {
+  return (
+    typeof val === 'string' &&
+    val.length >= 3 &&
+    val.length <= 254 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)
+  );
+}
+
+function isOfflineOrUnavailableError(err: unknown): boolean {
+  const code = String((err as { code?: string } | null)?.code || '').toLowerCase();
+  const msg = String((err as { message?: string } | null)?.message || err || '').toLowerCase();
+  return (
+    (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+    code === 'unavailable' ||
+    msg.includes('offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('network')
+  );
+}
+
+async function getUserDocFresh(uid: string): Promise<DocumentSnapshot> {
+  const ref = doc(db, 'users', uid);
+  try {
+    return await getDocFromServer(ref);
+  } catch (serverErr) {
+    if (!isOfflineOrUnavailableError(serverErr)) {
+      throw serverErr;
+    }
+    return await getDoc(ref);
+  }
+}
+
+function buildUserAccountSanitizationPatch(
+  rawExisting: Record<string, unknown>,
+  fbUser?: User | null,
+  targetUid?: string,
+  hasPendingWrites = false,
+): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  const expectedUid = targetUid || fbUser?.uid || (typeof rawExisting.uid === 'string' ? rawExisting.uid : '');
+  if (expectedUid && (!isValidSafeDocId(rawExisting.uid) || rawExisting.uid !== expectedUid)) {
+    patch.uid = expectedUid;
+  }
+
+  if (
+    typeof rawExisting.numericId !== 'number' ||
+    !Number.isSafeInteger(rawExisting.numericId) ||
+    rawExisting.numericId < 1
+  ) {
+    patch.numericId = toNumericId(expectedUid || 'member');
+  }
+
+  const authEmailLower = (fbUser?.email || '').trim().toLowerCase();
+  if (!isValidEmailFormat(rawExisting.email) && isValidEmailFormat(authEmailLower)) {
+    patch.email = authEmailLower;
+  }
+
+  const emailSource =
+    typeof rawExisting.email === 'string' && rawExisting.email.trim()
+      ? rawExisting.email.trim()
+      : authEmailLower;
+
+  const rawFirst = typeof rawExisting.firstName === 'string' ? rawExisting.firstName.trim() : '';
+  const fallbackFirst = clamp(
+    rawFirst ||
+      (fbUser?.displayName || emailSource.split('@')[0] || 'Member').trim().split(/\s+/)[0] ||
+      'Member',
+    80,
+  ) || 'Member';
+  if (typeof rawExisting.firstName !== 'string' || rawFirst.length < 1 || rawExisting.firstName.length > 80) {
+    patch.firstName = fallbackFirst;
+  }
+  const effectiveFirst = typeof patch.firstName === 'string' ? patch.firstName : (rawExisting.firstName as string);
+
+  if (typeof rawExisting.lastName !== 'string' || rawExisting.lastName.length > 80) {
+    patch.lastName = typeof rawExisting.lastName === 'string' ? rawExisting.lastName.slice(0, 80) : '';
+  }
+  const effectiveLast = typeof patch.lastName === 'string' ? patch.lastName : (rawExisting.lastName as string);
+
+  if (typeof rawExisting.displayName !== 'string' || rawExisting.displayName.length > 120) {
+    patch.displayName = clamp(
+      (typeof rawExisting.displayName === 'string' ? rawExisting.displayName : '') ||
+        `${effectiveFirst} ${effectiveLast}`.trim() ||
+        'Member',
+      120,
+    );
+  }
+
+  if (typeof rawExisting.otherNames !== 'string' || rawExisting.otherNames.length > 120) {
+    patch.otherNames = typeof rawExisting.otherNames === 'string' ? rawExisting.otherNames.slice(0, 120) : '';
+  }
+
+  if (typeof rawExisting.gender !== 'string' || !SUPPORTED_GENDERS.has(rawExisting.gender)) {
+    patch.gender = 'unspecified';
+  }
+
+  if (typeof rawExisting.isLiving !== 'boolean') {
+    patch.isLiving = true;
+  }
+
+  if (typeof rawExisting.bio !== 'string' || rawExisting.bio.length > 1500) {
+    patch.bio = typeof rawExisting.bio === 'string' ? rawExisting.bio.slice(0, 1500) : '';
+  }
+
+  if (typeof rawExisting.currentResidenceSummary !== 'string' || rawExisting.currentResidenceSummary.length > 200) {
+    patch.currentResidenceSummary =
+      typeof rawExisting.currentResidenceSummary === 'string'
+        ? rawExisting.currentResidenceSummary.slice(0, 200)
+        : '';
+  }
+
+  if (typeof rawExisting.originSummary !== 'string' || rawExisting.originSummary.length > 200) {
+    patch.originSummary =
+      typeof rawExisting.originSummary === 'string' ? rawExisting.originSummary.slice(0, 200) : '';
+  }
+
+  if (typeof rawExisting.visibility !== 'string' || !SUPPORTED_VISIBILITIES.has(rawExisting.visibility as VisibilitySetting)) {
+    patch.visibility = 'private';
+  }
+
+  if (rawExisting.role !== 'user' && rawExisting.role !== 'admin') {
+    patch.role = 'user';
+  }
+
+  if (rawExisting.status !== 'active' && rawExisting.status !== 'suspended') {
+    patch.status = 'active';
+  }
+
+  if (typeof rawExisting.onboardingCompleted !== 'boolean') {
+    patch.onboardingCompleted = false;
+  }
+
+  if (typeof rawExisting.alertsEnabled !== 'boolean') {
+    patch.alertsEnabled = true;
+  }
+
+  const hasPendingServerTimestampPlaceholder = (key: string) =>
+    hasPendingWrites && key in rawExisting && rawExisting[key] === null;
+
+  if (
+    !hasPendingServerTimestampPlaceholder('activityReadAt') &&
+    !isFirestoreTimestampLike(rawExisting.activityReadAt)
+  ) {
+    patch.activityReadAt = serverTimestamp();
+  }
+
+  if (
+    !hasPendingServerTimestampPlaceholder('createdAt') &&
+    !isFirestoreTimestampLike(rawExisting.createdAt)
+  ) {
+    patch.createdAt = serverTimestamp();
+  }
+
+  if ('tagline' in rawExisting && (typeof rawExisting.tagline !== 'string' || rawExisting.tagline.length > 160)) {
+    patch.tagline = typeof rawExisting.tagline === 'string' ? rawExisting.tagline.slice(0, 160) : '';
+  }
+
+  if ('occupation' in rawExisting && (typeof rawExisting.occupation !== 'string' || rawExisting.occupation.length > 120)) {
+    patch.occupation = typeof rawExisting.occupation === 'string' ? rawExisting.occupation.slice(0, 120) : '';
+  }
+
+  if ('currentCity' in rawExisting && (typeof rawExisting.currentCity !== 'string' || rawExisting.currentCity.length > 120)) {
+    patch.currentCity = typeof rawExisting.currentCity === 'string' ? rawExisting.currentCity.slice(0, 120) : '';
+  }
+
+  if ('languages' in rawExisting) {
+    const langs = rawExisting.languages;
+    const validLangs =
+      Array.isArray(langs) &&
+      langs.length <= 12 &&
+      langs.every((lang) => typeof lang === 'string' && lang.length >= 1 && lang.length <= 40);
+    if (!validLangs) {
+      patch.languages = normalizeLanguagesList(langs);
+    }
+  }
+
+  if ('traits' in rawExisting) {
+    const traitItems = rawExisting.traits;
+    const allValidTraits =
+      Array.isArray(traitItems) &&
+      traitItems.length <= 24 &&
+      traitItems.every(
+        (item) =>
+          isPlainRecord(item) &&
+          typeof item.id === 'string' &&
+          item.id.length >= 1 &&
+          item.id.length <= 64 &&
+          typeof item.name === 'string' &&
+          item.name.length >= 1 &&
+          item.name.length <= 80 &&
+          isAllowedTraitCategory(item.category) &&
+          Object.keys(item).every((k) => k === 'id' || k === 'name' || k === 'category'),
+      );
+    if (!allValidTraits) {
+      patch.traits = normalizeUserTraitsList(traitItems);
+    }
+  }
+
+  if ('lifeHighlights' in rawExisting) {
+    const items = rawExisting.lifeHighlights;
+    const allValidHighlights =
+      Array.isArray(items) &&
+      items.length <= 12 &&
+      items.every(
+        (item) =>
+          isPlainRecord(item) &&
+          typeof item.id === 'string' &&
+          item.id.length >= 1 &&
+          item.id.length <= 64 &&
+          typeof item.title === 'string' &&
+          item.title.length >= 1 &&
+          item.title.length <= 120 &&
+          typeof item.period === 'string' &&
+          item.period.length <= 40 &&
+          typeof item.detail === 'string' &&
+          item.detail.length <= 400 &&
+          Object.keys(item).every((k) => k === 'id' || k === 'title' || k === 'period' || k === 'detail'),
+      );
+    if (!allValidHighlights) {
+      patch.lifeHighlights = normalizeLifeHighlightsList(items);
+    }
+  }
+
+  if ('birthDate' in rawExisting) {
+    const rawBd = rawExisting.birthDate;
+    const cleanBd = typeof rawBd === 'string' ? normalizeIsoDateYmd(rawBd) : '';
+    if (typeof rawBd !== 'string' || (rawBd !== '' && cleanBd === '')) {
+      patch.birthDate = cleanBd;
+    }
+  }
+
+  if ('anniversaryDate' in rawExisting) {
+    const rawAd = rawExisting.anniversaryDate;
+    const cleanAd = typeof rawAd === 'string' ? normalizeIsoDateYmd(rawAd) : '';
+    if (typeof rawAd !== 'string' || (rawAd !== '' && cleanAd === '')) {
+      patch.anniversaryDate = cleanAd;
+    }
+  }
+
+  if ('fieldVisibility' in rawExisting) {
+    const fv = rawExisting.fieldVisibility;
+    const allowedFvKeys = new Set<string>(PROFILE_FIELD_KEYS);
+    const validFv =
+      isPlainRecord(fv) &&
+      Object.entries(fv).every(
+        ([k, v]) => allowedFvKeys.has(k) && (v === 'private' || v === 'kin' || v === 'community'),
+      );
+    if (!validFv) {
+      patch.fieldVisibility = normalizeFieldVisibility(
+        isPlainRecord(fv) ? (fv as Partial<Record<PersonProfileFieldKey, string | null | undefined>>) : null,
+        safeVisibility(typeof rawExisting.visibility === 'string' ? rawExisting.visibility : null),
+      );
+    }
+  }
+
+  if (
+    'avatarUrl' in rawExisting &&
+    (typeof rawExisting.avatarUrl !== 'string' ||
+      rawExisting.avatarUrl.length > 500 ||
+      !isValidAvatarUrlString(rawExisting.avatarUrl))
+  ) {
+    patch.avatarUrl = '';
+  }
+
+  if ('avatarStyle' in rawExisting) {
+    const style = rawExisting.avatarStyle;
+    const normalized = normalizeAvatarStyle(
+      isPlainRecord(style) ? (style as Partial<AvatarStyle>) : null,
+    );
+    const hasExactShape =
+      isPlainRecord(style) &&
+      Object.keys(style).length === 5 &&
+      style.mode === normalized.mode &&
+      style.character === normalized.character &&
+      style.backdrop === normalized.backdrop &&
+      style.frame === normalized.frame &&
+      style.flair === normalized.flair;
+    if (!hasExactShape) {
+      patch.avatarStyle = normalized;
+    }
+  }
+
+  for (const key of Object.keys(rawExisting)) {
+    if (!USER_ACCOUNT_ALLOWED_KEYS.has(key)) {
+      patch[key] = deleteField();
+    }
+  }
+
+  return patch;
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  const code = String((err as { code?: string } | null)?.code || '').toLowerCase();
+  const msg = String((err as { message?: string } | null)?.message || err || '').toLowerCase();
+  return code.includes('permission-denied') || msg.includes('missing or insufficient permissions');
+}
+
+function summarizeFieldTypesNonPii(record: Record<string, unknown>): Record<string, string> {
+  const summary: Record<string, string> = {};
+  for (const key of Object.keys(record).sort()) {
+    const val = record[key];
+    if (val === null) {
+      summary[key] = 'null';
+    } else if (Array.isArray(val)) {
+      summary[key] = `array(${val.length})`;
+    } else if (isFirestoreTimestampLike(val)) {
+      summary[key] = 'timestamp';
+    } else if (val && typeof val === 'object' && '_methodName' in (val as Record<string, unknown>)) {
+      summary[key] = `sentinel:${String((val as { _methodName?: unknown })._methodName || 'field')}`;
+    } else {
+      summary[key] = typeof val;
+    }
+  }
+  return summary;
+}
+
+const REQUIRED_USER_ACCOUNT_KEYS = [
+  'uid',
+  'numericId',
+  'email',
+  'displayName',
+  'firstName',
+  'lastName',
+  'otherNames',
+  'gender',
+  'isLiving',
+  'bio',
+  'currentResidenceSummary',
+  'originSummary',
+  'visibility',
+  'role',
+  'status',
+  'onboardingCompleted',
+  'alertsEnabled',
+  'activityReadAt',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+function isServerTimestampSentinelLike(val: unknown): boolean {
+  return Boolean(
+    val &&
+      typeof val === 'object' &&
+      '_methodName' in (val as Record<string, unknown>) &&
+      String((val as { _methodName?: unknown })._methodName) === 'serverTimestamp',
+  );
+}
+
+function diagnoseUsersUpdateRejectionNonPii(
+  caller: string,
+  uid: string,
+  existingDoc: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  tokenClaims?: Record<string, unknown> | null,
+): string {
+  const mergedKeys = new Set<string>(Object.keys(existingDoc));
+  const mergedDoc: Record<string, unknown> = { ...existingDoc };
+  const addedKeys: string[] = [];
+  const changedKeys: string[] = [];
+  const removedKeys: string[] = [];
+
+  for (const [key, val] of Object.entries(payload)) {
+    const isDelete =
+      Boolean(val) &&
+      typeof val === 'object' &&
+      '_methodName' in (val as Record<string, unknown>) &&
+      String((val as { _methodName?: unknown })._methodName) === 'deleteField';
+    if (isDelete) {
+      mergedKeys.delete(key);
+      delete mergedDoc[key];
+      if (key in existingDoc) removedKeys.push(key);
+    } else {
+      mergedKeys.add(key);
+      mergedDoc[key] = val;
+      if (!(key in existingDoc)) {
+        addedKeys.push(key);
+      } else {
+        changedKeys.push(key);
+      }
+    }
+  }
+
+  const missingRequired = REQUIRED_USER_ACCOUNT_KEYS.filter((k) => !mergedKeys.has(k));
+  const extraKeys = Array.from(mergedKeys).filter((k) => !USER_ACCOUNT_ALLOWED_KEYS.has(k));
+  const issues: string[] = [];
+  if (missingRequired.length) issues.push(`missingReq=${missingRequired.join(',')}`);
+  if (extraKeys.length) issues.push(`extraKeys=${extraKeys.join(',')}`);
+  if (auth.currentUser?.uid !== uid) issues.push('authUidMismatch');
+  if (!auth.currentUser?.emailVerified) issues.push('emailUnverified');
+  if (tokenClaims && tokenClaims.email_verified !== true) issues.push('tokenUnverified');
+  if (tokenClaims && typeof tokenClaims.email !== 'string') issues.push('noTokenEmail');
+
+  const ruleFails: string[] = [];
+  if (!isValidSafeDocId(uid)) ruleFails.push('badPathUid');
+  if (!isValidSafeDocId(mergedDoc.uid) || mergedDoc.uid !== uid) ruleFails.push('badDocUid');
+  if (typeof mergedDoc.numericId !== 'number' || !Number.isFinite(mergedDoc.numericId) || mergedDoc.numericId < 1) {
+    ruleFails.push('badNumericId');
+  }
+  if (!isValidEmailFormat(mergedDoc.email)) ruleFails.push('badEmail');
+  if (typeof mergedDoc.displayName !== 'string' || mergedDoc.displayName.length > 120) ruleFails.push('badDisplayName');
+  if (typeof mergedDoc.firstName !== 'string' || mergedDoc.firstName.length < 1 || mergedDoc.firstName.length > 80) {
+    ruleFails.push('badFirstName');
+  }
+  if (typeof mergedDoc.lastName !== 'string' || mergedDoc.lastName.length > 80) ruleFails.push('badLastName');
+  if (typeof mergedDoc.otherNames !== 'string' || mergedDoc.otherNames.length > 120) ruleFails.push('badOtherNames');
+  if (typeof mergedDoc.gender !== 'string' || !SUPPORTED_GENDERS.has(mergedDoc.gender)) ruleFails.push('badGender');
+  if (typeof mergedDoc.isLiving !== 'boolean') ruleFails.push('badIsLiving');
+  if (typeof existingDoc.isLiving === 'boolean' && mergedDoc.isLiving !== existingDoc.isLiving) {
+    ruleFails.push('isLivingChanged');
+  }
+  if (typeof mergedDoc.bio !== 'string' || mergedDoc.bio.length > 1500) ruleFails.push('badBio');
+  if ('tagline' in mergedDoc && (typeof mergedDoc.tagline !== 'string' || mergedDoc.tagline.length > 160)) {
+    ruleFails.push('badTagline');
+  }
+  if ('occupation' in mergedDoc && (typeof mergedDoc.occupation !== 'string' || mergedDoc.occupation.length > 120)) {
+    ruleFails.push('badOccupation');
+  }
+  if ('currentCity' in mergedDoc && (typeof mergedDoc.currentCity !== 'string' || mergedDoc.currentCity.length > 120)) {
+    ruleFails.push('badCurrentCity');
+  }
+  if ('languages' in mergedDoc) {
+    const langs = mergedDoc.languages;
+    if (
+      !Array.isArray(langs) ||
+      langs.length > 12 ||
+      (langs.length > 0 && (typeof langs[0] !== 'string' || langs[0].length < 1 || langs[0].length > 40))
+    ) {
+      ruleFails.push('badLanguages');
+    }
+  }
+  if ('traits' in mergedDoc) {
+    const tList = mergedDoc.traits;
+    const t0 = Array.isArray(tList) && tList.length > 0 ? tList[0] : null;
+    const t0Ok =
+      !t0 ||
+      (isPlainRecord(t0) &&
+        typeof t0.id === 'string' &&
+        t0.id.length >= 1 &&
+        t0.id.length <= 64 &&
+        typeof t0.name === 'string' &&
+        t0.name.length >= 1 &&
+        t0.name.length <= 80 &&
+        isAllowedTraitCategory(t0.category) &&
+        Object.keys(t0).length === 3);
+    if (!Array.isArray(tList) || tList.length > 24 || !t0Ok) ruleFails.push('badTraits');
+  }
+  if ('lifeHighlights' in mergedDoc) {
+    const hl = mergedDoc.lifeHighlights;
+    const h0 = Array.isArray(hl) && hl.length > 0 ? hl[0] : null;
+    const h0Ok =
+      !h0 ||
+      (isPlainRecord(h0) &&
+        typeof h0.id === 'string' &&
+        h0.id.length >= 1 &&
+        h0.id.length <= 64 &&
+        typeof h0.title === 'string' &&
+        h0.title.length >= 1 &&
+        h0.title.length <= 120 &&
+        typeof h0.period === 'string' &&
+        h0.period.length <= 40 &&
+        typeof h0.detail === 'string' &&
+        h0.detail.length <= 400 &&
+        Object.keys(h0).length === 4);
+    if (!Array.isArray(hl) || hl.length > 12 || !h0Ok) ruleFails.push('badLifeHighlights');
+  }
+  if ('birthDate' in mergedDoc) {
+    const bd = mergedDoc.birthDate;
+    if (typeof bd !== 'string' || bd.length > 16 || (bd !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(bd))) {
+      ruleFails.push('badBirthDate');
+    }
+  }
+  if ('anniversaryDate' in mergedDoc) {
+    const ad = mergedDoc.anniversaryDate;
+    if (typeof ad !== 'string' || ad.length > 16 || (ad !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(ad))) {
+      ruleFails.push('badAnniversaryDate');
+    }
+  }
+  if ('fieldVisibility' in mergedDoc) {
+    const fv = mergedDoc.fieldVisibility;
+    const allowedFv = new Set<string>(PROFILE_FIELD_KEYS);
+    if (
+      !isPlainRecord(fv) ||
+      !Object.entries(fv).every(([k, v]) => allowedFv.has(k) && (v === 'private' || v === 'kin' || v === 'community'))
+    ) {
+      ruleFails.push('badFieldVisibility');
+    }
+  }
+  if (typeof mergedDoc.currentResidenceSummary !== 'string' || mergedDoc.currentResidenceSummary.length > 200) {
+    ruleFails.push('badResidenceSummary');
+  }
+  if (typeof mergedDoc.originSummary !== 'string' || mergedDoc.originSummary.length > 200) {
+    ruleFails.push('badOriginSummary');
+  }
+  if ('avatarUrl' in mergedDoc) {
+    if (
+      typeof mergedDoc.avatarUrl !== 'string' ||
+      mergedDoc.avatarUrl.length > 500 ||
+      !isValidAvatarUrlString(mergedDoc.avatarUrl)
+    ) {
+      ruleFails.push('badAvatarUrl');
+    }
+  }
+  if ('avatarStyle' in mergedDoc) {
+    const st = mergedDoc.avatarStyle;
+    const norm = normalizeAvatarStyle(isPlainRecord(st) ? (st as Partial<AvatarStyle>) : null);
+    if (
+      !isPlainRecord(st) ||
+      Object.keys(st).length !== 5 ||
+      st.mode !== norm.mode ||
+      st.character !== norm.character ||
+      st.backdrop !== norm.backdrop ||
+      st.frame !== norm.frame ||
+      st.flair !== norm.flair
+    ) {
+      ruleFails.push('badAvatarStyle');
+    }
+  }
+  if (typeof mergedDoc.visibility !== 'string' || !SUPPORTED_VISIBILITIES.has(mergedDoc.visibility as VisibilitySetting)) {
+    ruleFails.push('badVisibility');
+  }
+  if (mergedDoc.role !== 'user' && mergedDoc.role !== 'admin') ruleFails.push('badRole');
+  if (mergedDoc.status !== 'active' && mergedDoc.status !== 'suspended') ruleFails.push('badStatus');
+  if ((existingDoc.status === 'active' || existingDoc.status === 'suspended') && mergedDoc.status !== existingDoc.status) {
+    ruleFails.push('statusChanged');
+  }
+  if (typeof mergedDoc.onboardingCompleted !== 'boolean') ruleFails.push('badOnboarding');
+  if (typeof mergedDoc.alertsEnabled !== 'boolean') ruleFails.push('badAlerts');
+  if (!isFirestoreTimestampLike(mergedDoc.activityReadAt) && !isServerTimestampSentinelLike(mergedDoc.activityReadAt)) {
+    ruleFails.push('badActivityReadAt');
+  }
+  if (!isFirestoreTimestampLike(mergedDoc.createdAt) && !isServerTimestampSentinelLike(mergedDoc.createdAt)) {
+    ruleFails.push('badCreatedAt');
+  }
+  if (!isServerTimestampSentinelLike(mergedDoc.updatedAt)) ruleFails.push('badUpdatedAt');
+
+  const existingRole = typeof existingDoc.role === 'string' ? existingDoc.role : typeof existingDoc.role;
+  const existingStatus = typeof existingDoc.status === 'string' ? existingDoc.status : typeof existingDoc.status;
+  const numType = typeof existingDoc.numericId;
+  const avatarKind =
+    !('avatarUrl' in existingDoc)
+      ? 'absent'
+      : existingDoc.avatarUrl === ''
+        ? 'empty'
+        : typeof existingDoc.avatarUrl !== 'string'
+          ? typeof existingDoc.avatarUrl
+          : existingDoc.avatarUrl.startsWith('/api/profile/avatar/')
+            ? 'api'
+            : existingDoc.avatarUrl.startsWith('https://')
+              ? 'https'
+              : 'other';
+
+  const existingKeys = Object.keys(existingDoc).sort().join(',');
+  const numSafeInt =
+    typeof existingDoc.numericId === 'number' && Number.isSafeInteger(existingDoc.numericId);
+  const authEmailLower = (auth.currentUser?.email || '').trim().toLowerCase();
+  const emailEqAuth =
+    typeof existingDoc.email === 'string' &&
+    Boolean(authEmailLower) &&
+    existingDoc.email === authEmailLower;
+  const avatarLen = typeof existingDoc.avatarUrl === 'string' ? existingDoc.avatarUrl.length : -1;
+  const avatarRe =
+    typeof existingDoc.avatarUrl === 'string'
+      ? isValidAvatarUrlString(existingDoc.avatarUrl)
+      : true;
+  const hasAvatarStyle = 'avatarStyle' in existingDoc;
+  const avatarMode = isPlainRecord(existingDoc.avatarStyle)
+    ? String(existingDoc.avatarStyle.mode ?? 'missing')
+    : 'none';
+  const createdAtTs = existingDoc.createdAt instanceof Timestamp;
+  const activityReadAtTs = existingDoc.activityReadAt instanceof Timestamp;
+  const tokEmail = Boolean(tokenClaims && typeof tokenClaims.email === 'string');
+  const tokVer = tokenClaims?.email_verified === true;
+  const traitsVal = mergedDoc.traits;
+  const traitsLen = Array.isArray(traitsVal) ? traitsVal.length : 'traits' in mergedDoc ? -1 : -2;
+  const t0Obj = Array.isArray(traitsVal) && traitsVal.length > 0 && isPlainRecord(traitsVal[0]) ? traitsVal[0] : null;
+  const t0Keys = t0Obj ? Object.keys(t0Obj).sort().join(',') : 'none';
+  const t0IdLen = t0Obj && typeof t0Obj.id === 'string' ? t0Obj.id.length : -1;
+  const t0NameLen = t0Obj && typeof t0Obj.name === 'string' ? t0Obj.name.length : -1;
+  const t0Cat = t0Obj && typeof t0Obj.category === 'string' ? t0Obj.category : 'none';
+
+  return [
+    `caller=${caller}`,
+    `added=[${addedKeys.sort().join(',')}]`,
+    `changed=[${changedKeys.sort().join(',')}]`,
+    `removed=[${removedKeys.sort().join(',')}]`,
+    `existingRole=${existingRole}`,
+    `existingStatus=${existingStatus}`,
+    `existingNumType=${numType}`,
+    `numSafeInt=${numSafeInt}`,
+    `emailEqAuth=${emailEqAuth}`,
+    `avatarKind=${avatarKind}`,
+    `avatarLen=${avatarLen}`,
+    `avatarRe=${avatarRe}`,
+    `hasAvatarStyle=${hasAvatarStyle}`,
+    `avatarMode=${avatarMode}`,
+    `createdAtTs=${createdAtTs}`,
+    `activityReadAtTs=${activityReadAtTs}`,
+    `tokEmail=${tokEmail}`,
+    `tokVer=${tokVer}`,
+    `traitsLen=${traitsLen}`,
+    `t0Keys=[${t0Keys}]`,
+    `t0IdLen=${t0IdLen}`,
+    `t0NameLen=${t0NameLen}`,
+    `t0Cat=${t0Cat}`,
+    `existingKeys=[${existingKeys}]`,
+    ...(ruleFails.length ? [`ruleFails=[${ruleFails.join(',')}]`] : []),
+    ...issues,
+  ].join('; ');
+}
+
+async function updateUsersDocWithHealingFs(
+  uid: string,
+  caller: string,
+  buildPayload: (
+    rawExisting: Record<string, unknown>,
+    sanitizationPatch: Record<string, unknown>,
+  ) => Record<string, unknown>,
+  initialExisting: Record<string, unknown>,
+  initialSanitizationPatch: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const path = `users/${uid}`;
+  const docRef = doc(db, 'users', uid);
+  const firstPayload = buildPayload(initialExisting, initialSanitizationPatch);
+  try {
+    await updateDoc(docRef, firstPayload);
+    return firstPayload;
+  } catch (firstErr) {
+    if (!isPermissionDeniedError(firstErr)) {
+      handleFirestoreError(firstErr, OperationType.UPDATE, path);
+    }
+
+    let retryExisting = initialExisting;
+    let retryPayload = firstPayload;
+    let freshSanitizationPatch: Record<string, unknown> = {};
+    let tokenClaims: Record<string, unknown> | null = null;
+    try {
+      // Force-refresh Firebase Auth user + ID token in case email_verified or claims changed recently
+      await auth.currentUser?.reload().catch(() => undefined);
+      const tokenRes = await auth.currentUser?.getIdTokenResult(true).catch(() => null);
+      tokenClaims = (tokenRes?.claims as Record<string, unknown> | undefined) || null;
+
+      const freshSnap = await getDocFromServer(docRef);
+      if (!freshSnap.exists()) {
+        throw firstErr;
+      }
+      retryExisting = freshSnap.data() as Record<string, unknown>;
+      freshSanitizationPatch = buildUserAccountSanitizationPatch(
+        retryExisting,
+        auth.currentUser,
+        uid,
+        false,
+      );
+      if (
+        typeof retryExisting.numericId === 'number' &&
+        Number.isFinite(retryExisting.numericId) &&
+        retryExisting.numericId >= 1 &&
+        !Number.isSafeInteger(retryExisting.numericId)
+      ) {
+        freshSanitizationPatch.numericId = Math.trunc(retryExisting.numericId);
+      }
+      const authEmailLower = (auth.currentUser?.email || '').trim().toLowerCase();
+      if (isValidEmailFormat(authEmailLower) && retryExisting.email !== authEmailLower) {
+        freshSanitizationPatch.email = authEmailLower;
+      }
+      retryPayload = buildPayload(retryExisting, freshSanitizationPatch);
+      await updateDoc(docRef, retryPayload);
+      return retryPayload;
+    } catch (retryErr) {
+      let baseProbe = 'skipped';
+      let connProbe = 'skipped';
+      if (isPermissionDeniedError(retryErr)) {
+        try {
+          await getDocFromServer(doc(db, 'test', 'connection'));
+          connProbe = 'ok';
+        } catch (connErr) {
+          connProbe = isPermissionDeniedError(connErr) ? 'denied' : 'err';
+        }
+        try {
+          await updateDoc(docRef, {
+            ...freshSanitizationPatch,
+            updatedAt: serverTimestamp(),
+          });
+          baseProbe = 'ok';
+        } catch (probeErr) {
+          baseProbe = isPermissionDeniedError(probeErr) ? 'denied' : 'err';
+        }
+      }
+      const diag = `${diagnoseUsersUpdateRejectionNonPii(
+        caller,
+        uid,
+        retryExisting,
+        retryPayload,
+        tokenClaims,
+      )}; baseProbe=${baseProbe}; connProbe=${connProbe}`;
+      console.warn('[GeoSmart] users/{uid} update rejected', {
+        diag,
+        payloadKeys: Object.keys(retryPayload).sort(),
+        existingFieldTypes: summarizeFieldTypesNonPii(retryExisting),
+        payloadFieldTypes: summarizeFieldTypesNonPii(retryPayload),
+      });
+      const baseMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+      const wrapped = new Error(`${baseMsg} [${diag}]`);
+      handleFirestoreError(wrapped, OperationType.UPDATE, path);
+    }
+  }
+}
+
+async function updateUserAccountFieldsFs(
+  uid: string,
+  fields: Record<string, unknown>,
+): Promise<void> {
+  const path = `users/${uid}`;
+  let snap;
+  try {
+    snap = await getUserDocFresh(uid);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  if (!snap.exists()) {
+    throw new Error('Account profile not found.');
+  }
+  const rawExisting = snap.data() as Record<string, unknown>;
+  const sanitizationPatch = buildUserAccountSanitizationPatch(
+    rawExisting,
+    auth.currentUser,
+    uid,
+    snap.metadata?.hasPendingWrites,
+  );
+  await updateUsersDocWithHealingFs(
+    uid,
+    'updateUserAccountFieldsFs',
+    (_doc, sanPatch) => ({
+      ...sanPatch,
+      ...fields,
+      updatedAt: serverTimestamp(),
+    }),
+    rawExisting,
+    sanitizationPatch,
+  );
 }
 
 interface PlaceDoc {
@@ -308,6 +1168,16 @@ interface SharedProfileDoc {
   lastName: string;
   otherNames: string;
   gender: string;
+  bio?: string;
+  tagline?: string;
+  occupation?: string;
+  currentCity?: string;
+  languages?: string[];
+  traits?: UserTraitSelection[];
+  lifeHighlights?: LifeHighlightItem[];
+  birthDate?: string;
+  anniversaryDate?: string;
+  fieldVisibility?: Partial<PersonProfileFieldVisibilityMap>;
   originSummary: string;
   currentResidenceSummary: string;
   placeOfOriginName: string;
@@ -475,6 +1345,13 @@ interface StoryDoc {
   personName?: string;
   language?: string;
   visibility: 'private' | 'family';
+  promptId?: string;
+  promptQuestion?: string;
+  narratorMode?: StoryNarratorMode;
+  narratorName?: string;
+  dictatedByPersonNumericId?: number;
+  elderConsentId?: string;
+  elderConsentSummary?: string;
   createdAt: unknown;
 }
 
@@ -494,9 +1371,40 @@ interface SharedFamilyStoryDoc {
   personName?: string;
   language?: string;
   visibility: 'family';
+  promptId?: string;
+  promptQuestion?: string;
+  narratorMode?: StoryNarratorMode;
+  narratorName?: string;
+  dictatedByPersonNumericId?: number;
+  elderConsentId?: string;
+  elderConsentSummary?: string;
   allowedUids: string[];
   createdAt: unknown;
   updatedAt: unknown;
+}
+
+interface ConsentRecordDoc {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  subjectName: string;
+  personNumericId: number;
+  scope: 'elder_story_dictation';
+  purpose: string;
+  method: ElderConsentMethod;
+  storyId: string;
+  status: 'active' | 'revoked';
+  note: string;
+  consentedAtIso: string;
+  revokedAtIso: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+interface PromptSkipDoc {
+  id: string;
+  ownerUid: string;
+  skippedAt: unknown;
 }
 
 interface FamilyGroupDoc {
@@ -583,7 +1491,7 @@ async function recordActivityEventFs(
   eventType: string,
   summary: string,
   targetType = '',
-  privacyMeta?: { scope: string; previous: VisibilitySetting; selected: VisibilitySetting },
+  privacyMeta?: { scope: string; previous: string; selected: string },
 ): Promise<void> {
   const eventId = generateSafeId('evt');
   const path = `users/${uid}/activityEvents/${eventId}`;
@@ -620,22 +1528,43 @@ async function listOwnerSubcollection<T>(uid: string, subcollectionName: string)
   }
 }
 
+async function getSharedProfileDocFresh(uid: string): Promise<DocumentSnapshot | null> {
+  const ref = doc(db, 'sharedProfiles', uid);
+  try {
+    return await getDocFromServer(ref);
+  } catch (serverErr) {
+    if (!isOfflineOrUnavailableError(serverErr)) {
+      // If reading fails (e.g. permission or uninitialized), fall back to null so caller handles safely
+      return null;
+    }
+    return await getDoc(ref).catch(() => null);
+  }
+}
+
 async function syncSharedProfileFs(uid: string): Promise<void> {
   const userPath = `users/${uid}`;
   const sharedPath = `sharedProfiles/${uid}`;
   let userSnap;
   try {
-    userSnap = await getDoc(doc(db, 'users', uid));
+    userSnap = await getUserDocFresh(uid);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, userPath);
   }
   if (!userSnap.exists()) return;
   const user = userSnap.data() as UserAccountDoc;
+  const fv = normalizeFieldVisibility(user.fieldVisibility, user.visibility);
+  const derivedVisibility = deriveProfileVisibilityFromFields(fv);
+  const hasAnySharedField = PROFILE_FIELD_KEYS.some((key) => fv[key] !== 'private');
 
-  if (user.visibility === 'private') {
+  const places = await listOwnerSubcollection<PlaceDoc>(uid, 'places').catch(() => [] as PlaceDoc[]);
+  const sharedPlaces = places.filter((p) => p.visibility === 'shared' || p.visibility === 'public');
+
+  // If every profile field is private AND legacy visibility is private,
+  // delete sharedProfiles/{uid} so nothing is exposed outside the owner account.
+  if (!hasAnySharedField && user.visibility === 'private') {
     try {
-      const existingShared = await getDoc(doc(db, 'sharedProfiles', uid));
-      if (existingShared.exists()) {
+      const existingShared = await getSharedProfileDocFresh(uid);
+      if (existingShared && existingShared.exists()) {
         await deleteDoc(doc(db, 'sharedProfiles', uid));
       }
     } catch (error) {
@@ -644,35 +1573,97 @@ async function syncSharedProfileFs(uid: string): Promise<void> {
     return;
   }
 
-  const places = await listOwnerSubcollection<PlaceDoc>(uid, 'places');
-  const sharedPlaces = places.filter((p) => p.visibility === 'shared' || p.visibility === 'public');
+  const effectiveDocVisibility: VisibilitySetting = hasAnySharedField
+    ? derivedVisibility
+    : user.visibility === 'private'
+      ? 'shared'
+      : user.visibility;
+
   const originPlace = sharedPlaces.find(
     (p) => p.connectionType === 'origin' || p.connectionType === 'birthplace' || p.connectionType === 'residence',
   );
 
+  const cityVal = clamp(user.currentCity || user.currentResidenceSummary, 120);
+  const residenceVal = clamp(user.currentResidenceSummary || user.currentCity, 200);
+  const canSharePhoto = fv.photo !== 'private';
+  const safeNumericId =
+    typeof user.numericId === 'number' && Number.isSafeInteger(user.numericId) && user.numericId >= 1
+      ? user.numericId
+      : toNumericId(uid);
+
   const sharedPayload: Record<string, unknown> = {
-    uid: user.uid,
-    numericId: user.numericId,
+    uid,
+    numericId: safeNumericId,
     displayName: clamp(user.displayName, 120),
     firstName: clamp(user.firstName, 80) || 'Member',
     lastName: clamp(user.lastName, 80),
     otherNames: clamp(user.otherNames, 120),
     gender: safeGender(user.gender),
-    originSummary: clamp(user.originSummary, 200),
-    currentResidenceSummary: clamp(user.currentResidenceSummary, 200),
-    placeOfOriginName: clamp(originPlace?.name, 120),
-    placeOfOriginCountry: clamp(originPlace?.country, 100),
+    bio: fv.bio !== 'private' ? clamp(user.bio, 1500) : '',
+    tagline: fv.tagline !== 'private' ? clamp(user.tagline, 160) : '',
+    occupation: fv.occupation !== 'private' ? clamp(user.occupation, 120) : '',
+    currentCity: fv.currentCity !== 'private' ? cityVal : '',
+    languages: fv.languages !== 'private' ? normalizeLanguagesList(user.languages) : [],
+    traits: fv.traits !== 'private' ? normalizeUserTraitsList(user.traits) : [],
+    lifeHighlights: fv.lifeHighlights !== 'private' ? normalizeLifeHighlightsList(user.lifeHighlights) : [],
+    birthDate: fv.birthDate !== 'private' ? normalizeIsoDateYmd(user.birthDate) : '',
+    anniversaryDate: fv.anniversaryDate !== 'private' ? normalizeIsoDateYmd(user.anniversaryDate) : '',
+    fieldVisibility: fv,
+    originSummary: fv.originSummary !== 'private' ? clamp(user.originSummary, 200) : '',
+    currentResidenceSummary: fv.currentCity !== 'private' ? residenceVal : '',
+    placeOfOriginName: fv.originSummary !== 'private' ? clamp(originPlace?.name, 120) : '',
+    placeOfOriginCountry: fv.originSummary !== 'private' ? clamp(originPlace?.country, 100) : '',
     sharedPlacesCount: Math.min(sharedPlaces.length, 500),
-    avatarUrl: isValidAvatarUrlString(user.avatarUrl) ? clamp(user.avatarUrl, 500) : '',
-    avatarStyle: normalizeAvatarStyle(user.avatarStyle),
-    visibility: user.visibility,
+    avatarUrl: canSharePhoto && isValidAvatarUrlString(user.avatarUrl) ? clamp(user.avatarUrl, 500) : '',
+    avatarStyle: canSharePhoto ? normalizeAvatarStyle(user.avatarStyle) : DEFAULT_AVATAR_STYLE,
+    visibility: effectiveDocVisibility,
     updatedAt: serverTimestamp(),
   };
 
+  const sharedRef = doc(db, 'sharedProfiles', uid);
+  const existingShared = await getSharedProfileDocFresh(uid);
+  const existingRaw = existingShared?.exists()
+    ? (existingShared.data() as Record<string, unknown>)
+    : null;
+
+  // If a legacy sharedProfiles/{uid} exists with a mismatched uid/numericId, remove it cleanly before recreating
+  if (
+    existingRaw &&
+    ((typeof existingRaw.uid === 'string' && existingRaw.uid !== uid) ||
+      (typeof existingRaw.numericId === 'number' && existingRaw.numericId !== safeNumericId))
+  ) {
+    await deleteDoc(sharedRef).catch(() => undefined);
+  }
+
   try {
-    await setDoc(doc(db, 'sharedProfiles', uid), sharedPayload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, sharedPath);
+    await setDoc(sharedRef, sharedPayload);
+  } catch (firstErr) {
+    if (!isPermissionDeniedError(firstErr)) {
+      handleFirestoreError(firstErr, OperationType.WRITE, sharedPath);
+    }
+    try {
+      await auth.currentUser?.reload().catch(() => undefined);
+      await auth.currentUser?.getIdToken(true).catch(() => undefined);
+      // Delete and recreate to recover from any immutable-field or legacy key conflict on sharedProfiles/{uid}
+      await deleteDoc(sharedRef).catch(() => undefined);
+      await setDoc(sharedRef, sharedPayload);
+    } catch (retryErr) {
+      const diag = [
+        'caller=syncSharedProfileFs',
+        `hasExisting=${Boolean(existingRaw)}`,
+        `vis=${effectiveDocVisibility}`,
+        `sharedPlaces=${Math.min(sharedPlaces.length, 500)}`,
+        `canSharePhoto=${canSharePhoto}`,
+        `authMatch=${auth.currentUser?.uid === uid}`,
+        `emailVerified=${Boolean(auth.currentUser?.emailVerified)}`,
+      ].join('; ');
+      console.warn('[GeoSmart] sharedProfiles/{uid} sync rejected', {
+        diag,
+        payloadFieldTypes: summarizeFieldTypesNonPii(sharedPayload),
+      });
+      const baseMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+      handleFirestoreError(new Error(`${baseMsg} [${diag}]`), OperationType.WRITE, sharedPath);
+    }
   }
 }
 
@@ -681,7 +1672,7 @@ export async function ensureUserDocumentFs(fbUser: User): Promise<UserAccountDoc
   const path = `users/${uid}`;
   let snap;
   try {
-    snap = await getDoc(doc(db, 'users', uid));
+    snap = await getUserDocFresh(uid);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -689,37 +1680,71 @@ export async function ensureUserDocumentFs(fbUser: User): Promise<UserAccountDoc
   const isBootstrap = isBootstrapAdminUser(fbUser);
 
   if (snap.exists()) {
-    const existing = snap.data() as UserAccountDoc;
+    const rawExisting = snap.data() as Record<string, unknown>;
+    const existing = rawExisting as unknown as UserAccountDoc;
+    const sanitizationPatch = buildUserAccountSanitizationPatch(
+      rawExisting,
+      fbUser,
+      uid,
+      snap.metadata?.hasPendingWrites,
+    );
+
     if (isBootstrap && existing.role !== 'admin') {
-      try {
-        await updateDoc(doc(db, 'users', uid), {
+      const applied = await updateUsersDocWithHealingFs(
+        uid,
+        'ensureUserDocumentFs:promoteBootstrapAdmin',
+        (_doc, sanPatch) => ({
+          ...sanPatch,
           role: 'admin',
           updatedAt: serverTimestamp(),
-        });
-        return { ...existing, role: 'admin' };
-      } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, path);
-      }
+        }),
+        rawExisting,
+        sanitizationPatch,
+      );
+      return { ...existing, ...applied, role: 'admin' } as UserAccountDoc;
     }
     if (!isBootstrap && existing.role === 'admin') {
       let hasExplicitAdminDoc = false;
       try {
-        const adminSnap = await getDoc(doc(db, 'admins', uid));
+        const adminSnap = await getDocFromServer(doc(db, 'admins', uid));
         hasExplicitAdminDoc = adminSnap.exists();
       } catch {
         hasExplicitAdminDoc = false;
       }
       if (!hasExplicitAdminDoc) {
-        try {
-          await updateDoc(doc(db, 'users', uid), {
+        const applied = await updateUsersDocWithHealingFs(
+          uid,
+          'ensureUserDocumentFs:demoteAdmin',
+          (_doc, sanPatch) => ({
+            ...sanPatch,
             role: 'user',
             updatedAt: serverTimestamp(),
-          });
-          return { ...existing, role: 'user' };
-        } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, path);
-        }
+          }),
+          rawExisting,
+          sanitizationPatch,
+        );
+        void recordReturningUserIfEligibleFs(uid, existing.createdAt);
+        return { ...existing, ...applied, role: 'user' } as UserAccountDoc;
       }
+    }
+    if (Object.keys(sanitizationPatch).length > 0) {
+      const applied = await updateUsersDocWithHealingFs(
+        uid,
+        'ensureUserDocumentFs:sanitize',
+        (_doc, sanPatch) => ({
+          ...sanPatch,
+          updatedAt: serverTimestamp(),
+        }),
+        rawExisting,
+        sanitizationPatch,
+      );
+      if (!isBootstrap) {
+        void recordReturningUserIfEligibleFs(uid, existing.createdAt);
+      }
+      return { ...existing, ...applied } as UserAccountDoc;
+    }
+    if (!isBootstrap) {
+      void recordReturningUserIfEligibleFs(uid, existing.createdAt);
     }
     return existing;
   }
@@ -742,6 +1767,13 @@ export async function ensureUserDocumentFs(fbUser: User): Promise<UserAccountDoc
     gender: 'unspecified',
     isLiving: true,
     bio: '',
+    tagline: '',
+    occupation: '',
+    currentCity: '',
+    languages: [] as string[],
+    traits: [] as UserTraitSelection[],
+    lifeHighlights: [] as LifeHighlightItem[],
+    fieldVisibility: { ...DEFAULT_PROFILE_FIELD_VISIBILITY },
     currentResidenceSummary: '',
     originSummary: '',
     visibility: 'private' as VisibilitySetting,
@@ -760,6 +1792,9 @@ export async function ensureUserDocumentFs(fbUser: User): Promise<UserAccountDoc
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
+  if (!isBootstrap) {
+    void recordNewUserMetricFs(uid);
+  }
   await recordActivityEventFs(uid, 'USER_CREATED', `Account created for ${emailLower}`, 'user');
 
   try {
@@ -821,6 +1856,10 @@ export async function getUserOverviewFs(uid: string): Promise<GeoSmartOverview> 
 
   const distinctCountries = new Set(places.map((p) => p.country.trim().toLowerCase()).filter(Boolean)).size;
 
+  if (familyMembers.length > 0 && userData.email.trim().toLowerCase() !== BOOTSTRAP_ADMIN_EMAIL) {
+    void recordActiveFamilyThisWeekFs(uid);
+  }
+
   return {
     user: {
       id: userData.numericId,
@@ -839,7 +1878,7 @@ export async function getUserOverviewFs(uid: string): Promise<GeoSmartOverview> 
       lastName: userData.lastName,
       otherNames: userData.otherNames || null,
       gender: userData.gender === 'unspecified' ? null : userData.gender,
-      birthDate: null,
+      birthDate: normalizeIsoDateYmd(userData.birthDate) || null,
       isLiving: userData.isLiving,
       createdByUserId: userData.numericId,
     },
@@ -847,7 +1886,16 @@ export async function getUserOverviewFs(uid: string): Promise<GeoSmartOverview> 
       id: userData.numericId,
       personId: userData.numericId,
       bio: userData.bio || null,
-      currentResidenceSummary: userData.currentResidenceSummary || null,
+      tagline: userData.tagline || null,
+      occupation: userData.occupation || null,
+      currentCity: userData.currentCity || userData.currentResidenceSummary || null,
+      languages: normalizeLanguagesList(userData.languages),
+      traits: normalizeUserTraitsList(userData.traits),
+      lifeHighlights: normalizeLifeHighlightsList(userData.lifeHighlights),
+      birthDate: normalizeIsoDateYmd(userData.birthDate) || null,
+      anniversaryDate: normalizeIsoDateYmd(userData.anniversaryDate) || null,
+      fieldVisibility: normalizeFieldVisibility(userData.fieldVisibility, userData.visibility),
+      currentResidenceSummary: userData.currentResidenceSummary || userData.currentCity || null,
       originSummary: userData.originSummary || null,
       avatarUrl: userData.avatarUrl || null,
       avatarStyle: userData.avatarStyle ? normalizeAvatarStyle(userData.avatarStyle) : DEFAULT_AVATAR_STYLE,
@@ -871,6 +1919,15 @@ export async function updateUserProfileFs(
     lastName?: string;
     otherNames?: string | null;
     bio?: string | null;
+    tagline?: string | null;
+    occupation?: string | null;
+    currentCity?: string | null;
+    languages?: string[] | null;
+    traits?: UserTraitSelection[] | null;
+    lifeHighlights?: LifeHighlightItem[] | null;
+    birthDate?: string | null;
+    anniversaryDate?: string | null;
+    fieldVisibility?: Partial<PersonProfileFieldVisibilityMap> | null;
     currentResidenceSummary?: string | null;
     originSummary?: string | null;
     visibility?: VisibilitySetting;
@@ -882,32 +1939,150 @@ export async function updateUserProfileFs(
   const path = `users/${uid}`;
   let snap;
   try {
-    snap = await getDoc(doc(db, 'users', uid));
+    snap = await getUserDocFresh(uid);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
   if (!snap.exists()) throw new Error('Account profile not found.');
-  const current = snap.data() as UserAccountDoc;
+  const rawCurrent = snap.data() as Record<string, unknown>;
+  const current = rawCurrent as unknown as UserAccountDoc;
+  const sanitizationPatch = buildUserAccountSanitizationPatch(
+    rawCurrent,
+    auth.currentUser,
+    uid,
+    snap.metadata?.hasPendingWrites,
+  );
 
-  const firstName = data.firstName !== undefined ? clamp(data.firstName, 80) || current.firstName : current.firstName;
-  const lastName = data.lastName !== undefined ? clamp(data.lastName, 80) : current.lastName;
-  const displayName = clamp(`${firstName} ${lastName}`.trim(), 120) || current.displayName;
-  const nextVisibility = data.visibility !== undefined ? safeVisibility(data.visibility) : current.visibility;
+  const currentFieldVisibility = normalizeFieldVisibility(current.fieldVisibility, current.visibility);
 
-  const updates: Record<string, unknown> = {
-    firstName,
-    lastName,
-    displayName,
-    otherNames: data.otherNames !== undefined ? clamp(data.otherNames, 120) : current.otherNames,
-    bio: data.bio !== undefined ? clamp(data.bio, 1500) : current.bio,
-    currentResidenceSummary:
-      data.currentResidenceSummary !== undefined
-        ? clamp(data.currentResidenceSummary, 200)
-        : current.currentResidenceSummary,
-    originSummary:
-      data.originSummary !== undefined ? clamp(data.originSummary, 200) : current.originSummary,
-    visibility: nextVisibility,
-    updatedAt: serverTimestamp(),
+  const buildProfileUpdates = (
+    rawDoc: Record<string, unknown>,
+    sanPatch: Record<string, unknown>,
+  ): Record<string, unknown> => {
+    const docData = rawDoc as unknown as UserAccountDoc;
+    const payload: Record<string, unknown> = {
+      ...sanPatch,
+      updatedAt: serverTimestamp(),
+    };
+
+    const safeFirst = clamp(docData.firstName, 80) || 'Member';
+    const safeLast = clamp(docData.lastName, 80);
+    if (data.firstName !== undefined) {
+      payload.firstName = clamp(data.firstName, 80) || safeFirst;
+    }
+    if (data.lastName !== undefined) {
+      payload.lastName = clamp(data.lastName, 80);
+    }
+    if (data.firstName !== undefined || data.lastName !== undefined || 'firstName' in sanPatch || 'lastName' in sanPatch) {
+      const effectiveFirst = typeof payload.firstName === 'string' ? payload.firstName : safeFirst;
+      const effectiveLast = typeof payload.lastName === 'string' ? payload.lastName : safeLast;
+      payload.displayName =
+        clamp(`${effectiveFirst} ${effectiveLast}`.trim(), 120) ||
+        clamp(docData.displayName, 120) ||
+        'Member';
+    }
+
+    if (data.otherNames !== undefined) {
+      payload.otherNames = clamp(data.otherNames, 120);
+    }
+    if (data.bio !== undefined) {
+      payload.bio = clamp(data.bio, 1500);
+    }
+    if (data.tagline !== undefined) {
+      const cleanTagline = clamp(data.tagline, 160);
+      if (cleanTagline || 'tagline' in rawDoc) {
+        payload.tagline = cleanTagline;
+      }
+    }
+    if (data.occupation !== undefined) {
+      const cleanOccupation = clamp(data.occupation, 120);
+      if (cleanOccupation || 'occupation' in rawDoc) {
+        payload.occupation = cleanOccupation;
+      }
+    }
+    if (data.currentCity !== undefined || data.currentResidenceSummary !== undefined) {
+      const cleanCity =
+        data.currentCity !== undefined
+          ? clamp(data.currentCity, 120)
+          : clamp(data.currentResidenceSummary, 120);
+      if (cleanCity || 'currentCity' in rawDoc) {
+        payload.currentCity = cleanCity;
+      }
+      payload.currentResidenceSummary =
+        data.currentResidenceSummary !== undefined
+          ? clamp(data.currentResidenceSummary, 200)
+          : clamp(data.currentCity, 200);
+    }
+    if (data.originSummary !== undefined) {
+      payload.originSummary = clamp(data.originSummary, 200);
+    }
+    if (data.languages !== undefined) {
+      const cleanLangs = normalizeLanguagesList(data.languages);
+      if (cleanLangs.length > 0 || 'languages' in rawDoc) {
+        payload.languages = cleanLangs;
+      }
+    }
+    if (data.traits !== undefined) {
+      const cleanTraits = normalizeUserTraitsList(data.traits);
+      if (cleanTraits.length > 0 || 'traits' in rawDoc) {
+        payload.traits = cleanTraits;
+      }
+    }
+    if (data.lifeHighlights !== undefined) {
+      const cleanHighlights = normalizeLifeHighlightsList(data.lifeHighlights);
+      if (cleanHighlights.length > 0 || 'lifeHighlights' in rawDoc) {
+        payload.lifeHighlights = cleanHighlights;
+      }
+    }
+    if (data.birthDate !== undefined) {
+      const cleanBirthDate = normalizeIsoDateYmd(data.birthDate);
+      if (cleanBirthDate || 'birthDate' in rawDoc) {
+        payload.birthDate = cleanBirthDate;
+      }
+    }
+    if (data.anniversaryDate !== undefined) {
+      const cleanAnniversaryDate = normalizeIsoDateYmd(data.anniversaryDate);
+      if (cleanAnniversaryDate || 'anniversaryDate' in rawDoc) {
+        payload.anniversaryDate = cleanAnniversaryDate;
+      }
+    }
+
+    if (data.fieldVisibility !== undefined || data.visibility !== undefined) {
+      const baseFieldVis = normalizeFieldVisibility(docData.fieldVisibility, docData.visibility);
+      let computedFieldVis: PersonProfileFieldVisibilityMap = { ...baseFieldVis };
+      if (data.fieldVisibility) {
+        for (const key of PROFILE_FIELD_KEYS) {
+          if (data.fieldVisibility[key] !== undefined) {
+            computedFieldVis[key] = safeFieldVisibilityLevel(data.fieldVisibility[key]);
+          }
+        }
+        payload.fieldVisibility = computedFieldVis;
+        payload.visibility = deriveProfileVisibilityFromFields(computedFieldVis);
+      } else if (data.visibility !== undefined) {
+        const nextVis = safeVisibility(data.visibility);
+        payload.visibility = nextVis;
+        if (nextVis === 'private') {
+          computedFieldVis = { ...DEFAULT_PROFILE_FIELD_VISIBILITY };
+          payload.fieldVisibility = computedFieldVis;
+        }
+      }
+    }
+
+    if (data.avatarUrl !== undefined) {
+      const cleanUrl = clamp(data.avatarUrl, 500);
+      if (!isValidAvatarUrlString(cleanUrl)) {
+        throw new Error('Invalid profile picture URL.');
+      }
+      if (cleanUrl || 'avatarUrl' in rawDoc) {
+        payload.avatarUrl = cleanUrl;
+      }
+    }
+
+    if (data.avatarStyle !== undefined) {
+      payload.avatarStyle = normalizeAvatarStyle(data.avatarStyle);
+    }
+
+    return payload;
   };
 
   if (data.avatarUrl !== undefined) {
@@ -915,23 +2090,70 @@ export async function updateUserProfileFs(
     if (!isValidAvatarUrlString(cleanUrl)) {
       throw new Error('Invalid profile picture URL.');
     }
-    updates.avatarUrl = cleanUrl;
   }
 
-  if (data.avatarStyle !== undefined) {
-    updates.avatarStyle = normalizeAvatarStyle(data.avatarStyle);
+  if (data.birthDate !== undefined && data.birthDate && !normalizeIsoDateYmd(data.birthDate)) {
+    throw new Error('Please enter a valid birthday date (YYYY-MM-DD).');
+  }
+  if (data.anniversaryDate !== undefined && data.anniversaryDate && !normalizeIsoDateYmd(data.anniversaryDate)) {
+    throw new Error('Please enter a valid anniversary date (YYYY-MM-DD).');
   }
 
-  try {
-    await updateDoc(doc(db, 'users', uid), updates);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  const existingPlacesForHomeCheck = await listOwnerSubcollection<PlaceDoc>(uid, 'places').catch(
+    () => [] as PlaceDoc[],
+  );
+  const hadHomePlace = userHasHomePlaceSet(existingPlacesForHomeCheck, current);
+
+  const updates = await updateUsersDocWithHealingFs(
+    uid,
+    'updateUserProfileFs',
+    buildProfileUpdates,
+    rawCurrent,
+    sanitizationPatch,
+  );
+
+  const hasHomePlace = userHasHomePlaceSet(existingPlacesForHomeCheck, {
+    originSummary: String(('originSummary' in updates ? updates.originSummary : current.originSummary) || ''),
+    currentResidenceSummary: String(
+      ('currentResidenceSummary' in updates ? updates.currentResidenceSummary : current.currentResidenceSummary) || '',
+    ),
+  });
+  void recordHomePlaceTransitionMetricFs(uid, hadHomePlace, hasHomePlace);
 
   await syncSharedProfileFs(uid);
+  await syncAutoRecurringEventsFs(uid).catch(() => undefined);
   await recordActivityEventFs(uid, 'PROFILE_UPDATED', 'Personal profile information updated', 'profile');
 
-  if (data.visibility && data.visibility !== current.visibility) {
+  const appliedFieldVisibility = normalizeFieldVisibility(
+    ('fieldVisibility' in updates
+      ? updates.fieldVisibility
+      : current.fieldVisibility) as Partial<PersonProfileFieldVisibilityMap>,
+    ('visibility' in updates ? updates.visibility : current.visibility) as VisibilitySetting,
+  );
+  const appliedVisibility = safeVisibility(
+    ('visibility' in updates ? updates.visibility : current.visibility) as string | null,
+  );
+
+  // Log individual per-field visibility changes in the owner-visible audit trail
+  for (const fieldKey of PROFILE_FIELD_KEYS) {
+    const prevLevel = currentFieldVisibility[fieldKey];
+    const nextLevel = appliedFieldVisibility[fieldKey];
+    if (prevLevel !== nextLevel) {
+      await recordActivityEventFs(
+        uid,
+        'PROFILE_FIELD_VISIBILITY_UPDATED',
+        `Changed "${PROFILE_FIELD_LABELS[fieldKey]}" privacy from ${formatFieldVisibilityLabel(prevLevel)} to ${formatFieldVisibilityLabel(nextLevel)}.`,
+        'profile',
+        {
+          scope: `field_${fieldKey}`,
+          previous: prevLevel,
+          selected: nextLevel,
+        },
+      );
+    }
+  }
+
+  if (appliedVisibility !== current.visibility && !data.fieldVisibility) {
     await recordActivityEventFs(
       uid,
       'PROFILE_SHARING_PREFERENCE_UPDATED',
@@ -940,10 +2162,20 @@ export async function updateUserProfileFs(
       {
         scope: 'profile_details_through_family_connections',
         previous: current.visibility,
-        selected: nextVisibility,
+        selected: appliedVisibility,
       },
     );
   }
+}
+
+export async function updateProfileFieldVisibilityFs(
+  uid: string,
+  fieldKey: PersonProfileFieldKey,
+  level: FieldVisibilityLevel,
+): Promise<void> {
+  await updateUserProfileFs(uid, {
+    fieldVisibility: { [fieldKey]: safeFieldVisibilityLevel(level) },
+  });
 }
 
 export async function updateUserAvatarFs(
@@ -954,21 +2186,15 @@ export async function updateUserAvatarFs(
   },
 ): Promise<void> {
   requireVerifiedCurrentUser();
-  const path = `users/${uid}`;
   const cleanUrl = clamp(input.avatarUrl, 500);
   if (!isValidAvatarUrlString(cleanUrl)) {
     throw new Error('Invalid profile picture reference.');
   }
 
-  try {
-    await updateDoc(doc(db, 'users', uid), {
-      avatarUrl: cleanUrl,
-      avatarStyle: normalizeAvatarStyle(input.avatarStyle),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  await updateUserAccountFieldsFs(uid, {
+    avatarUrl: cleanUrl,
+    avatarStyle: normalizeAvatarStyle(input.avatarStyle),
+  });
 
   await syncSharedProfileFs(uid);
   await recordActivityEventFs(uid, 'PROFILE_AVATAR_UPDATED', 'Updated profile picture and avatar look', 'profile');
@@ -976,15 +2202,9 @@ export async function updateUserAvatarFs(
 
 export async function completeOnboardingFs(uid: string): Promise<void> {
   requireVerifiedCurrentUser();
-  const path = `users/${uid}`;
-  try {
-    await updateDoc(doc(db, 'users', uid), {
-      onboardingCompleted: true,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  await updateUserAccountFieldsFs(uid, {
+    onboardingCompleted: true,
+  });
   await recordActivityEventFs(uid, 'ONBOARDING_COMPLETED', 'User completed initial onboarding tour', 'user');
 }
 
@@ -1052,7 +2272,13 @@ export async function addPlaceConnectionFs(
     throw new Error('Place name and country are required.');
   }
 
-  const existingPlaces = await listOwnerSubcollection<PlaceDoc>(uid, 'places');
+  const [existingPlaces, userSnap] = await Promise.all([
+    listOwnerSubcollection<PlaceDoc>(uid, 'places'),
+    getDoc(doc(db, 'users', uid)).catch(() => null),
+  ]);
+  const userDocForHome = userSnap?.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const hadHomePlace = userHasHomePlaceSet(existingPlaces, userDocForHome);
+
   const duplicate = existingPlaces.find(
     (p) =>
       p.name.trim().toLowerCase() === cleanName.toLowerCase() &&
@@ -1091,6 +2317,12 @@ export async function addPlaceConnectionFs(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
+  const hasHomePlace = userHasHomePlaceSet(
+    [...existingPlaces, { connectionType: payload.connectionType, isCurrent: payload.isCurrent }],
+    userDocForHome,
+  );
+  void recordHomePlaceTransitionMetricFs(uid, hadHomePlace, hasHomePlace);
+
   await syncSharedProfileFs(uid);
   await recordActivityEventFs(uid, 'PLACE_ADDED', `Added place connection: ${cleanName}, ${cleanCountry} (${humanLabel})`, 'place');
 }
@@ -1114,9 +2346,14 @@ export async function updatePlaceConnectionFs(
   },
 ): Promise<void> {
   requireVerifiedCurrentUser();
-  const places = await listOwnerSubcollection<PlaceDoc>(uid, 'places');
+  const [places, userSnap] = await Promise.all([
+    listOwnerSubcollection<PlaceDoc>(uid, 'places'),
+    getDoc(doc(db, 'users', uid)).catch(() => null),
+  ]);
   const existing = places.find((p) => p.numericId === connectionId);
   if (!existing) throw new Error('Place connection not found.');
+  const userDocForHome = userSnap?.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const hadHomePlace = userHasHomePlaceSet(places, userDocForHome);
 
   const cleanName = clamp(data.name, 120) || existing.name;
   const cleanCountry = clamp(data.country, 100) || existing.country;
@@ -1143,22 +2380,41 @@ export async function updatePlaceConnectionFs(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 
+  const updatedPlaces = places.map((p) =>
+    p.numericId === connectionId
+      ? { ...p, connectionType: data.connectionType, isCurrent: Boolean(data.isCurrent) }
+      : p,
+  );
+  const hasHomePlace = userHasHomePlaceSet(updatedPlaces, userDocForHome);
+  void recordHomePlaceTransitionMetricFs(uid, hadHomePlace, hasHomePlace);
+
   await syncSharedProfileFs(uid);
   if (data.visibility && data.visibility !== existing.visibility) {
-    await recordActivityEventFs(uid, 'PLACE_SHARING_PREFERENCE_UPDATED', 'Place sharing preference changed', 'place_connection', {
-      scope: 'place_connection',
-      previous: existing.visibility,
-      selected: nextVisibility,
-    });
+    await recordActivityEventFs(
+      uid,
+      'PLACE_SHARING_PREFERENCE_UPDATED',
+      `Place sharing changed for ${cleanName}, ${cleanCountry} (${existing.visibility} → ${nextVisibility})`,
+      'place_connection',
+      {
+        scope: 'place_connection',
+        previous: existing.visibility,
+        selected: nextVisibility,
+      },
+    );
   }
   await recordActivityEventFs(uid, 'PLACE_UPDATED', `Updated place connection: ${cleanName}, ${cleanCountry}`, 'place');
 }
 
 export async function removePlaceConnectionFs(uid: string, connectionId: number): Promise<void> {
   requireVerifiedCurrentUser();
-  const places = await listOwnerSubcollection<PlaceDoc>(uid, 'places');
+  const [places, userSnap] = await Promise.all([
+    listOwnerSubcollection<PlaceDoc>(uid, 'places'),
+    getDoc(doc(db, 'users', uid)).catch(() => null),
+  ]);
   const target = places.find((p) => p.numericId === connectionId);
   if (!target) throw new Error('Place connection not found.');
+  const userDocForHome = userSnap?.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const hadHomePlace = userHasHomePlaceSet(places, userDocForHome);
 
   const path = `users/${uid}/places/${target.id}`;
   try {
@@ -1166,6 +2422,10 @@ export async function removePlaceConnectionFs(uid: string, connectionId: number)
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+
+  const remainingPlaces = places.filter((p) => p.numericId !== connectionId);
+  const hasHomePlace = userHasHomePlaceSet(remainingPlaces, userDocForHome);
+  void recordHomePlaceTransitionMetricFs(uid, hadHomePlace, hasHomePlace);
 
   await syncSharedProfileFs(uid);
   await recordActivityEventFs(uid, 'PLACE_REMOVED', 'Removed place connection', 'place');
@@ -1508,6 +2768,16 @@ export async function getUserFamilyFs(uid: string): Promise<FamilyMemberWithPers
       }
     }
 
+    const spFv = sharedProfile
+      ? normalizeFieldVisibility(sharedProfile.fieldVisibility, sharedProfile.visibility)
+      : null;
+
+    const canSeePhoto = Boolean(sharedProfile && spFv && spFv.photo !== 'private');
+    const canSeeOrigin = isLinkedAccount
+      ? Boolean(sharedProfile && spFv && spFv.originSummary !== 'private')
+      : !m.isLiving;
+    const canSeeCity = Boolean(sharedProfile && spFv && spFv.currentCity !== 'private');
+
     results.push({
       relationshipId: m.numericId,
       personId: m.numericId,
@@ -1526,9 +2796,39 @@ export async function getUserFamilyFs(uid: string): Promise<FamilyMemberWithPers
       generation: kinship.generation,
       isExtended: kinship.isExtended,
       notes: canViewSharedDetails ? m.notes || null : null,
+      bio: sharedProfile && spFv && spFv.bio !== 'private' ? sharedProfile.bio || null : null,
+      tagline: sharedProfile && spFv && spFv.tagline !== 'private' ? sharedProfile.tagline || null : null,
+      occupation: sharedProfile && spFv && spFv.occupation !== 'private' ? sharedProfile.occupation || null : null,
+      currentCity:
+        canSeeCity && sharedProfile
+          ? sharedProfile.currentCity || sharedProfile.currentResidenceSummary || null
+          : null,
+      languages:
+        sharedProfile && spFv && spFv.languages !== 'private'
+          ? normalizeLanguagesList(sharedProfile.languages)
+          : [],
+      traits:
+        sharedProfile && spFv && spFv.traits !== 'private'
+          ? normalizeUserTraitsList(sharedProfile.traits)
+          : [],
+      lifeHighlights:
+        sharedProfile && spFv && spFv.lifeHighlights !== 'private'
+          ? normalizeLifeHighlightsList(sharedProfile.lifeHighlights)
+          : [],
+      fieldVisibility: spFv || undefined,
       gender: effectiveGender,
       isLiving: m.isLiving,
-      birthDate: canViewSharedDetails ? m.birthDate || null : null,
+      birthDate: isLinkedAccount
+        ? (sharedProfile && spFv && spFv.birthDate !== 'private'
+            ? normalizeIsoDateYmd(sharedProfile.birthDate) || null
+            : null)
+        : !m.isLiving
+          ? m.birthDate || null
+          : null,
+      anniversaryDate:
+        isLinkedAccount && sharedProfile && spFv && spFv.anniversaryDate !== 'private'
+          ? normalizeIsoDateYmd(sharedProfile.anniversaryDate) || null
+          : null,
       deathDate: !m.isLiving ? m.deathDate || null : null,
       placesCount: sharedProfile
         ? sharedProfile.sharedPlacesCount
@@ -1539,19 +2839,29 @@ export async function getUserFamilyFs(uid: string): Promise<FamilyMemberWithPers
       hasAccount: isLinkedAccount,
       userEmail: null,
       userDisplayName: sharedProfile?.displayName || null,
-      avatarUrl: sharedProfile?.avatarUrl || null,
-      avatarStyle: sharedProfile?.avatarStyle ? normalizeAvatarStyle(sharedProfile.avatarStyle) : null,
+      avatarUrl: canSeePhoto ? sharedProfile?.avatarUrl || null : null,
+      avatarStyle:
+        canSeePhoto && sharedProfile?.avatarStyle
+          ? normalizeAvatarStyle(sharedProfile.avatarStyle)
+          : null,
       visibility: sharedProfile?.visibility || m.visibility,
-      placeOfOrigin: canViewSharedDetails
+      memberDocId: m.id,
+      linkedUid: m.linkedUid || null,
+      pendingInviteId: m.pendingInviteId || null,
+      placeOfOrigin: canSeeOrigin
         ? sharedProfile?.placeOfOriginName
           ? { name: sharedProfile.placeOfOriginName, country: sharedProfile.placeOfOriginCountry }
           : (m.originPlaceName || m.originPlaceCountry)
           ? { name: m.originPlaceName, country: m.originPlaceCountry }
           : null
         : null,
-      originSummary: canViewSharedDetails ? sharedProfile?.originSummary || null : null,
-      currentResidenceSummary: canViewSharedDetails ? sharedProfile?.currentResidenceSummary || null : null,
+      originSummary: canSeeOrigin ? sharedProfile?.originSummary || null : null,
+      currentResidenceSummary: canSeeCity ? sharedProfile?.currentResidenceSummary || null : null,
     });
+  }
+
+  if (dedupedDocs.some((m) => Boolean(m.linkedUid) && safeConfidence(m.relationshipConfidence) === 'confirmed')) {
+    void offerPendingSuggestionsForJoinedRelativeFs(uid);
   }
 
   return results;
@@ -1587,6 +2897,14 @@ export async function getUserFamilyTreeFs(uid: string): Promise<FamilyTreeGraph>
     avatarUrl: overview.profile.avatarUrl,
     avatarStyle: overview.profile.avatarStyle || DEFAULT_AVATAR_STYLE,
     notes: null,
+    bio: overview.profile.bio || null,
+    tagline: overview.profile.tagline || null,
+    occupation: overview.profile.occupation || null,
+    currentCity: overview.profile.currentCity || overview.profile.currentResidenceSummary || null,
+    languages: overview.profile.languages || [],
+    traits: overview.profile.traits || [],
+    lifeHighlights: overview.profile.lifeHighlights || [],
+    fieldVisibility: overview.profile.fieldVisibility,
     placeOfOrigin: selfOrigin,
     placesCount: places.length,
     visibility: overview.profile.visibility,
@@ -1661,6 +2979,17 @@ export async function getUserFamilyTreeFs(uid: string): Promise<FamilyTreeGraph>
       avatarUrl: member.avatarUrl || null,
       avatarStyle: member.avatarStyle || null,
       notes: member.notes,
+      bio: member.bio || null,
+      tagline: member.tagline || null,
+      occupation: member.occupation || null,
+      currentCity: member.currentCity || null,
+      languages: member.languages || [],
+      traits: member.traits || [],
+      lifeHighlights: member.lifeHighlights || [],
+      fieldVisibility: member.fieldVisibility,
+      memberDocId: member.memberDocId,
+      linkedUid: member.linkedUid || null,
+      pendingInviteId: member.pendingInviteId || null,
       placeOfOrigin: placeStr,
       placesCount: member.placesCount,
       visibility: member.visibility,
@@ -1856,6 +3185,7 @@ export async function addFamilyMemberFs(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
+  void recordActiveFamilyThisWeekFs(uid);
   await recordActivityEventFs(
     uid,
     'FAMILY_MEMBER_ADDED',
@@ -2090,6 +3420,7 @@ export async function updateFamilyRelationshipFs(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 
+  void recordActiveFamilyThisWeekFs(uid);
   await recordActivityEventFs(uid, 'RELATIONSHIP_UPDATED', `Updated relationship #${target.numericId}`, 'relationship');
   await syncAllOwnerSharedBranchesFs(uid).catch(() => {});
 }
@@ -2682,6 +4013,8 @@ export async function createFamilyInvitationFs(
     handleFirestoreError(error, OperationType.WRITE, `familyInvitations/${inviteId}`);
   }
 
+  void recordInvitationSentMetricFs(uid);
+
   await recordActivityEventFs(
     uid,
     'FAMILY_INVITATION_CREATED',
@@ -3070,6 +4403,8 @@ async function acceptInvitationDoc(uid: string, inviteDoc: FamilyInvitationDoc):
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `familyInvitations/${inviteDoc.id}`);
   }
+
+  void recordInvitationAcceptedMetricFs(uid);
 
   await recordActivityEventFs(
     uid,
@@ -3877,28 +5212,16 @@ export async function getFamilyInvitationNotificationStateFs(
 
 export async function markFamilyInvitationActivityReadFs(uid: string): Promise<void> {
   if (!auth.currentUser?.emailVerified) return;
-  const path = `users/${uid}`;
-  try {
-    await updateDoc(doc(db, 'users', uid), {
-      activityReadAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  await updateUserAccountFieldsFs(uid, {
+    activityReadAt: serverTimestamp(),
+  });
 }
 
 export async function setFamilyInvitationAlertsEnabledFs(uid: string, enabled: boolean): Promise<void> {
   requireVerifiedCurrentUser();
-  const path = `users/${uid}`;
-  try {
-    await updateDoc(doc(db, 'users', uid), {
-      alertsEnabled: Boolean(enabled),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  await updateUserAccountFieldsFs(uid, {
+    alertsEnabled: Boolean(enabled),
+  });
 }
 
 export async function getUserFamilyGroupsFs(uid: string): Promise<FamilyGroup[]> {
@@ -4103,6 +5426,7 @@ export async function createUserFamilyGroupFs(
     handleFirestoreError(error, OperationType.CREATE, `familyGroups/${groupId}`);
   }
 
+  void recordActiveFamilyThisWeekFs(uid);
   await recordActivityEventFs(uid, 'FAMILY_GROUP_CREATED', `Created family group: ${name}`, 'family_group');
   return { id: groupNumericId, groupId };
 }
@@ -4589,6 +5913,7 @@ export async function createFamilyGroupPostFs(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
+  void recordActiveFamilyThisWeekFs(uid);
   await recordActivityEventFs(uid, 'FAMILY_GROUP_POST_CREATED', 'Posted in a family group', 'family_group_post');
   return { id: numericId, postId };
 }
@@ -4687,6 +6012,161 @@ function deriveItemKind(
   return 'video';
 }
 
+function formatConsentMethodLabel(method: ElderConsentMethod): string {
+  switch (method) {
+    case 'verbal_phone_video':
+      return 'Verbal consent (phone or video)';
+    case 'written_note':
+      return 'Written permission note';
+    default:
+      return 'Verbal consent (in person)';
+  }
+}
+
+function formatElderConsentSummary(
+  elderName: string,
+  method: ElderConsentMethod,
+  consentedAtIso: string,
+): string {
+  const shortDate = consentedAtIso.slice(0, 10);
+  return clamp(`${formatConsentMethodLabel(method)} from ${elderName} on ${shortDate}`, 280);
+}
+
+function mapConsentRecordDoc(d: ConsentRecordDoc): ConsentRecord {
+  return {
+    id: d.id,
+    numericId: d.numericId,
+    ownerUid: d.ownerUid,
+    subjectName: d.subjectName,
+    personNumericId: typeof d.personNumericId === 'number' ? d.personNumericId : 0,
+    scope: 'elder_story_dictation',
+    purpose: d.purpose,
+    method: d.method,
+    storyId: d.storyId,
+    status: d.status === 'revoked' ? 'revoked' : 'active',
+    note: d.note || '',
+    consentedAtIso: d.consentedAtIso || '',
+    revokedAtIso: d.revokedAtIso || '',
+    createdAt: tsToIso(d.createdAt),
+    updatedAt: tsToIso(d.updatedAt),
+  };
+}
+
+export async function listConsentRecordsFs(uid: string): Promise<ConsentRecord[]> {
+  const docs = await listOwnerSubcollection<ConsentRecordDoc>(uid, 'consentRecords');
+  return docs
+    .map(mapConsentRecordDoc)
+    .sort((a, b) => Date.parse(b.consentedAtIso || b.createdAt) - Date.parse(a.consentedAtIso || a.createdAt));
+}
+
+export async function listSkippedPromptIdsFs(uid: string): Promise<string[]> {
+  const docs = await listOwnerSubcollection<PromptSkipDoc>(uid, 'promptSkips');
+  return docs.map((d) => d.id).filter(Boolean);
+}
+
+export async function skipFamilyPromptFs(uid: string, promptId: string): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanId = clamp(promptId, 80);
+  if (!cleanId || !/^[a-zA-Z0-9_-]+$/.test(cleanId)) {
+    throw new Error('Invalid prompt id.');
+  }
+  const ref = doc(db, 'users', uid, 'promptSkips', cleanId);
+  try {
+    await setDoc(ref, {
+      id: cleanId,
+      ownerUid: uid,
+      skippedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `users/${uid}/promptSkips/${cleanId}`);
+  }
+}
+
+export async function unskipFamilyPromptFs(uid: string, promptId: string): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanId = clamp(promptId, 80);
+  if (!cleanId || !/^[a-zA-Z0-9_-]+$/.test(cleanId)) {
+    throw new Error('Invalid prompt id.');
+  }
+  const ref = doc(db, 'users', uid, 'promptSkips', cleanId);
+  try {
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${uid}/promptSkips/${cleanId}`);
+  }
+}
+
+export async function revokeConsentRecordFs(uid: string, consentId: string): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanConsentId = clamp(consentId, 128);
+  if (!isValidSafeDocId(cleanConsentId)) {
+    throw new Error('Invalid consent record id.');
+  }
+  const consentRef = doc(db, 'users', uid, 'consentRecords', cleanConsentId);
+  let consentDoc: ConsentRecordDoc | null = null;
+  try {
+    const snap = await getDoc(consentRef);
+    if (!snap.exists()) {
+      throw new Error('Consent record not found.');
+    }
+    consentDoc = snap.data() as ConsentRecordDoc;
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Consent record not found.') throw error;
+    handleFirestoreError(error, OperationType.GET, `users/${uid}/consentRecords/${cleanConsentId}`);
+  }
+  if (!consentDoc || consentDoc.status === 'revoked') {
+    return;
+  }
+
+  const storyRef = doc(db, 'users', uid, 'stories', consentDoc.storyId);
+  const sharedRef = doc(db, 'sharedFamilyStories', consentDoc.storyId);
+  const [storySnap, sharedSnap] = await Promise.all([
+    getDoc(storyRef).catch(() => null),
+    getDoc(sharedRef).catch(() => null),
+  ]);
+
+  const nowIso = new Date().toISOString();
+  const batch = writeBatch(db);
+  batch.update(consentRef, {
+    status: 'revoked',
+    revokedAtIso: nowIso,
+    updatedAt: serverTimestamp(),
+  });
+
+  let downgradedStory = false;
+  if (storySnap && storySnap.exists()) {
+    const sData = storySnap.data() as StoryDoc;
+    if (sData.visibility === 'family') {
+      batch.update(storyRef, { visibility: 'private' });
+      downgradedStory = true;
+    }
+  }
+  if (sharedSnap && sharedSnap.exists()) {
+    batch.delete(sharedRef);
+    downgradedStory = true;
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/consentRecords/${cleanConsentId}`);
+  }
+
+  await recordActivityEventFs(
+    uid,
+    'ELDER_CONSENT_REVOKED',
+    downgradedStory
+      ? `Revoked elder dictation permission from ${consentDoc.subjectName} and returned the story to private`
+      : `Revoked elder dictation permission recorded for ${consentDoc.subjectName}`,
+    'consent_record',
+    {
+      scope: 'elder_dictation',
+      previous: 'active',
+      selected: 'revoked',
+    },
+  );
+}
+
 export async function createFamilyStoryFs(
   uid: string,
   input: {
@@ -4701,8 +6181,15 @@ export async function createFamilyStoryFs(
     personName?: string | null;
     language?: string | null;
     visibility?: 'private' | 'family';
+    promptId?: string | null;
+    promptQuestion?: string | null;
+    narratorMode?: StoryNarratorMode;
+    narratorName?: string | null;
+    dictatedByPersonNumericId?: number;
+    elderConsentMethod?: ElderConsentMethod;
+    elderConsentNote?: string | null;
   },
-): Promise<{ id: number; storyId: string }> {
+): Promise<{ id: number; storyId: string; consentId?: string }> {
   requireVerifiedCurrentUser();
   const storyId = generateSafeId('sty');
   const numericId = toNumericId(storyId);
@@ -4732,6 +6219,64 @@ export async function createFamilyStoryFs(
       : 0;
   const cleanPersonName = clamp(input.personName, 120) || (cleanPersonNumericId === 0 ? 'You' : '');
   const cleanLanguage = clamp(input.language, 60);
+  const cleanPromptId = clamp(input.promptId, 80);
+  const cleanPromptQuestion = clamp(input.promptQuestion, 200);
+  const cleanNarratorMode: StoryNarratorMode =
+    input.narratorMode === 'elder_dictation' ? 'elder_dictation' : 'self';
+  const cleanNarratorName =
+    cleanNarratorMode === 'elder_dictation'
+      ? clamp(input.narratorName, 120)
+      : '';
+  const cleanDictatedByPersonNumericId =
+    cleanNarratorMode === 'elder_dictation' &&
+    typeof input.dictatedByPersonNumericId === 'number' &&
+    Number.isFinite(input.dictatedByPersonNumericId) &&
+    input.dictatedByPersonNumericId >= 0
+      ? Math.floor(input.dictatedByPersonNumericId)
+      : 0;
+
+  if (cleanNarratorMode === 'elder_dictation' && !cleanNarratorName) {
+    throw new Error('Enter the name of the elder who dictated this answer.');
+  }
+
+  let consentId = '';
+  let elderConsentSummary = '';
+  const consentMethod: ElderConsentMethod =
+    input.elderConsentMethod === 'verbal_phone_video' || input.elderConsentMethod === 'written_note'
+      ? input.elderConsentMethod
+      : 'verbal_in_person';
+  const consentedAtIso = new Date().toISOString();
+
+  const batch = writeBatch(db);
+
+  if (cleanNarratorMode === 'elder_dictation') {
+    consentId = generateSafeId('con');
+    const consentNumericId = toNumericId(consentId);
+    elderConsentSummary = formatElderConsentSummary(cleanNarratorName, consentMethod, consentedAtIso);
+    const consentPayload: ConsentRecordDoc = {
+      id: consentId,
+      numericId: consentNumericId,
+      ownerUid: uid,
+      subjectName: cleanNarratorName,
+      personNumericId: cleanDictatedByPersonNumericId,
+      scope: 'elder_story_dictation',
+      purpose: clamp(
+        cleanPromptQuestion
+          ? `Dictated answer to prompt "${cleanPromptQuestion}" recorded as "${cleanTitle}"`
+          : `Dictated family story recorded as "${cleanTitle}"`,
+        280,
+      ),
+      method: consentMethod,
+      storyId,
+      status: 'active',
+      note: clamp(input.elderConsentNote, 300),
+      consentedAtIso,
+      revokedAtIso: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    batch.set(doc(db, 'users', uid, 'consentRecords', consentId), consentPayload);
+  }
 
   const storyPayload = {
     id: storyId,
@@ -4749,10 +6294,16 @@ export async function createFamilyStoryFs(
     personName: cleanPersonName,
     language: cleanLanguage,
     visibility: cleanVisibility,
+    promptId: cleanPromptId,
+    promptQuestion: cleanPromptQuestion,
+    narratorMode: cleanNarratorMode,
+    narratorName: cleanNarratorName,
+    dictatedByPersonNumericId: cleanDictatedByPersonNumericId,
+    elderConsentId: consentId,
+    elderConsentSummary,
     createdAt: serverTimestamp(),
   };
 
-  const batch = writeBatch(db);
   batch.set(doc(db, 'users', uid, 'stories', storyId), storyPayload);
 
   if (cleanVisibility === 'family') {
@@ -4772,6 +6323,8 @@ export async function createFamilyStoryFs(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
+  void recordActiveFamilyThisWeekFs(uid);
+
   const kindLabel =
     cleanItemKind === 'voice_note'
       ? 'voice note'
@@ -4785,7 +6338,7 @@ export async function createFamilyStoryFs(
     uid,
     'FAMILY_STORY_CREATED',
     cleanVisibility === 'family'
-      ? `Added and shared a family ${kindLabel}`
+      ? `Added and shared ${kindLabel} "${clamp(cleanTitle, 60)}"${cleanPersonName ? ` (${cleanPersonName})` : ''}`
       : `Saved a private ${kindLabel}`,
     'family_story',
     {
@@ -4795,11 +6348,25 @@ export async function createFamilyStoryFs(
     },
   );
 
-  return { id: numericId, storyId };
+  if (cleanNarratorMode === 'elder_dictation') {
+    await recordActivityEventFs(
+      uid,
+      'ELDER_CONSENT_RECORDED',
+      `Recorded ${formatConsentMethodLabel(consentMethod).toLowerCase()} from ${cleanNarratorName} for "${clamp(cleanTitle, 60)}"`,
+      'consent_record',
+      {
+        scope: 'elder_dictation',
+        previous: 'none',
+        selected: 'active',
+      },
+    );
+  }
+
+  return { id: numericId, storyId, ...(consentId ? { consentId } : {}) };
 }
 
 export async function getFamilyStoriesFs(uid: string): Promise<FamilyStorySummary[]> {
-  const [ownerDocs, sharedDocs] = await Promise.all([
+  const [ownerDocs, sharedDocs, consentRecords] = await Promise.all([
     listOwnerSubcollection<StoryDoc>(uid, 'stories'),
     (async () => {
       try {
@@ -4811,7 +6378,10 @@ export async function getFamilyStoriesFs(uid: string): Promise<FamilyStorySummar
         handleFirestoreError(error, OperationType.LIST, 'sharedFamilyStories');
       }
     })(),
+    listConsentRecordsFs(uid).catch(() => [] as ConsentRecord[]),
   ]);
+
+  const consentById = new Map(consentRecords.map((c) => [c.id, c]));
 
   // Keep audience synced if owner's direct family connections changed since sharing.
   const ownerSharedMap = new Map(sharedDocs.filter((d) => d.ownerUid === uid).map((d) => [d.id, d]));
@@ -4843,26 +6413,38 @@ export async function getFamilyStoriesFs(uid: string): Promise<FamilyStorySummar
 
   return Array.from(merged.values())
     .sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt))
-    .map((s) => ({
-      id: s.numericId,
-      storyId: s.id,
-      ownerUserId: toNumericId(s.ownerUid),
-      ownerUid: s.ownerUid,
-      ownerName: s.ownerName,
-      title: s.title,
-      description: s.description || null,
-      itemKind: deriveItemKind(s.itemKind, s.mediaType),
-      mediaType: s.mediaType,
-      contentType: s.contentType,
-      fileSize: s.fileSize,
-      storagePath: s.storagePath,
-      personNumericId: typeof s.personNumericId === 'number' ? s.personNumericId : 0,
-      personName: s.personName || 'You',
-      language: s.language || null,
-      visibility: s.visibility,
-      createdAt: tsToIso(s.createdAt),
-      isOwner: s.ownerUid === uid,
-    }));
+    .map((s) => {
+      const consent = s.elderConsentId ? consentById.get(s.elderConsentId) : undefined;
+      return {
+        id: s.numericId,
+        storyId: s.id,
+        ownerUserId: toNumericId(s.ownerUid),
+        ownerUid: s.ownerUid,
+        ownerName: s.ownerName,
+        title: s.title,
+        description: s.description || null,
+        itemKind: deriveItemKind(s.itemKind, s.mediaType),
+        mediaType: s.mediaType,
+        contentType: s.contentType,
+        fileSize: s.fileSize,
+        storagePath: s.storagePath,
+        personNumericId: typeof s.personNumericId === 'number' ? s.personNumericId : 0,
+        personName: s.personName || 'You',
+        language: s.language || null,
+        visibility: s.visibility,
+        promptId: s.promptId || null,
+        promptQuestion: s.promptQuestion || null,
+        narratorMode: s.narratorMode === 'elder_dictation' ? 'elder_dictation' : 'self',
+        narratorName: s.narratorName || null,
+        dictatedByPersonNumericId:
+          typeof s.dictatedByPersonNumericId === 'number' ? s.dictatedByPersonNumericId : 0,
+        elderConsentId: s.elderConsentId || null,
+        elderConsentSummary: s.elderConsentSummary || null,
+        elderConsentRevoked: consent ? consent.status === 'revoked' : false,
+        createdAt: tsToIso(s.createdAt),
+        isOwner: s.ownerUid === uid,
+      };
+    });
 }
 
 export async function updateFamilyStorySharingFs(
@@ -4876,6 +6458,13 @@ export async function updateFamilyStorySharingFs(
   if (!target) throw new Error('Story not found or permission denied.');
   if (visibility === 'family' && target.mediaType !== 'text' && !target.storagePath) {
     throw new Error('This legacy story has no stored media file to share. Please re-upload it.');
+  }
+
+  if (visibility === 'family' && target.narratorMode === 'elder_dictation' && target.elderConsentId) {
+    const consentSnap = await getDoc(doc(db, 'users', uid, 'consentRecords', target.elderConsentId));
+    if (!consentSnap.exists() || (consentSnap.data() as ConsentRecordDoc).status !== 'active') {
+      throw new Error('Elder dictation consent for this story was revoked, so it must stay private.');
+    }
   }
 
   const sharedRef = doc(db, 'sharedFamilyStories', target.id);
@@ -4921,6 +6510,14 @@ export async function updateFamilyStorySharingFs(
         personNumericId: typeof target.personNumericId === 'number' ? target.personNumericId : 0,
         personName: clamp(target.personName, 120) || 'You',
         language: clamp(target.language, 60),
+        promptId: clamp(target.promptId, 80),
+        promptQuestion: clamp(target.promptQuestion, 200),
+        narratorMode: target.narratorMode === 'elder_dictation' ? 'elder_dictation' : 'self',
+        narratorName: clamp(target.narratorName, 120),
+        dictatedByPersonNumericId:
+          typeof target.dictatedByPersonNumericId === 'number' ? target.dictatedByPersonNumericId : 0,
+        elderConsentId: clamp(target.elderConsentId, 128),
+        elderConsentSummary: clamp(target.elderConsentSummary, 280),
         visibility: 'family',
         allowedUids,
         createdAt: serverTimestamp(),
@@ -4938,12 +6535,16 @@ export async function updateFamilyStorySharingFs(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
   if (target.visibility !== visibility) {
+    const kind = deriveItemKind(target.itemKind, target.mediaType);
+    const kindText =
+      kind === 'voice_note' ? 'voice note' : kind === 'photo' ? 'photo' : kind === 'video' ? 'video' : 'story';
+    const targetPerson = target.personName ? ` (${target.personName})` : '';
     await recordActivityEventFs(
       uid,
       'FAMILY_STORY_SHARING_UPDATED',
       visibility === 'family'
-        ? 'Shared a family story with direct connections'
-        : 'Made a family story private',
+        ? `Shared ${kindText} "${clamp(target.title, 60)}"${targetPerson} with connected family`
+        : `Made ${kindText} "${clamp(target.title, 60)}"${targetPerson} private`,
       'family_story',
       {
         scope: 'family_story',
@@ -4996,21 +6597,167 @@ export async function deleteFamilyStoryFs(
   return { storyId: target.id, storagePath: target.storagePath || null };
 }
 
+function formatVisibilityPlain(value: VisibilitySetting | string | undefined): string {
+  switch (value) {
+    case 'shared':
+      return 'Shared with connected family';
+    case 'public':
+      return 'Public (connected family view)';
+    default:
+      return 'Private (only you)';
+  }
+}
+
+export async function getSharingAuditTrailFs(uid: string): Promise<SharingAuditEntry[]> {
+  const [branchLogs, activityEvents] = await Promise.all([
+    getBranchAuditLogsFs(uid).catch(() => [] as BranchAuditLogEntry[]),
+    listOwnerSubcollection<ActivityEventDoc>(uid, 'activityEvents').catch(() => [] as ActivityEventDoc[]),
+  ]);
+
+  const entries: Array<SharingAuditEntry & { sortMs: number }> = [];
+
+  for (const log of branchLogs) {
+    entries.push({
+      id: `branch_${log.id}`,
+      category: 'branches',
+      actionLabel: formatAuditActionLabel(log.action),
+      summary: log.summary,
+      actorName: log.actorName || 'You',
+      targetName: log.targetName || undefined,
+      createdAt: log.createdAt,
+      sortMs: Date.parse(log.createdAt) || 0,
+    });
+  }
+
+  for (const ev of activityEvents) {
+    if (ev.eventType === 'PROFILE_FIELD_VISIBILITY_UPDATED') {
+      entries.push({
+        id: `ev_${ev.id}`,
+        category: 'profile_places',
+        actionLabel: 'Profile field privacy changed',
+        summary: ev.summary || 'Updated privacy for a profile field.',
+        actorName: 'You',
+        createdAt: tsToIso(ev.createdAt),
+        sortMs: tsToMs(ev.createdAt),
+      });
+    } else if (ev.eventType === 'PROFILE_SHARING_PREFERENCE_UPDATED') {
+      const prev = formatVisibilityPlain(ev.previousVisibility);
+      const next = formatVisibilityPlain(ev.selectedVisibility);
+      entries.push({
+        id: `ev_${ev.id}`,
+        category: 'profile_places',
+        actionLabel: 'Profile sharing changed',
+        summary: `Changed profile visibility from ${prev} to ${next}.`,
+        actorName: 'You',
+        createdAt: tsToIso(ev.createdAt),
+        sortMs: tsToMs(ev.createdAt),
+      });
+    } else if (ev.eventType === 'PLACE_SHARING_PREFERENCE_UPDATED') {
+      const prev = formatVisibilityPlain(ev.previousVisibility);
+      const next = formatVisibilityPlain(ev.selectedVisibility);
+      const hasSpecificPlace = ev.summary && ev.summary !== 'Place sharing preference changed';
+      entries.push({
+        id: `ev_${ev.id}`,
+        category: 'profile_places',
+        actionLabel: 'Place sharing changed',
+        summary: hasSpecificPlace
+          ? ev.summary
+          : `Changed place sharing from ${prev} to ${next}.`,
+        actorName: 'You',
+        createdAt: tsToIso(ev.createdAt),
+        sortMs: tsToMs(ev.createdAt),
+      });
+    } else if (ev.eventType === 'FAMILY_STORY_SHARING_UPDATED') {
+      const isNowShared = ev.selectedVisibility === 'shared';
+      entries.push({
+        id: `ev_${ev.id}`,
+        category: 'memories',
+        actionLabel: isNowShared ? 'Memory shared with family' : 'Memory made private',
+        summary: ev.summary || (isNowShared ? 'Shared a memory with connected family.' : 'Made a memory private.'),
+        actorName: 'You',
+        createdAt: tsToIso(ev.createdAt),
+        sortMs: tsToMs(ev.createdAt),
+      });
+    } else if (ev.eventType === 'FAMILY_STORY_CREATED' && ev.selectedVisibility === 'shared') {
+      entries.push({
+        id: `ev_${ev.id}`,
+        category: 'memories',
+        actionLabel: 'Shared memory added',
+        summary: ev.summary || 'Added a memory and shared it with connected family.',
+        actorName: 'You',
+        createdAt: tsToIso(ev.createdAt),
+        sortMs: tsToMs(ev.createdAt),
+      });
+    } else if (ev.eventType === 'ELDER_CONSENT_RECORDED' || ev.eventType === 'ELDER_CONSENT_REVOKED') {
+      entries.push({
+        id: `ev_${ev.id}`,
+        category: 'memories',
+        actionLabel:
+          ev.eventType === 'ELDER_CONSENT_REVOKED'
+            ? 'Elder dictation permission revoked'
+            : 'Elder dictation permission recorded',
+        summary: ev.summary || 'Updated elder dictation consent.',
+        actorName: 'You',
+        createdAt: tsToIso(ev.createdAt),
+        sortMs: tsToMs(ev.createdAt),
+      });
+    }
+  }
+
+  return entries
+    .sort((a, b) => b.sortMs - a.sortMs)
+    .map(({ sortMs: _ignored, ...rest }) => rest);
+}
+
 export async function exportUserDataFs(uid: string): Promise<Record<string, unknown>> {
-  const [overview, places, communities, familyMembers, familyTree, sentInvitations, stories, activityEvents] =
-    await Promise.all([
-      getUserOverviewFs(uid),
-      getUserPlacesFs(uid),
-      getUserCommunitiesFs(uid),
-      getUserFamilyFs(uid),
-      getUserFamilyTreeFs(uid),
-      getSentFamilyInvitationsFs(uid),
-      getFamilyStoriesFs(uid),
-      listOwnerSubcollection<ActivityEventDoc>(uid, 'activityEvents'),
-    ]);
+  const [
+    overview,
+    places,
+    communities,
+    familyMembers,
+    familyTree,
+    sentInvitations,
+    branchPermissions,
+    branchesSharedWithMe,
+    familyGroups,
+    stories,
+    activityEvents,
+    sharingAuditTrail,
+    traitSuggestions,
+    blockedRelatives,
+    incomingKinSuggestions,
+    sentKinSuggestions,
+    familyEvents,
+    consentRecords,
+    skippedPromptIds,
+  ] = await Promise.all([
+    getUserOverviewFs(uid),
+    getUserPlacesFs(uid),
+    getUserCommunitiesFs(uid),
+    getUserFamilyFs(uid),
+    getUserFamilyTreeFs(uid),
+    getSentFamilyInvitationsFs(uid),
+    getOwnerBranchPermissionsFs(uid).catch(() => [] as BranchPermissionRecord[]),
+    getBranchesSharedWithMeFs(uid).catch(() => [] as SharedBranchSummary[]),
+    getUserFamilyGroupsFs(uid).catch(() => [] as FamilyGroup[]),
+    getFamilyStoriesFs(uid),
+    listOwnerSubcollection<ActivityEventDoc>(uid, 'activityEvents'),
+    getSharingAuditTrailFs(uid).catch(() => [] as SharingAuditEntry[]),
+    listMyTraitSuggestionsFs(uid).catch(() => [] as TraitSuggestionRecord[]),
+    listBlockedRelativesFs(uid).catch(() => [] as BlockedRelativeRecord[]),
+    listIncomingKinSuggestionsFs(uid).catch(() => [] as KinProfileSuggestionRecord[]),
+    listSentKinSuggestionsFs(uid).catch(() => [] as KinProfileSuggestionRecord[]),
+    listFamilyEventsFs(uid).catch(() => [] as FamilyEventRecord[]),
+    listConsentRecordsFs(uid).catch(() => [] as ConsentRecord[]),
+    listSkippedPromptIdsFs(uid).catch(() => [] as string[]),
+  ]);
+
+  const ownedStories = stories.filter((s) => s.isOwner);
+  const sharedWithMeStories = stories.filter((s) => !s.isOwner);
 
   return {
     exportedAt: new Date().toISOString(),
+    exportVersion: '2.0',
     platform: 'GeoSmart Individual Relationship Foundation',
     account: overview.user,
     person: overview.person,
@@ -5018,9 +6765,34 @@ export async function exportUserDataFs(uid: string): Promise<Record<string, unkn
     places,
     communities,
     family: familyMembers,
-    familyTree: familyTree.summary,
-    invitations: sentInvitations,
-    stories,
+    familyTree: {
+      summary: familyTree.summary,
+      self: familyTree.self,
+      nodes: familyTree.nodes,
+    },
+    familyGroups,
+    familyEvents,
+    sharingAndPermissions: {
+      profileVisibility: overview.profile.visibility,
+      profileFieldVisibility: overview.profile.fieldVisibility,
+      sharedPlaces: places.filter((p) => p.visibility !== 'private'),
+      activeBranchPermissions: branchPermissions.filter((p) => p.status === 'active'),
+      pastBranchPermissions: branchPermissions.filter((p) => p.status !== 'active'),
+      branchesSharedWithMe,
+      sentInvitations,
+      sharedMemories: ownedStories.filter((s) => s.visibility === 'family'),
+      blockedRelatives,
+      consentRecords,
+    },
+    stories: ownedStories,
+    sharedWithMeStories,
+    skippedPromptIds,
+    traitSuggestions,
+    kinProfileSuggestions: {
+      incoming: incomingKinSuggestions,
+      sent: sentKinSuggestions,
+    },
+    sharingAuditTrail,
     activityLog: [...activityEvents]
       .sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt))
       .map((ev) => ({
@@ -5048,6 +6820,16 @@ export async function deleteUserAccountFs(uid: string): Promise<void> {
         await removeFamilyGroupMemberFs(uid, g.id, uid).catch(() => {});
       }
     }
+    const leftoverGroupInvites = await getDocs(
+      query(collection(db, 'familyGroupInvitations'), where('inviterUid', '==', uid)),
+    );
+    for (let i = 0; i < leftoverGroupInvites.docs.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const invDoc of leftoverGroupInvites.docs.slice(i, i + 400)) {
+        batch.delete(invDoc.ref);
+      }
+      await batch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'familyGroups');
   }
@@ -5071,12 +6853,15 @@ export async function deleteUserAccountFs(uid: string): Promise<void> {
     handleFirestoreError(error, OperationType.LIST, 'sharedFamilyStories');
   }
 
-  // Delete owned sharedBranches (+ members), branchPermissions, and familyInvitations
+  // Delete owned sharedBranches (+ members), branchPermissions, familyInvitations, traitSuggestions, and kinProfileSuggestions
   try {
-    const [ownedBranches, ownedPerms, ownedInvites] = await Promise.all([
+    const [ownedBranches, ownedPerms, ownedInvites, ownedSuggestions, sentKinSugs, targetKinSugs] = await Promise.all([
       getDocs(query(collection(db, 'sharedBranches'), where('ownerUid', '==', uid))),
       getDocs(query(collection(db, 'branchPermissions'), where('ownerUid', '==', uid))),
       getDocs(query(collection(db, 'familyInvitations'), where('inviterUid', '==', uid))),
+      getDocs(query(collection(db, 'traitSuggestions'), where('submittedByUid', '==', uid))),
+      getDocs(query(collection(db, 'kinProfileSuggestions'), where('suggesterUid', '==', uid))),
+      getDocs(query(collection(db, 'kinProfileSuggestions'), where('targetUid', '==', uid))),
     ]);
     for (const bDoc of ownedBranches.docs) {
       const membersSnap = await getDocs(collection(db, 'sharedBranches', bDoc.id, 'members'));
@@ -5087,17 +6872,60 @@ export async function deleteUserAccountFs(uid: string): Promise<void> {
       }
       await deleteDoc(bDoc.ref);
     }
-    if (ownedPerms.docs.length > 0 || ownedInvites.docs.length > 0) {
+    const seenKinIds = new Set<string>();
+    const kinSuggestionRefs: Array<ReturnType<typeof doc>> = [];
+    for (const d of [...sentKinSugs.docs, ...targetKinSugs.docs]) {
+      if (!seenKinIds.has(d.id)) {
+        seenKinIds.add(d.id);
+        kinSuggestionRefs.push(d.ref);
+      }
+    }
+    const permAndInviteRefs = [
+      ...ownedPerms.docs.map((p) => p.ref),
+      ...ownedInvites.docs.map((i) => i.ref),
+      ...ownedSuggestions.docs.map((s) => s.ref),
+      ...kinSuggestionRefs,
+    ];
+    for (let i = 0; i < permAndInviteRefs.length; i += 400) {
       const cleanupBatch = writeBatch(db);
-      for (const pDoc of ownedPerms.docs) cleanupBatch.delete(pDoc.ref);
-      for (const iDoc of ownedInvites.docs) cleanupBatch.delete(iDoc.ref);
+      for (const ref of permAndInviteRefs.slice(i, i + 400)) {
+        cleanupBatch.delete(ref);
+      }
       await cleanupBatch.commit();
+    }
+
+    // Delete familyEvents owned/created by this user and remove any RSVPs by this user
+    const eventsSnap = await getDocs(
+      query(collection(db, 'familyEvents'), where('participantUids', 'array-contains', uid)),
+    );
+    for (const evDoc of eventsSnap.docs) {
+      const ev = evDoc.data() as { creatorUid?: string; branchOwnerUid?: string };
+      if (ev.creatorUid === uid || ev.branchOwnerUid === uid) {
+        const rsvpSnap = await getDocs(collection(db, 'familyEvents', evDoc.id, 'rsvps'));
+        if (rsvpSnap.docs.length > 0) {
+          const rBatch = writeBatch(db);
+          for (const rDoc of rsvpSnap.docs) rBatch.delete(rDoc.ref);
+          await rBatch.commit();
+        }
+        await deleteDoc(evDoc.ref);
+      } else {
+        await deleteDoc(doc(db, 'familyEvents', evDoc.id, 'rsvps', uid)).catch(() => undefined);
+      }
     }
   } catch {
     // Continue deletion of private account records
   }
 
-  const subcollections = ['places', 'communities', 'familyMembers', 'activityEvents', 'stories'] as const;
+  const subcollections = [
+    'places',
+    'communities',
+    'familyMembers',
+    'activityEvents',
+    'stories',
+    'blockedRelatives',
+    'consentRecords',
+    'promptSkips',
+  ] as const;
   const docRefs: Array<ReturnType<typeof doc>> = [];
 
   for (const sub of subcollections) {
@@ -5123,6 +6951,15 @@ export async function deleteUserAccountFs(uid: string): Promise<void> {
     }
   }
 
+  const [placesBeforeDelete, userSnapBeforeDelete] = await Promise.all([
+    listOwnerSubcollection<PlaceDoc>(uid, 'places').catch(() => [] as PlaceDoc[]),
+    getDoc(doc(db, 'users', uid)).catch(() => null),
+  ]);
+  const hadHomePlaceBeforeDelete = userHasHomePlaceSet(
+    placesBeforeDelete,
+    userSnapBeforeDelete?.exists() ? (userSnapBeforeDelete.data() as UserAccountDoc) : null,
+  );
+
   // Delete sharedProfile if it exists and finally delete /users/{uid}
   const finalBatch = writeBatch(db);
   try {
@@ -5138,6 +6975,8 @@ export async function deleteUserAccountFs(uid: string): Promise<void> {
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
   }
+
+  void recordAccountDeletedMetricFs(uid, hadHomePlaceBeforeDelete);
 }
 
 export async function getAdminDashboardDataFs(searchQuery: string): Promise<{
@@ -5203,6 +7042,15 @@ export async function getAdminDashboardDataFs(searchQuery: string): Promise<{
     }
   }
 
+  const bootstrapAdminUids = new Set(
+    userDocs
+      .filter((u) => u.email.trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL)
+      .map((u) => u.uid),
+  );
+  const countedUsers = userDocs.filter(
+    (u) => u.email.trim().toLowerCase() !== BOOTSTRAP_ADMIN_EMAIL,
+  );
+
   let invitationDocs: FamilyInvitationDoc[] = [];
   try {
     const invSnap = await getDocs(collection(db, 'familyInvitations'));
@@ -5210,6 +7058,10 @@ export async function getAdminDashboardDataFs(searchQuery: string): Promise<{
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'familyInvitations');
   }
+
+  const countedInvitations = invitationDocs.filter(
+    (inv) => !bootstrapAdminUids.has(inv.inviterUid),
+  );
 
   // Record audit log for metrics read
   const logId = generateSafeId('log');
@@ -5247,47 +7099,143 @@ export async function getAdminDashboardDataFs(searchQuery: string): Promise<{
   const countries = new Set<string>();
   const allEvents: Array<{ id: number; eventType: string; eventDescription: string; createdAt: string; ms: number }> = [];
 
-  for (const u of userDocs.slice(0, 50)) {
-    const [placesSnap, commsSnap, famSnap, evtSnap] = await Promise.all([
-      getDocs(collection(db, 'users', u.uid, 'places')).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, `users/${u.uid}/places`),
-      ),
-      getDocs(collection(db, 'users', u.uid, 'communities')).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, `users/${u.uid}/communities`),
-      ),
-      getDocs(collection(db, 'users', u.uid, 'familyMembers')).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, `users/${u.uid}/familyMembers`),
-      ),
-      getDocs(collection(db, 'users', u.uid, 'activityEvents')).catch((e) =>
-        handleFirestoreError(e, OperationType.LIST, `users/${u.uid}/activityEvents`),
-      ),
-    ]);
+  const weekInfo = getUtcIsoWeekInfo();
+  let usersWithHomePlaceBaseline = 0;
+  let returningUsersBaseline = 0;
+  let currentWeekReturningBaseline = 0;
+  const activeFamilyUidsThisWeek = new Set<string>();
 
-    totalPlaces += placesSnap.size;
-    for (const p of placesSnap.docs) {
-      const pd = p.data() as PlaceDoc;
-      if (pd.country) countries.add(pd.country.trim().toLowerCase());
+  for (const inv of countedInvitations) {
+    const createdMs = tsToMs(inv.createdAt);
+    if (
+      createdMs >= weekInfo.weekStartMs &&
+      createdMs <= weekInfo.weekEndMs &&
+      inv.inviterUid &&
+      !bootstrapAdminUids.has(inv.inviterUid)
+    ) {
+      activeFamilyUidsThisWeek.add(inv.inviterUid);
     }
-    totalCommunities += commsSnap.size;
-    totalRelationships += famSnap.size;
-    if (famSnap.size > 0) activeTrees++;
+    if (inv.status === 'accepted') {
+      const acceptedMs = tsToMs(inv.acceptedAt || inv.updatedAt);
+      if (
+        acceptedMs >= weekInfo.weekStartMs &&
+        acceptedMs <= weekInfo.weekEndMs &&
+        inv.acceptedByUid &&
+        !bootstrapAdminUids.has(inv.acceptedByUid)
+      ) {
+        activeFamilyUidsThisWeek.add(inv.acceptedByUid);
+      }
+    }
+  }
 
-    for (const ev of evtSnap.docs) {
-      const ed = ev.data() as ActivityEventDoc;
-      allEvents.push({
-        id: ed.numericId,
-        eventType: ed.eventType,
-        eventDescription: ed.summary,
-        createdAt: tsToIso(ed.createdAt),
-        ms: tsToMs(ed.createdAt),
-      });
+  for (let idx = 0; idx < countedUsers.length; idx++) {
+    const u = countedUsers[idx];
+    const createdMs = tsToMs(u.createdAt);
+    const updatedMs = tsToMs(u.updatedAt);
+    const createdDay = createdMs > 0 ? new Date(createdMs).toISOString().slice(0, 10) : '';
+    const updatedDay = updatedMs > 0 ? new Date(updatedMs).toISOString().slice(0, 10) : '';
+    const isReturning =
+      Boolean(createdDay && updatedDay && createdDay !== updatedDay) &&
+      updatedMs - createdMs >= 12 * 60 * 60 * 1000;
+    if (isReturning) {
+      returningUsersBaseline++;
+      if (updatedMs >= weekInfo.weekStartMs && updatedMs <= weekInfo.weekEndMs && createdMs < weekInfo.weekStartMs) {
+        currentWeekReturningBaseline++;
+      }
     }
+
+    if (idx < 50) {
+      const [placesSnap, commsSnap, famSnap, evtSnap] = await Promise.all([
+        getDocs(collection(db, 'users', u.uid, 'places')).catch((e) =>
+          handleFirestoreError(e, OperationType.LIST, `users/${u.uid}/places`),
+        ),
+        getDocs(collection(db, 'users', u.uid, 'communities')).catch((e) =>
+          handleFirestoreError(e, OperationType.LIST, `users/${u.uid}/communities`),
+        ),
+        getDocs(collection(db, 'users', u.uid, 'familyMembers')).catch((e) =>
+          handleFirestoreError(e, OperationType.LIST, `users/${u.uid}/familyMembers`),
+        ),
+        getDocs(collection(db, 'users', u.uid, 'activityEvents')).catch((e) =>
+          handleFirestoreError(e, OperationType.LIST, `users/${u.uid}/activityEvents`),
+        ),
+      ]);
+
+      const placeDocs = placesSnap.docs.map((p) => p.data() as PlaceDoc);
+      if (userHasHomePlaceSet(placeDocs, u)) {
+        usersWithHomePlaceBaseline++;
+      }
+
+      totalPlaces += placesSnap.size;
+      for (const pd of placeDocs) {
+        if (pd.country) countries.add(pd.country.trim().toLowerCase());
+      }
+      totalCommunities += commsSnap.size;
+      totalRelationships += famSnap.size;
+      if (famSnap.size > 0) {
+        activeTrees++;
+        const hasRecentFamilyWrite = famSnap.docs.some((f) => {
+          const fm = f.data() as FamilyMemberDoc;
+          const fmUpdated = tsToMs(fm.updatedAt || fm.createdAt);
+          return fmUpdated >= weekInfo.weekStartMs && fmUpdated <= weekInfo.weekEndMs;
+        });
+        if (hasRecentFamilyWrite || (updatedMs >= weekInfo.weekStartMs && updatedMs <= weekInfo.weekEndMs)) {
+          activeFamilyUidsThisWeek.add(u.uid);
+        }
+      }
+
+      for (const ev of evtSnap.docs) {
+        const ed = ev.data() as ActivityEventDoc;
+        allEvents.push({
+          id: ed.numericId,
+          eventType: ed.eventType,
+          eventDescription: ed.summary,
+          createdAt: tsToIso(ed.createdAt),
+          ms: tsToMs(ed.createdAt),
+        });
+      }
+    } else {
+      const [placesSnap, famSnap] = await Promise.all([
+        getDocs(collection(db, 'users', u.uid, 'places')).catch(() => null),
+        getDocs(collection(db, 'users', u.uid, 'familyMembers')).catch(() => null),
+      ]);
+      const placeDocs = placesSnap ? placesSnap.docs.map((p) => p.data() as PlaceDoc) : [];
+      if (userHasHomePlaceSet(placeDocs, u)) {
+        usersWithHomePlaceBaseline++;
+      }
+      if (famSnap && famSnap.size > 0 && updatedMs >= weekInfo.weekStartMs && updatedMs <= weekInfo.weekEndMs) {
+        activeFamilyUidsThisWeek.add(u.uid);
+      }
+    }
+  }
+
+  if (isBootstrapAdminUser(adminUser)) {
+    const currentWeekSent = countedInvitations.filter((i) => {
+      const ms = tsToMs(i.createdAt);
+      return ms >= weekInfo.weekStartMs && ms <= weekInfo.weekEndMs;
+    }).length;
+    const currentWeekAccepted = countedInvitations.filter((i) => {
+      if (i.status !== 'accepted') return false;
+      const ms = tsToMs(i.acceptedAt || i.updatedAt);
+      return ms >= weekInfo.weekStartMs && ms <= weekInfo.weekEndMs;
+    }).length;
+
+    await reconcileInternalMetricsBaselineFs({
+      totalUsersCount: countedUsers.length,
+      usersWithHomePlaceCount: usersWithHomePlaceBaseline,
+      returningUsersBaseline,
+      invitationsSentBaseline: countedInvitations.length,
+      invitationsAcceptedBaseline: countedInvitations.filter((i) => i.status === 'accepted').length,
+      currentWeekActiveFamiliesBaseline: activeFamilyUidsThisWeek.size,
+      currentWeekReturningUsersBaseline: currentWeekReturningBaseline,
+      currentWeekInvitationsSentBaseline: currentWeekSent,
+      currentWeekInvitationsAcceptedBaseline: currentWeekAccepted,
+    });
   }
 
   const latencyMs = Math.max(1, Math.round(performance.now() - started));
   const now = Date.now();
   const qLower = searchQuery.trim().toLowerCase();
-  const filteredUsers = userDocs
+  const filteredUsers = countedUsers
     .filter(
       (u) =>
         !qLower ||
@@ -5325,16 +7273,16 @@ export async function getAdminDashboardDataFs(searchQuery: string): Promise<{
 
   return {
     metrics: {
-      registeredUsers: userDocs.length,
-      activeUsers: userDocs.filter((u) => u.status === 'active').length,
+      registeredUsers: countedUsers.length,
+      activeUsers: countedUsers.filter((u) => u.status === 'active').length,
       familiesCount: activeTrees,
       relationshipsCount: totalRelationships,
       activeFamilyTreesCount: activeTrees,
       averageFamilyTreeSize: avgTreeSize,
-      activeInvitationsCount: invitationDocs.filter(
+      activeInvitationsCount: countedInvitations.filter(
         (i) => i.status === 'pending' && tsToMs(i.expiresAt) > now,
       ).length,
-      claimedInvitationsCount: invitationDocs.filter((i) => i.status === 'accepted').length,
+      claimedInvitationsCount: countedInvitations.filter((i) => i.status === 'accepted').length,
       communitiesCount: totalCommunities,
       placesCount: totalPlaces,
       countriesRepresented: countries.size,
@@ -5398,3 +7346,1974 @@ export async function adminUpdateUserStatusFs(
     handleFirestoreError(error, OperationType.CREATE, `adminLogs/${logId}`);
   }
 }
+
+// ---------------------------------------------------------
+// Trait Catalog & Private Pending Catalog Suggestions
+// ---------------------------------------------------------
+interface TraitCatalogDoc {
+  id: string;
+  numericId: number;
+  name: string;
+  normalizedName: string;
+  category: TraitCategory;
+  aliases: string[];
+  active: boolean;
+  approvedFromSuggestionId: string;
+  createdByUid: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+interface TraitSuggestionDoc {
+  id: string;
+  numericId: number;
+  submittedByUid: string;
+  term: string;
+  normalizedTerm: string;
+  category: TraitCategory;
+  status: TraitSuggestionStatus;
+  matchedTraitId: string;
+  matchedTraitName: string;
+  adminNote: string;
+  reviewedByUid: string;
+  reviewedAt?: unknown;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+function mapTraitCatalogDocToEntry(d: TraitCatalogDoc): TraitCatalogEntry | null {
+  if (!isAllowedTraitCategory(d.category)) return null;
+  return {
+    id: d.id,
+    name: clamp(d.name, 80),
+    category: d.category,
+    aliases: Array.isArray(d.aliases)
+      ? d.aliases
+          .map((a) => (typeof a === 'string' ? a.trim().slice(0, 60) : ''))
+          .filter(Boolean)
+          .slice(0, 24)
+      : [],
+    source: 'catalog',
+    active: d.active !== false,
+  };
+}
+
+function mapTraitSuggestionDocToRecord(d: TraitSuggestionDoc): TraitSuggestionRecord {
+  const safeStatus: TraitSuggestionStatus =
+    d.status === 'approved' || d.status === 'merged' || d.status === 'rejected' ? d.status : 'pending';
+  return {
+    id: d.id,
+    numericId: d.numericId,
+    submittedByUid: d.submittedByUid,
+    term: clamp(d.term, 80),
+    normalizedTerm: clamp(d.normalizedTerm, 80),
+    category: safeTraitCategory(d.category, 'skill'),
+    status: safeStatus,
+    matchedTraitId: clamp(d.matchedTraitId, 128),
+    matchedTraitName: clamp(d.matchedTraitName, 80),
+    adminNote: clamp(d.adminNote, 240),
+    reviewedByUid: clamp(d.reviewedByUid, 128),
+    reviewedAt: d.reviewedAt ? tsToIso(d.reviewedAt) : null,
+    createdAt: tsToIso(d.createdAt),
+    updatedAt: tsToIso(d.updatedAt),
+  };
+}
+
+function cleanAliasesInput(rawAliases: string[]): string[] {
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const raw of rawAliases) {
+    const trimmed = clamp(raw, 60);
+    const norm = normalizeTraitTerm(trimmed);
+    if (!trimmed || !norm || seen.has(norm)) continue;
+    seen.add(norm);
+    cleaned.push(trimmed);
+    if (cleaned.length >= 24) break;
+  }
+  return cleaned;
+}
+
+export async function listTraitCatalogFs(): Promise<TraitCatalogEntry[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'traitCatalog'), where('active', '==', true)));
+    const remoteEntries: TraitCatalogEntry[] = [];
+    for (const d of snap.docs) {
+      const mapped = mapTraitCatalogDocToEntry(d.data() as TraitCatalogDoc);
+      if (mapped) remoteEntries.push(mapped);
+    }
+    return mergeTraitCatalog(remoteEntries);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (
+      msg.includes('offline') ||
+      msg.includes('unavailable') ||
+      msg.includes('network') ||
+      msg.includes('failed to get')
+    ) {
+      return mergeTraitCatalog([]);
+    }
+    handleFirestoreError(error, OperationType.LIST, 'traitCatalog');
+  }
+}
+
+export async function listMyTraitSuggestionsFs(uid: string): Promise<TraitSuggestionRecord[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'traitSuggestions'), where('submittedByUid', '==', uid)),
+    );
+    return snap.docs
+      .map((d) => mapTraitSuggestionDocToRecord(d.data() as TraitSuggestionDoc))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  } catch (error) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (msg.includes('offline') || msg.includes('unavailable') || msg.includes('network')) {
+      return [];
+    }
+    handleFirestoreError(error, OperationType.LIST, 'traitSuggestions');
+  }
+}
+
+export async function submitOrMatchTraitFs(
+  uid: string,
+  rawTerm: string,
+  preferredCategory: TraitCategory,
+): Promise<
+  | { outcome: 'matched'; match: TraitCatalogMatch }
+  | { outcome: 'suggested'; suggestion: TraitSuggestionRecord; alreadyPending: boolean }
+> {
+  const user = requireVerifiedCurrentUser();
+  if (user.uid !== uid) {
+    throw new Error('You can only update your own profile traits.');
+  }
+
+  const term = clamp(rawTerm, 80);
+  const normalizedTerm = normalizeTraitTerm(term).slice(0, 80);
+  if (term.length < 2 || normalizedTerm.length < 2) {
+    throw new Error('Please type at least 2 letters for a trait or interest.');
+  }
+  const category = safeTraitCategory(preferredCategory, 'skill');
+
+  const catalog = await listTraitCatalogFs();
+  const match = matchTraitInCatalog(term, catalog);
+  if (match) {
+    return { outcome: 'matched', match };
+  }
+
+  const existingSuggestions = await listMyTraitSuggestionsFs(uid);
+  const existingPending = existingSuggestions.find(
+    (s) => s.status === 'pending' && s.normalizedTerm === normalizedTerm,
+  );
+  if (existingPending) {
+    return { outcome: 'suggested', suggestion: existingPending, alreadyPending: true };
+  }
+
+  const suggestionId = generateSafeId('sug');
+  const numericId = toNumericId(suggestionId);
+  const path = `traitSuggestions/${suggestionId}`;
+
+  try {
+    await setDoc(doc(db, 'traitSuggestions', suggestionId), {
+      id: suggestionId,
+      numericId,
+      submittedByUid: uid,
+      term,
+      normalizedTerm,
+      category,
+      status: 'pending',
+      matchedTraitId: '',
+      matchedTraitName: '',
+      adminNote: '',
+      reviewedByUid: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    outcome: 'suggested',
+    alreadyPending: false,
+    suggestion: {
+      id: suggestionId,
+      numericId,
+      submittedByUid: uid,
+      term,
+      normalizedTerm,
+      category,
+      status: 'pending',
+      matchedTraitId: '',
+      matchedTraitName: '',
+      adminNote: '',
+      reviewedByUid: '',
+      reviewedAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  };
+}
+
+export async function deleteTraitSuggestionFs(uid: string, suggestionId: string): Promise<void> {
+  const user = requireVerifiedCurrentUser();
+  if (user.uid !== uid && !isBootstrapAdminUser(user)) {
+    throw new Error('Only the submitting owner can remove this suggestion.');
+  }
+  const path = `traitSuggestions/${suggestionId}`;
+  try {
+    await deleteDoc(doc(db, 'traitSuggestions', suggestionId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function adminListTraitSuggestionsFs(): Promise<{
+  suggestions: TraitSuggestionRecord[];
+  catalog: TraitCatalogEntry[];
+}> {
+  requireVerifiedCurrentUser();
+  try {
+    const [sugSnap, catSnap] = await Promise.all([
+      getDocs(collection(db, 'traitSuggestions')),
+      getDocs(collection(db, 'traitCatalog')),
+    ]);
+    const suggestions = sugSnap.docs
+      .map((d) => mapTraitSuggestionDocToRecord(d.data() as TraitSuggestionDoc))
+      .sort((a, b) => {
+        if (a.status === 'pending' && b.status !== 'pending') return -1;
+        if (a.status !== 'pending' && b.status === 'pending') return 1;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
+
+    const remoteEntries: TraitCatalogEntry[] = [];
+    for (const d of catSnap.docs) {
+      const mapped = mapTraitCatalogDocToEntry(d.data() as TraitCatalogDoc);
+      if (mapped) remoteEntries.push(mapped);
+    }
+
+    return {
+      suggestions,
+      catalog: mergeTraitCatalog(remoteEntries),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'traitSuggestions');
+  }
+}
+
+export async function adminReviewTraitSuggestionFs(input: {
+  suggestionId: string;
+  decision: 'approve_new' | 'merge_existing' | 'reject';
+  canonicalName?: string;
+  category?: TraitCategory;
+  aliases?: string[];
+  targetTraitId?: string;
+  adminNote?: string;
+}): Promise<void> {
+  const adminUser = requireVerifiedCurrentUser();
+  const sugPath = `traitSuggestions/${input.suggestionId}`;
+  let sugSnap;
+  try {
+    sugSnap = await getDoc(doc(db, 'traitSuggestions', input.suggestionId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, sugPath);
+  }
+  if (!sugSnap.exists()) {
+    throw new Error('Trait suggestion could not be found.');
+  }
+  const sug = mapTraitSuggestionDocToRecord(sugSnap.data() as TraitSuggestionDoc);
+  const note = clamp(input.adminNote, 240);
+  const batch = writeBatch(db);
+
+  if (input.decision === 'approve_new') {
+    const name = clamp(input.canonicalName || sug.term, 80);
+    const normalizedName = normalizeTraitTerm(name).slice(0, 80);
+    if (!name || !normalizedName) {
+      throw new Error('Please provide a valid trait name.');
+    }
+    const category = safeTraitCategory(input.category || sug.category, sug.category);
+    const slug =
+      normalizedName
+        .replace(/\s+/g, '_')
+        .replace(/[^a-z0-9_]/g, '')
+        .slice(0, 40) || 'custom';
+    const traitId = `${category}_${slug}_${toNumericId(input.suggestionId).toString(36)}`
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 64);
+
+    const candidateAliases = [...(input.aliases || [])];
+    if (normalizeTraitTerm(sug.term) !== normalizedName) {
+      candidateAliases.unshift(sug.term);
+    }
+    const aliases = cleanAliasesInput(candidateAliases);
+
+    batch.set(doc(db, 'traitCatalog', traitId), {
+      id: traitId,
+      numericId: toNumericId(traitId),
+      name,
+      normalizedName,
+      category,
+      aliases,
+      active: true,
+      approvedFromSuggestionId: input.suggestionId,
+      createdByUid: adminUser.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.update(doc(db, 'traitSuggestions', input.suggestionId), {
+      category,
+      status: 'approved',
+      matchedTraitId: traitId,
+      matchedTraitName: name,
+      adminNote: note,
+      reviewedByUid: adminUser.uid,
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } else if (input.decision === 'merge_existing') {
+    const targetId = clamp(input.targetTraitId, 128);
+    if (!targetId) {
+      throw new Error('Please choose an existing catalog trait to map this term as an alias.');
+    }
+    const catalog = await listTraitCatalogFs();
+    const targetEntry =
+      catalog.find((c) => c.id === targetId) || STARTER_TRAIT_CATALOG.find((c) => c.id === targetId);
+    if (!targetEntry) {
+      throw new Error('Selected catalog trait was not found.');
+    }
+
+    const existingCatSnap = await getDoc(doc(db, 'traitCatalog', targetEntry.id)).catch(() => null);
+    const mergedAliases = cleanAliasesInput([
+      ...targetEntry.aliases,
+      ...(input.aliases || []),
+      sug.term,
+    ]);
+
+    if (existingCatSnap && existingCatSnap.exists()) {
+      batch.update(doc(db, 'traitCatalog', targetEntry.id), {
+        aliases: mergedAliases,
+        active: true,
+        approvedFromSuggestionId: input.suggestionId,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(doc(db, 'traitCatalog', targetEntry.id), {
+        id: targetEntry.id,
+        numericId: toNumericId(targetEntry.id),
+        name: targetEntry.name,
+        normalizedName: normalizeTraitTerm(targetEntry.name).slice(0, 80),
+        category: targetEntry.category,
+        aliases: mergedAliases,
+        active: true,
+        approvedFromSuggestionId: input.suggestionId,
+        createdByUid: adminUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.update(doc(db, 'traitSuggestions', input.suggestionId), {
+      status: 'merged',
+      matchedTraitId: targetEntry.id,
+      matchedTraitName: targetEntry.name,
+      adminNote: note,
+      reviewedByUid: adminUser.uid,
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.update(doc(db, 'traitSuggestions', input.suggestionId), {
+      status: 'rejected',
+      matchedTraitId: '',
+      matchedTraitName: '',
+      adminNote: note,
+      reviewedByUid: adminUser.uid,
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, sugPath);
+  }
+
+  const logId = generateSafeId('log');
+  try {
+    await setDoc(doc(db, 'adminLogs', logId), {
+      id: logId,
+      numericId: toNumericId(logId),
+      adminUid: adminUser.uid,
+      adminNumericId: toNumericId(adminUser.uid),
+      adminEmail: clamp((adminUser.email || '').toLowerCase(), 254),
+      action:
+        input.decision === 'approve_new'
+          ? 'TRAIT_CATALOG_APPROVE'
+          : input.decision === 'merge_existing'
+            ? 'TRAIT_CATALOG_MERGE_ALIAS'
+            : 'TRAIT_CATALOG_REJECT',
+      targetUid: clamp(sug.submittedByUid, 128),
+      targetNumericId: sug.numericId,
+      targetAccountCode: `GS-${10000 + (sug.numericId % 90000)}`,
+      reason: clamp(`Trait suggestion "${sug.term}" -> ${input.decision}`, 400),
+      result: 'SUCCESS',
+      timestamp: serverTimestamp(),
+    });
+  } catch {
+    // Audit log write failure does not roll back committed review
+  }
+}
+
+// ---------------------------------------------------------
+// Blocked Relatives & Kin-Suggested Traits / Profile Facts
+// ---------------------------------------------------------
+
+interface BlockedRelativeDoc {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  blockedUid: string;
+  blockedName: string;
+  reason: string;
+  createdAt?: unknown;
+}
+
+interface KinProfileSuggestionDoc {
+  id: string;
+  numericId: number;
+  suggesterUid: string;
+  suggesterName: string;
+  relationshipLabel: string;
+  targetUid: string;
+  targetMemberId: string;
+  targetName: string;
+  targetIsLiving: boolean;
+  permissionProofType: KinSuggestionPermissionProof;
+  permissionProofId: string;
+  kind: KinSuggestionKind;
+  trait?: UserTraitSelection;
+  factField: '' | KinSuggestionFactField;
+  factValue: string;
+  factHighlight?: LifeHighlightItem;
+  note: string;
+  status: KinSuggestionStatus;
+  reviewNote: string;
+  offeredAt?: unknown;
+  reviewedAt?: unknown;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export const KIN_SUGGESTION_FACT_LABELS: Record<KinSuggestionFactField, string> = {
+  tagline: 'Short Intro Line',
+  occupation: 'Occupation or Role',
+  currentCity: 'Current City / Country',
+  originSummary: 'Home Place / Origin Note',
+  languages: 'Spoken Languages',
+  bio: 'About / Bio',
+  lifeHighlight: 'Life Highlight',
+};
+
+const KIN_FACT_FIELD_MAX_LENGTH: Record<Exclude<KinSuggestionFactField, 'lifeHighlight'>, number> = {
+  tagline: 160,
+  occupation: 120,
+  currentCity: 120,
+  originSummary: 200,
+  languages: 240,
+  bio: 1500,
+};
+
+export interface KinSuggestionEligibility {
+  eligible: boolean;
+  isBlockedByMe: boolean;
+  targetUid: string;
+  targetMemberId: string;
+  targetName: string;
+  targetIsLiving: boolean;
+  relationshipLabel: string;
+  permissionProofType: KinSuggestionPermissionProof | null;
+  permissionProofId: string | null;
+  reason?: string;
+}
+
+function mapBlockedRelativeDoc(d: BlockedRelativeDoc): BlockedRelativeRecord {
+  return {
+    id: d.id,
+    numericId: d.numericId,
+    ownerUid: d.ownerUid,
+    blockedUid: d.blockedUid,
+    blockedName: clamp(d.blockedName, 120) || 'Relative',
+    reason: clamp(d.reason, 240),
+    createdAt: tsToIso(d.createdAt),
+  };
+}
+
+function mapKinProfileSuggestionDoc(d: KinProfileSuggestionDoc): KinProfileSuggestionRecord {
+  const validTrait =
+    d.kind === 'trait' && d.trait && isAllowedTraitCategory(d.trait.category)
+      ? {
+          id: clamp(d.trait.id, 64),
+          name: clamp(d.trait.name, 80),
+          category: safeTraitCategory(d.trait.category),
+        }
+      : undefined;
+
+  const validHighlight =
+    d.kind === 'fact' && d.factField === 'lifeHighlight' && d.factHighlight
+      ? {
+          id: clamp(d.factHighlight.id, 64) || generateSafeId('hl').slice(0, 64),
+          title: clamp(d.factHighlight.title, 120),
+          period: clamp(d.factHighlight.period, 40),
+          detail: clamp(d.factHighlight.detail, 400),
+        }
+      : undefined;
+
+  return {
+    id: d.id,
+    numericId: d.numericId,
+    suggesterUid: d.suggesterUid,
+    suggesterName: clamp(d.suggesterName, 120) || 'Family Member',
+    relationshipLabel: clamp(d.relationshipLabel, 64) || 'Relative',
+    targetUid: d.targetUid || '',
+    targetMemberId: d.targetMemberId,
+    targetName: clamp(d.targetName, 120) || 'Family Member',
+    targetIsLiving: Boolean(d.targetIsLiving),
+    permissionProofType: d.permissionProofType,
+    permissionProofId: d.permissionProofId,
+    kind: d.kind === 'trait' ? 'trait' : 'fact',
+    trait: validTrait,
+    factField: d.factField || '',
+    factValue: clamp(d.factValue, 1500),
+    factHighlight: validHighlight,
+    note: clamp(d.note, 300),
+    status: d.status === 'accepted' || d.status === 'rejected' ? d.status : 'pending',
+    reviewNote: clamp(d.reviewNote, 240),
+    offeredAt: d.offeredAt ? tsToIso(d.offeredAt) : null,
+    reviewedAt: d.reviewedAt ? tsToIso(d.reviewedAt) : null,
+    createdAt: tsToIso(d.createdAt),
+    updatedAt: tsToIso(d.updatedAt),
+  };
+}
+
+export async function listBlockedRelativesFs(uid: string): Promise<BlockedRelativeRecord[]> {
+  requireVerifiedCurrentUser();
+  const docs = await listOwnerSubcollection<BlockedRelativeDoc>(uid, 'blockedRelatives');
+  return docs
+    .map(mapBlockedRelativeDoc)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
+export async function blockRelativeFs(
+  uid: string,
+  input: { blockedUid: string; blockedName: string; reason?: string },
+): Promise<BlockedRelativeRecord> {
+  requireVerifiedCurrentUser();
+  const blockedUid = clamp(input.blockedUid, 128);
+  if (!blockedUid || blockedUid === uid) {
+    throw new Error('Cannot block this account.');
+  }
+  const blockedName = clamp(input.blockedName, 120) || 'Relative';
+  const reason = clamp(input.reason, 240);
+  const path = `users/${uid}/blockedRelatives/${blockedUid}`;
+
+  const payload = {
+    id: blockedUid,
+    numericId: toNumericId(blockedUid),
+    ownerUid: uid,
+    blockedUid,
+    blockedName,
+    reason,
+    createdAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'blockedRelatives', blockedUid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  // Automatically dismiss any open pending incoming suggestions from the blocked relative
+  try {
+    const incomingSnap = await getDocs(
+      query(collection(db, 'kinProfileSuggestions'), where('targetUid', '==', uid)),
+    );
+    const pendingFromBlocked = incomingSnap.docs.filter((d) => {
+      const data = d.data() as KinProfileSuggestionDoc;
+      return data.status === 'pending' && data.suggesterUid === blockedUid;
+    });
+    for (let i = 0; i < pendingFromBlocked.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const sDoc of pendingFromBlocked.slice(i, i + 400)) {
+        batch.update(sDoc.ref, {
+          status: 'rejected',
+          reviewNote: 'Dismissed when relative was blocked',
+          reviewedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch {
+    // Blocking succeeds even if suggestion cleanup encounters a transient issue
+  }
+
+  await recordActivityEventFs(
+    uid,
+    'RELATIVE_BLOCKED',
+    `Blocked ${blockedName} from suggesting traits or profile facts`,
+    'privacy',
+  );
+
+  return {
+    id: blockedUid,
+    numericId: toNumericId(blockedUid),
+    ownerUid: uid,
+    blockedUid,
+    blockedName,
+    reason,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export async function unblockRelativeFs(uid: string, blockedUid: string): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanBlockedUid = clamp(blockedUid, 128);
+  if (!cleanBlockedUid) return;
+  const path = `users/${uid}/blockedRelatives/${cleanBlockedUid}`;
+  let existingName = 'Relative';
+  try {
+    const existingSnap = await getDoc(doc(db, 'users', uid, 'blockedRelatives', cleanBlockedUid));
+    if (existingSnap.exists()) {
+      existingName = clamp((existingSnap.data() as BlockedRelativeDoc).blockedName, 120) || 'Relative';
+    }
+    await deleteDoc(doc(db, 'users', uid, 'blockedRelatives', cleanBlockedUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+
+  await recordActivityEventFs(
+    uid,
+    'RELATIVE_UNBLOCKED',
+    `Unblocked ${existingName} for relative suggestions`,
+    'privacy',
+  );
+}
+
+export async function getSuggestionEligibilityForRelativeFs(
+  suggesterUid: string,
+  input: { memberDocId?: string; personId?: number },
+): Promise<KinSuggestionEligibility> {
+  requireVerifiedCurrentUser();
+  const members = await listOwnerSubcollection<FamilyMemberDoc>(suggesterUid, 'familyMembers');
+  const member = input.memberDocId
+    ? members.find((m) => m.id === input.memberDocId)
+    : typeof input.personId === 'number'
+      ? members.find((m) => m.numericId === input.personId)
+      : undefined;
+
+  if (!member) {
+    return {
+      eligible: false,
+      isBlockedByMe: false,
+      targetUid: '',
+      targetMemberId: input.memberDocId || '',
+      targetName: 'Relative',
+      targetIsLiving: true,
+      relationshipLabel: 'Relative',
+      permissionProofType: null,
+      permissionProofId: null,
+      reason: 'Family record not found in your tree.',
+    };
+  }
+
+  const targetName = clamp(`${member.firstName} ${member.lastName}`.trim(), 120) || 'Relative';
+  const relationshipLabel =
+    clamp(member.relationshipType.replace(/_/g, ' '), 64) || 'Relative';
+
+  if (!member.isLiving) {
+    return {
+      eligible: false,
+      isBlockedByMe: false,
+      targetUid: member.linkedUid || '',
+      targetMemberId: member.id,
+      targetName,
+      targetIsLiving: false,
+      relationshipLabel,
+      permissionProofType: null,
+      permissionProofId: null,
+      reason: 'Deceased ancestor details are edited directly on their family tree record.',
+    };
+  }
+
+  if (safeConfidence(member.relationshipConfidence) !== 'confirmed') {
+    return {
+      eligible: false,
+      isBlockedByMe: false,
+      targetUid: member.linkedUid || '',
+      targetMemberId: member.id,
+      targetName,
+      targetIsLiving: true,
+      relationshipLabel,
+      permissionProofType: null,
+      permissionProofId: null,
+      reason: 'Confirm this relationship before suggesting profile traits or facts.',
+    };
+  }
+
+  const linkedUid = clamp(member.linkedUid, 128);
+  if (!linkedUid) {
+    return {
+      eligible: true,
+      isBlockedByMe: false,
+      targetUid: '',
+      targetMemberId: member.id,
+      targetName,
+      targetIsLiving: true,
+      relationshipLabel,
+      permissionProofType: 'unjoined_living_private',
+      permissionProofId: member.id,
+    };
+  }
+
+  if (linkedUid === suggesterUid) {
+    return {
+      eligible: false,
+      isBlockedByMe: false,
+      targetUid: linkedUid,
+      targetMemberId: member.id,
+      targetName,
+      targetIsLiving: true,
+      relationshipLabel,
+      permissionProofType: null,
+      permissionProofId: null,
+      reason: 'Edit your own traits and facts directly from My Profile.',
+    };
+  }
+
+  // Check if suggester has blocked this relative locally
+  const myBlocked = await listBlockedRelativesFs(suggesterUid).catch(() => [] as BlockedRelativeRecord[]);
+  if (myBlocked.some((b) => b.blockedUid === linkedUid)) {
+    return {
+      eligible: false,
+      isBlockedByMe: true,
+      targetUid: linkedUid,
+      targetMemberId: member.id,
+      targetName,
+      targetIsLiving: true,
+      relationshipLabel,
+      permissionProofType: null,
+      permissionProofId: null,
+      reason: 'You have blocked this relative. Unblock them to send or receive suggestions.',
+    };
+  }
+
+  // 1) Active Add/Edit branch permission granted by the relative to suggester
+  try {
+    const bpSnap = await getDocs(
+      query(collection(db, 'branchPermissions'), where('granteeUid', '==', suggesterUid)),
+    );
+    const matchingPerm = bpSnap.docs
+      .map((d) => d.data() as BranchPermissionDoc)
+      .find(
+        (p) =>
+          p.ownerUid === linkedUid &&
+          p.status === 'active' &&
+          (p.permissionLevel === 'add' || p.permissionLevel === 'edit'),
+      );
+    if (matchingPerm) {
+      return {
+        eligible: true,
+        isBlockedByMe: false,
+        targetUid: linkedUid,
+        targetMemberId: member.id,
+        targetName,
+        targetIsLiving: true,
+        relationshipLabel,
+        permissionProofType: 'branch_permission',
+        permissionProofId: matchingPerm.id,
+      };
+    }
+  } catch {
+    // Continue to accepted invite proof check
+  }
+
+  // 2) Accepted invitation sent by suggester to this relative
+  try {
+    const invSnap = await getDocs(
+      query(collection(db, 'familyInvitations'), where('inviterUid', '==', suggesterUid)),
+    );
+    const invDocs = invSnap.docs.map((d) => d.data() as FamilyInvitationDoc);
+    const matchingInvite =
+      (member.pendingInviteId
+        ? invDocs.find(
+            (i) =>
+              i.id === member.pendingInviteId &&
+              i.status === 'accepted' &&
+              i.acceptedByUid === linkedUid,
+          )
+        : undefined) ||
+      invDocs.find((i) => i.status === 'accepted' && i.acceptedByUid === linkedUid);
+
+    if (matchingInvite) {
+      return {
+        eligible: true,
+        isBlockedByMe: false,
+        targetUid: linkedUid,
+        targetMemberId: member.id,
+        targetName,
+        targetIsLiving: true,
+        relationshipLabel,
+        permissionProofType: 'confirmed_invite',
+        permissionProofId: matchingInvite.id,
+      };
+    }
+  } catch {
+    // Fall through to permission guidance
+  }
+
+  return {
+    eligible: false,
+    isBlockedByMe: false,
+    targetUid: linkedUid,
+    targetMemberId: member.id,
+    targetName,
+    targetIsLiving: true,
+    relationshipLabel,
+    permissionProofType: null,
+    permissionProofId: null,
+    reason:
+      'You need active Add or Edit branch permission (or an accepted family invitation) with this relative before suggesting profile additions.',
+  };
+}
+
+export async function createKinProfileSuggestionFs(
+  suggesterUid: string,
+  input: {
+    targetMemberId?: string;
+    targetPersonId?: number;
+    kind: KinSuggestionKind;
+    trait?: UserTraitSelection;
+    factField?: KinSuggestionFactField;
+    factValue?: string;
+    factHighlight?: { title: string; period?: string; detail?: string };
+    note?: string;
+  },
+): Promise<KinProfileSuggestionRecord> {
+  requireVerifiedCurrentUser();
+  const eligibility = await getSuggestionEligibilityForRelativeFs(suggesterUid, {
+    memberDocId: input.targetMemberId,
+    personId: input.targetPersonId,
+  });
+
+  if (!eligibility.eligible || !eligibility.permissionProofType || !eligibility.permissionProofId) {
+    throw new Error(eligibility.reason || 'You do not have permission to suggest additions for this relative.');
+  }
+
+  const userSnap = await getUserDocFresh(suggesterUid).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `users/${suggesterUid}`),
+  );
+  const userData = userSnap.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const suggesterName =
+    clamp(userData?.displayName, 120) ||
+    clamp(`${userData?.firstName || ''} ${userData?.lastName || ''}`.trim(), 120) ||
+    'Family Member';
+
+  const sugId = generateSafeId('kinsug');
+  const note = clamp(input.note, 300);
+  const basePayload: Record<string, unknown> = {
+    id: sugId,
+    numericId: toNumericId(sugId),
+    suggesterUid,
+    suggesterName,
+    relationshipLabel: eligibility.relationshipLabel,
+    targetUid: eligibility.targetUid,
+    targetMemberId: eligibility.targetMemberId,
+    targetName: eligibility.targetName,
+    targetIsLiving: eligibility.targetIsLiving,
+    permissionProofType: eligibility.permissionProofType,
+    permissionProofId: eligibility.permissionProofId,
+    kind: input.kind,
+    note,
+    status: 'pending',
+    reviewNote: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (eligibility.targetUid) {
+    basePayload.offeredAt = serverTimestamp();
+  }
+
+  let validatedTrait: UserTraitSelection | undefined;
+  let validatedHighlight: LifeHighlightItem | undefined;
+  let validatedFactField: '' | KinSuggestionFactField = '';
+  let validatedFactValue = '';
+
+  if (input.kind === 'trait') {
+    if (!input.trait || !isAllowedTraitCategory(input.trait.category)) {
+      throw new Error(
+        'Choose a trait from one of the allowed categories: talent, hobby, skill, passion, language, sport, or craft.',
+      );
+    }
+    const cleanTraitId = clamp(input.trait.id, 64);
+    const cleanTraitName = clamp(input.trait.name, 80);
+    if (!cleanTraitId || !cleanTraitName) {
+      throw new Error('Select a trait from the catalog.');
+    }
+    validatedTrait = {
+      id: cleanTraitId,
+      name: cleanTraitName,
+      category: safeTraitCategory(input.trait.category),
+    };
+    basePayload.trait = validatedTrait;
+    basePayload.factField = '';
+    basePayload.factValue = '';
+  } else {
+    const field = input.factField;
+    if (!field || !Object.prototype.hasOwnProperty.call(KIN_SUGGESTION_FACT_LABELS, field)) {
+      throw new Error('Select a valid profile fact field.');
+    }
+    validatedFactField = field;
+    basePayload.factField = field;
+    if (field === 'lifeHighlight') {
+      const title = clamp(input.factHighlight?.title, 120);
+      const period = clamp(input.factHighlight?.period, 40);
+      const detail = clamp(input.factHighlight?.detail, 400);
+      if (!title) {
+        throw new Error('Enter a title for the life highlight.');
+      }
+      validatedHighlight = {
+        id: generateSafeId('hl').slice(0, 64),
+        title,
+        period,
+        detail,
+      };
+      basePayload.factHighlight = validatedHighlight;
+      basePayload.factValue = '';
+    } else {
+      const maxLen = KIN_FACT_FIELD_MAX_LENGTH[field];
+      const val = clamp(input.factValue, maxLen);
+      if (!val) {
+        throw new Error(`Enter a value for ${KIN_SUGGESTION_FACT_LABELS[field]}.`);
+      }
+      validatedFactValue = val;
+      basePayload.factValue = val;
+    }
+  }
+
+  const path = `kinProfileSuggestions/${sugId}`;
+  try {
+    await setDoc(doc(db, 'kinProfileSuggestions', sugId), basePayload);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (msg.includes('permission') || msg.includes('insufficient')) {
+      throw new Error(
+        'This suggestion could not be sent because permission is missing or the relative has blocked suggestions.',
+      );
+    }
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    id: sugId,
+    numericId: toNumericId(sugId),
+    suggesterUid,
+    suggesterName,
+    relationshipLabel: eligibility.relationshipLabel,
+    targetUid: eligibility.targetUid,
+    targetMemberId: eligibility.targetMemberId,
+    targetName: eligibility.targetName,
+    targetIsLiving: eligibility.targetIsLiving,
+    permissionProofType: eligibility.permissionProofType,
+    permissionProofId: eligibility.permissionProofId,
+    kind: input.kind,
+    trait: validatedTrait,
+    factField: validatedFactField,
+    factValue: validatedFactValue,
+    factHighlight: validatedHighlight,
+    note,
+    status: 'pending',
+    reviewNote: '',
+    offeredAt: eligibility.targetUid ? nowIso : null,
+    reviewedAt: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function offerPendingSuggestionsForJoinedRelativeFs(suggesterUid: string): Promise<number> {
+  requireVerifiedCurrentUser();
+  let offeredCount = 0;
+  try {
+    const [sugSnap, members, blocked] = await Promise.all([
+      getDocs(query(collection(db, 'kinProfileSuggestions'), where('suggesterUid', '==', suggesterUid))),
+      listOwnerSubcollection<FamilyMemberDoc>(suggesterUid, 'familyMembers'),
+      listBlockedRelativesFs(suggesterUid).catch(() => [] as BlockedRelativeRecord[]),
+    ]);
+    const blockedSet = new Set(blocked.map((b) => b.blockedUid));
+    const memberById = new Map(members.map((m) => [m.id, m]));
+
+    for (const d of sugSnap.docs) {
+      const sug = d.data() as KinProfileSuggestionDoc;
+      if (sug.targetUid !== '' || sug.status !== 'pending') continue;
+      const member = memberById.get(sug.targetMemberId);
+      const linkedUid = clamp(member?.linkedUid, 128);
+      if (
+        !member ||
+        !linkedUid ||
+        linkedUid === suggesterUid ||
+        safeConfidence(member.relationshipConfidence) !== 'confirmed' ||
+        blockedSet.has(linkedUid)
+      ) {
+        continue;
+      }
+      try {
+        await updateDoc(d.ref, {
+          targetUid: linkedUid,
+          offeredAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        offeredCount++;
+      } catch {
+        // Target may have blocked suggester; stays private to suggester
+      }
+    }
+  } catch {
+    // Non-fatal background sync
+  }
+  return offeredCount;
+}
+
+export async function listIncomingKinSuggestionsFs(
+  ownerUid: string,
+): Promise<KinProfileSuggestionRecord[]> {
+  requireVerifiedCurrentUser();
+  const path = 'kinProfileSuggestions';
+  let snap;
+  try {
+    snap = await getDocs(query(collection(db, path), where('targetUid', '==', ownerUid)));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+  const blocked = await listBlockedRelativesFs(ownerUid).catch(() => [] as BlockedRelativeRecord[]);
+  const blockedUids = new Set(blocked.map((b) => b.blockedUid));
+
+  return snap.docs
+    .map((d) => mapKinProfileSuggestionDoc(d.data() as KinProfileSuggestionDoc))
+    .filter((s) => !(s.status === 'pending' && blockedUids.has(s.suggesterUid)))
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
+export async function listSentKinSuggestionsFs(
+  suggesterUid: string,
+): Promise<KinProfileSuggestionRecord[]> {
+  requireVerifiedCurrentUser();
+  await offerPendingSuggestionsForJoinedRelativeFs(suggesterUid);
+  const path = 'kinProfileSuggestions';
+  let snap;
+  try {
+    snap = await getDocs(query(collection(db, path), where('suggesterUid', '==', suggesterUid)));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+  return snap.docs
+    .map((d) => mapKinProfileSuggestionDoc(d.data() as KinProfileSuggestionDoc))
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
+export async function reviewKinProfileSuggestionFs(
+  ownerUid: string,
+  suggestionId: string,
+  decision: 'accept' | 'reject',
+  reviewNote?: string,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanId = clamp(suggestionId, 128);
+  const path = `kinProfileSuggestions/${cleanId}`;
+  let sugSnap;
+  try {
+    sugSnap = await getDoc(doc(db, 'kinProfileSuggestions', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  if (!sugSnap.exists()) {
+    throw new Error('Suggestion was not found.');
+  }
+  const sug = mapKinProfileSuggestionDoc(sugSnap.data() as KinProfileSuggestionDoc);
+  if (sug.targetUid !== ownerUid) {
+    throw new Error('Only the profile owner can review this suggestion.');
+  }
+  if (sug.status !== 'pending') {
+    throw new Error('This suggestion has already been reviewed.');
+  }
+
+  const cleanNote = clamp(reviewNote, 240);
+
+  if (decision === 'accept') {
+    const userSnap = await getUserDocFresh(ownerUid).catch((err) =>
+      handleFirestoreError(err, OperationType.GET, `users/${ownerUid}`),
+    );
+    if (!userSnap.exists()) {
+      throw new Error('Account profile not found.');
+    }
+    const account = userSnap.data() as UserAccountDoc;
+
+    if (sug.kind === 'trait' && sug.trait) {
+      if (!isAllowedTraitCategory(sug.trait.category)) {
+        throw new Error('Only allowed trait categories can be added.');
+      }
+      const existingTraits = normalizeUserTraitsList(account.traits);
+      const alreadyHas = existingTraits.some(
+        (t) => t.id === sug.trait!.id || t.name.toLowerCase() === sug.trait!.name.toLowerCase(),
+      );
+      if (!alreadyHas && existingTraits.length >= 24) {
+        throw new Error('You already have the maximum of 24 traits on your profile.');
+      }
+      const nextTraits = alreadyHas ? existingTraits : [...existingTraits, sug.trait];
+      await updateUserProfileFs(ownerUid, { traits: nextTraits });
+    } else if (sug.kind === 'fact' && sug.factField) {
+      if (sug.factField === 'lifeHighlight' && sug.factHighlight) {
+        const existingHighlights = normalizeLifeHighlightsList(account.lifeHighlights);
+        const alreadyHas = existingHighlights.some(
+          (h) => h.title.toLowerCase() === sug.factHighlight!.title.toLowerCase(),
+        );
+        const nextHighlights = alreadyHas
+          ? existingHighlights
+          : [sug.factHighlight, ...existingHighlights].slice(0, 12);
+        await updateUserProfileFs(ownerUid, { lifeHighlights: nextHighlights });
+      } else if (sug.factField === 'languages') {
+        const existingLangs = normalizeLanguagesList(account.languages);
+        const incomingLangs = sug.factValue
+          .split(/[,;\n]+/)
+          .map((s) => s.trim().slice(0, 40))
+          .filter(Boolean);
+        const seen = new Set(existingLangs.map((l) => l.toLowerCase()));
+        const merged = [...existingLangs];
+        for (const lang of incomingLangs) {
+          if (!seen.has(lang.toLowerCase()) && merged.length < 12) {
+            seen.add(lang.toLowerCase());
+            merged.push(lang);
+          }
+        }
+        await updateUserProfileFs(ownerUid, { languages: merged });
+      } else if (sug.factField === 'bio') {
+        await updateUserProfileFs(ownerUid, { bio: sug.factValue });
+      } else if (sug.factField === 'tagline') {
+        await updateUserProfileFs(ownerUid, { tagline: sug.factValue });
+      } else if (sug.factField === 'occupation') {
+        await updateUserProfileFs(ownerUid, { occupation: sug.factValue });
+      } else if (sug.factField === 'currentCity') {
+        await updateUserProfileFs(ownerUid, {
+          currentCity: sug.factValue,
+          currentResidenceSummary: sug.factValue,
+        });
+      } else if (sug.factField === 'originSummary') {
+        await updateUserProfileFs(ownerUid, { originSummary: sug.factValue });
+      }
+    }
+  }
+
+  try {
+    await updateDoc(doc(db, 'kinProfileSuggestions', cleanId), {
+      status: decision === 'accept' ? 'accepted' : 'rejected',
+      reviewNote: cleanNote,
+      reviewedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  const label =
+    sug.kind === 'trait' && sug.trait
+      ? `trait "${sug.trait.name}"`
+      : sug.factField
+        ? `${KIN_SUGGESTION_FACT_LABELS[sug.factField]}`
+        : 'profile suggestion';
+  await recordActivityEventFs(
+    ownerUid,
+    decision === 'accept' ? 'KIN_SUGGESTION_ACCEPTED' : 'KIN_SUGGESTION_REJECTED',
+    `${decision === 'accept' ? 'Accepted' : 'Declined'} ${label} suggested by ${sug.suggesterName}`,
+    'profile',
+  );
+}
+
+export async function withdrawKinProfileSuggestionFs(
+  uid: string,
+  suggestionId: string,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanId = clamp(suggestionId, 128);
+  const path = `kinProfileSuggestions/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'kinProfileSuggestions', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Family Events & RSVPs (Branch-Scoped, Automatic Profile Dates, Memorials)
+// ---------------------------------------------------------------------------
+
+interface FamilyEventDoc {
+  id: string;
+  numericId: number;
+  creatorUid: string;
+  creatorName: string;
+  branchOwnerUid: string;
+  branchKey: string;
+  branchId: string;
+  branchScope: BranchScope;
+  branchRootPersonId: number;
+  branchLabel: string;
+  eventType: FamilyEventType;
+  title: string;
+  date: string;
+  place: string;
+  description: string;
+  recurrence: FamilyEventRecurrence;
+  sourceDate: string;
+  isAutoGenerated: boolean;
+  sourceKind: FamilyEventSourceKind;
+  participantUids: string[];
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+interface FamilyEventRsvpDoc {
+  uid: string;
+  numericId: number;
+  eventId: string;
+  responderName: string;
+  status: FamilyEventRsvpStatus;
+  note: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+const SUPPORTED_EVENT_TYPES = new Set<FamilyEventType>([
+  'birthday',
+  'wedding',
+  'reunion',
+  'memorial',
+  'other',
+]);
+
+const SUPPORTED_RSVP_STATUSES = new Set<FamilyEventRsvpStatus>(['going', 'maybe', 'no']);
+
+function safeFamilyEventType(val?: string | null): FamilyEventType {
+  if (val && SUPPORTED_EVENT_TYPES.has(val as FamilyEventType)) {
+    return val as FamilyEventType;
+  }
+  return 'other';
+}
+
+function safeRsvpStatus(val?: string | null): FamilyEventRsvpStatus {
+  if (val && SUPPORTED_RSVP_STATUSES.has(val as FamilyEventRsvpStatus)) {
+    return val as FamilyEventRsvpStatus;
+  }
+  return 'going';
+}
+
+function mapFamilyEventRsvpDoc(raw: FamilyEventRsvpDoc): FamilyEventRsvpRecord {
+  return {
+    uid: raw.uid,
+    numericId: raw.numericId,
+    eventId: raw.eventId,
+    responderName: raw.responderName,
+    status: safeRsvpStatus(raw.status),
+    note: raw.note || '',
+    createdAt: tsToIso(raw.createdAt),
+    updatedAt: tsToIso(raw.updatedAt),
+  };
+}
+
+function buildEventRecordFromDocs(
+  ev: FamilyEventDoc,
+  rsvps: FamilyEventRsvpRecord[],
+  viewerUid: string,
+  editableBranchKeys: Set<string>,
+): FamilyEventRecord {
+  const counts = { going: 0, maybe: 0, no: 0 };
+  let myRsvp: FamilyEventRsvpStatus | null = null;
+  for (const r of rsvps) {
+    counts[r.status] += 1;
+    if (r.uid === viewerUid) {
+      myRsvp = r.status;
+    }
+  }
+  const effectiveDate =
+    ev.recurrence === 'yearly'
+      ? computeNextAnnualOccurrenceYmd(ev.sourceDate || ev.date) || ev.date
+      : ev.date;
+
+  const isCreatorOrOwner = ev.creatorUid === viewerUid || ev.branchOwnerUid === viewerUid;
+  const canEdit = isCreatorOrOwner || editableBranchKeys.has(ev.branchKey);
+  const canDelete = isCreatorOrOwner;
+  const isParticipant =
+    ev.creatorUid === viewerUid || (ev.participantUids || []).includes(viewerUid);
+
+  return {
+    id: ev.id,
+    numericId: ev.numericId,
+    creatorUid: ev.creatorUid,
+    creatorName: ev.creatorName,
+    branchOwnerUid: ev.branchOwnerUid,
+    branchKey: ev.branchKey,
+    branchId: ev.branchId,
+    branchScope: safeBranchScope(ev.branchScope),
+    branchRootPersonId: Math.max(0, ev.branchRootPersonId || 0),
+    branchLabel: ev.branchLabel,
+    eventType: safeFamilyEventType(ev.eventType),
+    title: ev.title,
+    date: effectiveDate,
+    place: ev.place || '',
+    description: ev.description || '',
+    recurrence: ev.recurrence === 'yearly' ? 'yearly' : 'none',
+    sourceDate: ev.sourceDate || '',
+    isAutoGenerated: Boolean(ev.isAutoGenerated),
+    sourceKind:
+      ev.sourceKind === 'profile_birthday' || ev.sourceKind === 'profile_anniversary'
+        ? ev.sourceKind
+        : 'manual',
+    participantUids: Array.isArray(ev.participantUids) ? ev.participantUids : [],
+    rsvps: [...rsvps].sort((a, b) => a.responderName.localeCompare(b.responderName)),
+    myRsvp,
+    counts,
+    canEdit,
+    canDelete,
+    canRsvp: isParticipant,
+    createdAt: tsToIso(ev.createdAt),
+    updatedAt: tsToIso(ev.updatedAt),
+  };
+}
+
+export async function getAccessibleEventBranchesFs(uid: string): Promise<AccessibleEventBranch[]> {
+  requireVerifiedCurrentUser();
+  const [overview, members, sharedWithMe] = await Promise.all([
+    getUserOverviewFs(uid),
+    getUserFamilyFs(uid),
+    getBranchesSharedWithMeFs(uid).catch(() => [] as SharedBranchSummary[]),
+  ]);
+
+  const ownerName =
+    clamp(
+      overview.user.displayName || `${overview.person.firstName} ${overview.person.lastName}`,
+      120,
+    ) || 'You';
+  const ownOptions = buildBranchOptions(members);
+  const results: AccessibleEventBranch[] = ownOptions.map((opt) => ({
+    branchKey: `${uid}__${opt.branchId}`,
+    branchOwnerUid: uid,
+    branchOwnerName: ownerName,
+    branchId: opt.branchId,
+    branchScope: opt.branchScope,
+    branchRootPersonId: opt.branchRootPersonId,
+    branchLabel: opt.branchLabel,
+    accessRole: 'owner',
+    description: opt.description,
+  }));
+
+  for (const sb of sharedWithMe) {
+    if (sb.myPermission !== 'add' && sb.myPermission !== 'edit') continue;
+    results.push({
+      branchKey: sb.branchKey,
+      branchOwnerUid: sb.ownerUid,
+      branchOwnerName: sb.ownerName,
+      branchId: sb.branchId,
+      branchScope: sb.branchScope,
+      branchRootPersonId: sb.branchRootPersonId,
+      branchLabel: `${sb.ownerName} — ${sb.branchLabel}`,
+      accessRole: sb.myPermission,
+      description: `Shared branch (${sb.myPermission === 'edit' ? 'Edit access' : 'Add access'})`,
+    });
+  }
+
+  return results;
+}
+
+async function resolveParticipantsForBranchFs(
+  actorUid: string,
+  branch: AccessibleEventBranch,
+): Promise<string[]> {
+  const uidSet = new Set<string>([actorUid, branch.branchOwnerUid]);
+
+  if (branch.branchOwnerUid === actorUid) {
+    const [members, ownerPerms] = await Promise.all([
+      getUserFamilyFs(actorUid),
+      getOwnerBranchPermissionsFs(actorUid).catch(() => [] as BranchPermissionRecord[]),
+    ]);
+    const scopedMembers = filterMembersForBranch(
+      members,
+      branch.branchScope,
+      branch.branchRootPersonId,
+    );
+    for (const m of scopedMembers) {
+      if (m.linkedUid && isValidSafeDocId(m.linkedUid)) {
+        uidSet.add(m.linkedUid);
+      }
+    }
+    for (const perm of ownerPerms) {
+      if (perm.status !== 'active') continue;
+      if (perm.branchId === 'all' || perm.branchId === branch.branchId) {
+        if (isValidSafeDocId(perm.granteeUid)) {
+          uidSet.add(perm.granteeUid);
+        }
+      }
+    }
+  } else {
+    const [branchSnap, membersSnap] = await Promise.all([
+      getDoc(doc(db, 'sharedBranches', branch.branchKey)),
+      getDocs(collection(db, 'sharedBranches', branch.branchKey, 'members')),
+    ]);
+    if (branchSnap.exists()) {
+      const sb = branchSnap.data() as SharedBranchDoc;
+      if (isValidSafeDocId(sb.ownerUid)) uidSet.add(sb.ownerUid);
+      for (const vUid of sb.viewerUids || []) {
+        if (isValidSafeDocId(vUid)) uidSet.add(vUid);
+      }
+    }
+    for (const mDoc of membersSnap.docs) {
+      const m = mDoc.data() as SharedBranchMemberDoc;
+      if (m.linkedUid && isValidSafeDocId(m.linkedUid)) {
+        uidSet.add(m.linkedUid);
+      }
+    }
+  }
+
+  return Array.from(uidSet).slice(0, 60);
+}
+
+async function deleteAutoEventIfExistsFs(eventId: string): Promise<void> {
+  const eventRef = doc(db, 'familyEvents', eventId);
+  try {
+    const snap = await getDoc(eventRef);
+    if (!snap.exists()) return;
+    const rsvpSnap = await getDocs(collection(db, 'familyEvents', eventId, 'rsvps'));
+    if (rsvpSnap.docs.length > 0) {
+      const batch = writeBatch(db);
+      for (const r of rsvpSnap.docs) batch.delete(r.ref);
+      await batch.commit();
+    }
+    await deleteDoc(eventRef);
+  } catch {
+    // Non-fatal if doc did not exist or was already removed
+  }
+}
+
+export async function syncAutoRecurringEventsFs(uid: string): Promise<void> {
+  requireVerifiedCurrentUser();
+  const userSnap = await getUserDocFresh(uid);
+  if (!userSnap.exists()) return;
+  const user = userSnap.data() as UserAccountDoc;
+  const fv = normalizeFieldVisibility(user.fieldVisibility, user.visibility);
+
+  const cleanBirthDate = normalizeIsoDateYmd(user.birthDate);
+  const cleanAnniversaryDate = normalizeIsoDateYmd(user.anniversaryDate);
+  const shareBirthToKin = fv.birthDate !== 'private' && cleanBirthDate !== '';
+  const shareAnnivToKin = fv.anniversaryDate !== 'private' && cleanAnniversaryDate !== '';
+
+  const bdayEventId = `auto_bday_${uid}`;
+  const annivEventId = `auto_anniv_${uid}`;
+
+  if (!shareBirthToKin && !shareAnnivToKin) {
+    await Promise.all([
+      deleteAutoEventIfExistsFs(bdayEventId),
+      deleteAutoEventIfExistsFs(annivEventId),
+    ]);
+    return;
+  }
+
+  const [members, ownerPerms] = await Promise.all([
+    getUserFamilyFs(uid),
+    getOwnerBranchPermissionsFs(uid).catch(() => [] as BranchPermissionRecord[]),
+  ]);
+  const participantSet = new Set<string>([uid]);
+  for (const m of members) {
+    if (m.linkedUid && isValidSafeDocId(m.linkedUid)) participantSet.add(m.linkedUid);
+  }
+  for (const perm of ownerPerms) {
+    if (perm.status === 'active' && isValidSafeDocId(perm.granteeUid)) {
+      participantSet.add(perm.granteeUid);
+    }
+  }
+  const participantUids = Array.from(participantSet).slice(0, 60);
+
+  const creatorName =
+    clamp(user.displayName || `${user.firstName} ${user.lastName}`, 120) || 'Family member';
+  const shortName = clamp(user.firstName, 60) || creatorName.split(/\s+/)[0] || 'Member';
+  const defaultPlace = clamp(
+    user.currentCity || user.currentResidenceSummary || user.originSummary,
+    160,
+  );
+  const branchKey = `${uid}__all`;
+
+  const syncSingleAutoEvent = async (opts: {
+    active: boolean;
+    eventId: string;
+    eventType: FamilyEventType;
+    sourceKind: 'profile_birthday' | 'profile_anniversary';
+    sourceDate: string;
+    title: string;
+    description: string;
+  }) => {
+    if (!opts.active) {
+      await deleteAutoEventIfExistsFs(opts.eventId);
+      return;
+    }
+    const nextDate = computeNextAnnualOccurrenceYmd(opts.sourceDate);
+    if (!nextDate) {
+      await deleteAutoEventIfExistsFs(opts.eventId);
+      return;
+    }
+    const eventRef = doc(db, 'familyEvents', opts.eventId);
+    const existingSnap = await getDoc(eventRef);
+    if (!existingSnap.exists()) {
+      await setDoc(eventRef, {
+        id: opts.eventId,
+        numericId: toNumericId(opts.eventId),
+        creatorUid: uid,
+        creatorName,
+        branchOwnerUid: uid,
+        branchKey,
+        branchId: 'all',
+        branchScope: 'all',
+        branchRootPersonId: 0,
+        branchLabel: 'Whole Family Tree',
+        eventType: opts.eventType,
+        title: clamp(opts.title, 140),
+        date: nextDate,
+        place: defaultPlace,
+        description: clamp(opts.description, 1500),
+        recurrence: 'yearly',
+        sourceDate: opts.sourceDate,
+        isAutoGenerated: true,
+        sourceKind: opts.sourceKind,
+        participantUids,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const cur = existingSnap.data() as FamilyEventDoc;
+    const sameParticipants =
+      Array.isArray(cur.participantUids) &&
+      cur.participantUids.length === participantUids.length &&
+      participantUids.every((p, idx) => cur.participantUids[idx] === p);
+
+    if (
+      cur.date !== nextDate ||
+      cur.sourceDate !== opts.sourceDate ||
+      cur.title !== clamp(opts.title, 140) ||
+      cur.place !== defaultPlace ||
+      !sameParticipants
+    ) {
+      await updateDoc(eventRef, {
+        title: clamp(opts.title, 140),
+        date: nextDate,
+        place: defaultPlace,
+        sourceDate: opts.sourceDate,
+        participantUids,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  };
+
+  await Promise.all([
+    syncSingleAutoEvent({
+      active: shareBirthToKin,
+      eventId: bdayEventId,
+      eventType: 'birthday',
+      sourceKind: 'profile_birthday',
+      sourceDate: cleanBirthDate,
+      title: `${shortName}'s Birthday`,
+      description: 'Annual birthday reminder shared with family.',
+    }),
+    syncSingleAutoEvent({
+      active: shareAnnivToKin,
+      eventId: annivEventId,
+      eventType: 'other',
+      sourceKind: 'profile_anniversary',
+      sourceDate: cleanAnniversaryDate,
+      title: `${shortName}'s Anniversary`,
+      description: 'Annual anniversary reminder shared with family.',
+    }),
+  ]);
+}
+
+export async function listFamilyEventsFs(uid: string): Promise<FamilyEventRecord[]> {
+  requireVerifiedCurrentUser();
+  await syncAutoRecurringEventsFs(uid).catch(() => undefined);
+
+  const path = 'familyEvents';
+  let snap;
+  try {
+    snap = await getDocs(
+      query(collection(db, path), where('participantUids', 'array-contains', uid)),
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+
+  const [sharedWithMe, members] = await Promise.all([
+    getBranchesSharedWithMeFs(uid).catch(() => [] as SharedBranchSummary[]),
+    getUserFamilyFs(uid).catch(() => [] as FamilyMemberWithPerson[]),
+  ]);
+  const editableBranchKeys = new Set(
+    sharedWithMe.filter((sb) => sb.myPermission === 'edit').map((sb) => sb.branchKey),
+  );
+
+  const rsvpResults = await Promise.all(
+    snap.docs.map(async (evDoc) => {
+      const rsvpSnap = await getDocs(collection(db, 'familyEvents', evDoc.id, 'rsvps')).catch(
+        () => null,
+      );
+      return rsvpSnap
+        ? rsvpSnap.docs.map((d) => mapFamilyEventRsvpDoc(d.data() as FamilyEventRsvpDoc))
+        : [];
+    }),
+  );
+
+  const records: FamilyEventRecord[] = snap.docs.map((evDoc, idx) =>
+    buildEventRecordFromDocs(
+      evDoc.data() as FamilyEventDoc,
+      rsvpResults[idx] || [],
+      uid,
+      editableBranchKeys,
+    ),
+  );
+
+  // Also check connected relatives' visible birthDate / anniversaryDate from sharedProfiles
+  // in case they haven't synced their own auto_bday / auto_anniv doc yet
+  const existingAutoKeys = new Set(
+    records
+      .filter((r) => r.isAutoGenerated)
+      .map((r) => `${r.creatorUid}:${r.sourceKind}`),
+  );
+
+  for (const m of members) {
+    if (!m.linkedUid || m.linkedUid === uid) continue;
+    const relName = clamp(`${m.firstName} ${m.lastName}`.trim(), 120) || m.firstName;
+    const shortName = clamp(m.firstName, 60) || relName;
+
+    if (m.birthDate && !existingAutoKeys.has(`${m.linkedUid}:profile_birthday`)) {
+      const nextBday = computeNextAnnualOccurrenceYmd(m.birthDate);
+      if (nextBday) {
+        records.push({
+          id: `derived_bday_${m.linkedUid}`,
+          numericId: toNumericId(`derived_bday_${m.linkedUid}`),
+          creatorUid: m.linkedUid,
+          creatorName: relName,
+          branchOwnerUid: m.linkedUid,
+          branchKey: `${m.linkedUid}__all`,
+          branchId: 'all',
+          branchScope: 'all',
+          branchRootPersonId: 0,
+          branchLabel: 'Connected relative',
+          eventType: 'birthday',
+          title: `${shortName}'s Birthday`,
+          date: nextBday,
+          place: clamp(m.currentCity || m.originSummary || '', 160),
+          description: 'Annual birthday shared on their profile.',
+          recurrence: 'yearly',
+          sourceDate: m.birthDate,
+          isAutoGenerated: true,
+          sourceKind: 'profile_birthday',
+          participantUids: [m.linkedUid, uid],
+          rsvps: [],
+          myRsvp: null,
+          counts: { going: 0, maybe: 0, no: 0 },
+          canEdit: false,
+          canDelete: false,
+          canRsvp: false,
+          isDerivedKinDate: true,
+          createdAt: new Date(0).toISOString(),
+          updatedAt: new Date(0).toISOString(),
+        });
+      }
+    }
+
+    if (m.anniversaryDate && !existingAutoKeys.has(`${m.linkedUid}:profile_anniversary`)) {
+      const nextAnniv = computeNextAnnualOccurrenceYmd(m.anniversaryDate);
+      if (nextAnniv) {
+        records.push({
+          id: `derived_anniv_${m.linkedUid}`,
+          numericId: toNumericId(`derived_anniv_${m.linkedUid}`),
+          creatorUid: m.linkedUid,
+          creatorName: relName,
+          branchOwnerUid: m.linkedUid,
+          branchKey: `${m.linkedUid}__all`,
+          branchId: 'all',
+          branchScope: 'all',
+          branchRootPersonId: 0,
+          branchLabel: 'Connected relative',
+          eventType: 'other',
+          title: `${shortName}'s Anniversary`,
+          date: nextAnniv,
+          place: clamp(m.currentCity || m.originSummary || '', 160),
+          description: 'Annual anniversary shared on their profile.',
+          recurrence: 'yearly',
+          sourceDate: m.anniversaryDate,
+          isAutoGenerated: true,
+          sourceKind: 'profile_anniversary',
+          participantUids: [m.linkedUid, uid],
+          rsvps: [],
+          myRsvp: null,
+          counts: { going: 0, maybe: 0, no: 0 },
+          canEdit: false,
+          canDelete: false,
+          canRsvp: false,
+          isDerivedKinDate: true,
+          createdAt: new Date(0).toISOString(),
+          updatedAt: new Date(0).toISOString(),
+        });
+      }
+    }
+  }
+
+  return records.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export async function createFamilyEventFs(
+  uid: string,
+  input: {
+    eventType: FamilyEventType;
+    title: string;
+    date: string;
+    place?: string;
+    description?: string;
+    recurrence?: FamilyEventRecurrence;
+    branchKey: string;
+  },
+): Promise<string> {
+  const user = requireVerifiedCurrentUser();
+  const title = clamp(input.title, 140);
+  if (!title) throw new Error('Event title is required.');
+  const cleanDate = normalizeIsoDateYmd(input.date);
+  if (!cleanDate) throw new Error('Please choose a valid event date.');
+
+  const branches = await getAccessibleEventBranchesFs(uid);
+  const selectedBranch = branches.find((b) => b.branchKey === input.branchKey);
+  if (!selectedBranch) {
+    throw new Error('You do not have permission to create events for the selected branch.');
+  }
+
+  const userSnap = await getUserDocFresh(uid);
+  const userDoc = userSnap.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const creatorName =
+    clamp(
+      userDoc?.displayName ||
+        `${userDoc?.firstName || ''} ${userDoc?.lastName || ''}` ||
+        user.displayName ||
+        'Family member',
+      120,
+    ) || 'Family member';
+
+  const participantUids = await resolveParticipantsForBranchFs(uid, selectedBranch);
+  const eventId = generateSafeId('fev');
+  const eventType = safeFamilyEventType(input.eventType);
+  const recurrence: FamilyEventRecurrence =
+    eventType === 'memorial'
+      ? input.recurrence === 'yearly'
+        ? 'yearly'
+        : 'none'
+      : input.recurrence === 'yearly'
+        ? 'yearly'
+        : 'none';
+
+  const payload = {
+    id: eventId,
+    numericId: toNumericId(eventId),
+    creatorUid: uid,
+    creatorName,
+    branchOwnerUid: selectedBranch.branchOwnerUid,
+    branchKey: selectedBranch.branchKey,
+    branchId: selectedBranch.branchId,
+    branchScope: selectedBranch.branchScope,
+    branchRootPersonId: Math.max(0, selectedBranch.branchRootPersonId || 0),
+    branchLabel: clamp(selectedBranch.branchLabel, 120) || 'Family branch',
+    eventType,
+    title,
+    date: recurrence === 'yearly' ? computeNextAnnualOccurrenceYmd(cleanDate) || cleanDate : cleanDate,
+    place: clamp(input.place, 160),
+    description: clamp(input.description, 1500),
+    recurrence,
+    sourceDate: recurrence === 'yearly' ? cleanDate : '',
+    isAutoGenerated: false,
+    sourceKind: 'manual' as const,
+    participantUids,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `familyEvents/${eventId}`;
+  try {
+    await setDoc(doc(db, 'familyEvents', eventId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  await recordActivityEventFs(
+    uid,
+    'FAMILY_EVENT_CREATED',
+    `Created ${eventType} event "${title}" for ${selectedBranch.branchLabel}`,
+    'family_event',
+  );
+  return eventId;
+}
+
+export async function updateFamilyEventFs(
+  uid: string,
+  eventId: string,
+  input: {
+    eventType?: FamilyEventType;
+    title: string;
+    date: string;
+    place?: string;
+    description?: string;
+    recurrence?: FamilyEventRecurrence;
+  },
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanId = clamp(eventId, 128);
+  const title = clamp(input.title, 140);
+  if (!title) throw new Error('Event title is required.');
+  const cleanDate = normalizeIsoDateYmd(input.date);
+  if (!cleanDate) throw new Error('Please choose a valid event date.');
+
+  const path = `familyEvents/${cleanId}`;
+  const eventRef = doc(db, 'familyEvents', cleanId);
+  let snap;
+  try {
+    snap = await getDoc(eventRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  if (!snap.exists()) throw new Error('Family event not found.');
+  const existing = snap.data() as FamilyEventDoc;
+
+  const eventType = input.eventType ? safeFamilyEventType(input.eventType) : existing.eventType;
+  const recurrence: FamilyEventRecurrence = existing.isAutoGenerated
+    ? 'yearly'
+    : input.recurrence === 'yearly'
+      ? 'yearly'
+      : 'none';
+
+  try {
+    await updateDoc(eventRef, {
+      eventType,
+      title,
+      date: recurrence === 'yearly' ? computeNextAnnualOccurrenceYmd(cleanDate) || cleanDate : cleanDate,
+      place: clamp(input.place, 160),
+      description: clamp(input.description, 1500),
+      recurrence,
+      sourceDate: recurrence === 'yearly' ? cleanDate : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  await recordActivityEventFs(uid, 'FAMILY_EVENT_UPDATED', `Updated event "${title}"`, 'family_event');
+}
+
+export async function deleteFamilyEventFs(uid: string, eventId: string): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanId = clamp(eventId, 128);
+  const path = `familyEvents/${cleanId}`;
+  const eventRef = doc(db, 'familyEvents', cleanId);
+  let snap;
+  try {
+    snap = await getDoc(eventRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+  if (!snap.exists()) return;
+  const existing = snap.data() as FamilyEventDoc;
+
+  try {
+    const rsvpSnap = await getDocs(collection(db, 'familyEvents', cleanId, 'rsvps'));
+    if (rsvpSnap.docs.length > 0) {
+      const batch = writeBatch(db);
+      for (const d of rsvpSnap.docs) batch.delete(d.ref);
+      await batch.commit();
+    }
+    await deleteDoc(eventRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+
+  await recordActivityEventFs(
+    uid,
+    'FAMILY_EVENT_DELETED',
+    `Removed family event "${existing.title}"`,
+    'family_event',
+  );
+}
+
+export async function setFamilyEventRsvpFs(
+  uid: string,
+  eventId: string,
+  status: FamilyEventRsvpStatus,
+  note = '',
+): Promise<void> {
+  const user = requireVerifiedCurrentUser();
+  const cleanEventId = clamp(eventId, 128);
+  const cleanStatus = safeRsvpStatus(status);
+  const cleanNote = clamp(note, 240);
+
+  const userSnap = await getUserDocFresh(uid);
+  const userDoc = userSnap.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const responderName =
+    clamp(
+      userDoc?.displayName ||
+        `${userDoc?.firstName || ''} ${userDoc?.lastName || ''}` ||
+        user.displayName ||
+        'Family member',
+      120,
+    ) || 'Family member';
+
+  const rsvpRef = doc(db, 'familyEvents', cleanEventId, 'rsvps', uid);
+  const rsvpPath = `familyEvents/${cleanEventId}/rsvps/${uid}`;
+
+  let existingSnap: DocumentSnapshot | null = null;
+  try {
+    existingSnap = await getDoc(rsvpRef);
+  } catch {
+    existingSnap = null;
+  }
+
+  try {
+    if (existingSnap && existingSnap.exists()) {
+      await updateDoc(rsvpRef, {
+        responderName,
+        status: cleanStatus,
+        note: cleanNote,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(rsvpRef, {
+        uid,
+        numericId: toNumericId(uid),
+        eventId: cleanEventId,
+        responderName,
+        status: cleanStatus,
+        note: cleanNote,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      existingSnap?.exists() ? OperationType.UPDATE : OperationType.CREATE,
+      rsvpPath,
+    );
+  }
+}
+
+

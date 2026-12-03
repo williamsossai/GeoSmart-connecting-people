@@ -44,8 +44,95 @@ export type CommunityConnectionType =
 
 export type VisibilitySetting = 'private' | 'shared' | 'public';
 
+export type FieldVisibilityLevel = 'private' | 'kin' | 'community';
+
+export type PersonProfileFieldKey =
+  | 'photo'
+  | 'bio'
+  | 'tagline'
+  | 'occupation'
+  | 'currentCity'
+  | 'languages'
+  | 'traits'
+  | 'lifeHighlights'
+  | 'originSummary'
+  | 'birthDate'
+  | 'anniversaryDate';
+
+export type PersonProfileFieldVisibilityMap = Record<PersonProfileFieldKey, FieldVisibilityLevel>;
+
+export type TraitCategory =
+  | 'talent'
+  | 'hobby'
+  | 'skill'
+  | 'passion'
+  | 'language'
+  | 'sport'
+  | 'craft';
+
+export interface UserTraitSelection {
+  id: string;
+  name: string;
+  category: TraitCategory;
+}
+
+export interface TraitCatalogEntry {
+  id: string;
+  name: string;
+  category: TraitCategory;
+  aliases: string[];
+  source: 'starter' | 'catalog';
+  active?: boolean;
+}
+
+export type TraitSuggestionStatus = 'pending' | 'approved' | 'merged' | 'rejected';
+
+export interface TraitSuggestionRecord {
+  id: string;
+  numericId: number;
+  submittedByUid: string;
+  term: string;
+  normalizedTerm: string;
+  category: TraitCategory;
+  status: TraitSuggestionStatus;
+  matchedTraitId: string;
+  matchedTraitName: string;
+  adminNote: string;
+  reviewedByUid: string;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LifeHighlightItem {
+  id: string;
+  title: string;
+  period: string;
+  detail: string;
+}
+
 export type StoryMediaType = 'text' | 'audio' | 'photo' | 'video';
 export type StoryItemKind = 'story' | 'photo' | 'voice_note' | 'video';
+export type StoryNarratorMode = 'self' | 'elder_dictation';
+export type ElderConsentMethod = 'verbal_in_person' | 'verbal_phone_video' | 'written_note';
+
+export interface ConsentRecord {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  subjectName: string;
+  personNumericId: number;
+  scope: 'elder_story_dictation';
+  purpose: string;
+  method: ElderConsentMethod;
+  storyId: string;
+  status: 'active' | 'revoked';
+  note: string;
+  consentedAtIso: string;
+  revokedAtIso: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface FamilyStorySummary {
   id: number;
@@ -64,6 +151,14 @@ export interface FamilyStorySummary {
   personName: string;
   language: string | null;
   visibility: 'private' | 'family';
+  promptId?: string | null;
+  promptQuestion?: string | null;
+  narratorMode?: StoryNarratorMode;
+  narratorName?: string | null;
+  dictatedByPersonNumericId?: number;
+  elderConsentId?: string | null;
+  elderConsentSummary?: string | null;
+  elderConsentRevoked?: boolean;
   createdAt: string;
   isOwner: boolean;
 }
@@ -95,6 +190,15 @@ export interface ProfileRecord {
   id: number;
   personId: number;
   bio: string | null;
+  tagline?: string | null;
+  occupation?: string | null;
+  currentCity?: string | null;
+  languages?: string[];
+  traits?: UserTraitSelection[];
+  lifeHighlights?: LifeHighlightItem[];
+  birthDate?: string | null;
+  anniversaryDate?: string | null;
+  fieldVisibility?: PersonProfileFieldVisibilityMap;
   currentResidenceSummary: string | null;
   originSummary: string | null;
   avatarUrl: string | null;
@@ -120,9 +224,18 @@ export interface FamilyMemberWithPerson {
   generation?: number;
   isExtended?: boolean;
   notes?: string | null;
+  bio?: string | null;
+  tagline?: string | null;
+  occupation?: string | null;
+  currentCity?: string | null;
+  languages?: string[];
+  traits?: UserTraitSelection[];
+  lifeHighlights?: LifeHighlightItem[];
+  fieldVisibility?: Partial<PersonProfileFieldVisibilityMap>;
   gender?: string | null;
   isLiving: boolean;
   birthDate?: string | null;
+  anniversaryDate?: string | null;
   deathDate?: string | null;
   placesCount?: number;
   userId?: number | null;
@@ -132,6 +245,9 @@ export interface FamilyMemberWithPerson {
   avatarUrl?: string | null;
   avatarStyle?: AvatarStyle | null;
   visibility?: VisibilitySetting;
+  memberDocId?: string;
+  linkedUid?: string | null;
+  pendingInviteId?: string | null;
   placeOfOrigin?: { name: string; country: string } | null;
   originSummary?: string | null;
   currentResidenceSummary?: string | null;
@@ -166,6 +282,17 @@ export interface FamilyTreeNode {
   avatarUrl?: string | null;
   avatarStyle?: AvatarStyle | null;
   notes?: string | null;
+  bio?: string | null;
+  tagline?: string | null;
+  occupation?: string | null;
+  currentCity?: string | null;
+  languages?: string[];
+  traits?: UserTraitSelection[];
+  lifeHighlights?: LifeHighlightItem[];
+  fieldVisibility?: Partial<PersonProfileFieldVisibilityMap>;
+  memberDocId?: string;
+  linkedUid?: string | null;
+  pendingInviteId?: string | null;
   placeOfOrigin?: string | null;
   placesCount?: number;
   visibility?: VisibilitySetting;
@@ -291,6 +418,18 @@ export interface BranchAuditLogEntry {
   previousPermission: '' | BranchPermissionLevel;
   newPermission: '' | BranchPermissionLevel;
   summary: string;
+  createdAt: string;
+}
+
+export type SharingAuditCategory = 'branches' | 'memories' | 'profile_places';
+
+export interface SharingAuditEntry {
+  id: string;
+  category: SharingAuditCategory;
+  actionLabel: string;
+  summary: string;
+  actorName: string;
+  targetName?: string;
   createdAt: string;
 }
 
@@ -479,4 +618,153 @@ export interface FamilyGroupPost {
   createdAt: string;
   comments: FamilyGroupComment[];
 }
+
+export interface InternalMetricSummaryRecord {
+  id: 'global';
+  totalUsersCount: number;
+  usersWithHomePlaceCount: number;
+  returningUsersCount: number;
+  invitationsSentCount: number;
+  invitationsAcceptedCount: number;
+  updatedAt: string;
+}
+
+export interface InternalWeeklyMetricRecord {
+  id: string;
+  weekKey: string;
+  weekStartIso: string;
+  weekEndIso: string;
+  activeFamiliesCount: number;
+  returningUsersCount: number;
+  invitationsSentCount: number;
+  invitationsAcceptedCount: number;
+  relativesInvitedPerActiveFamily: number;
+  updatedAt: string;
+}
+
+export interface InternalMetricsOverview {
+  summary: InternalMetricSummaryRecord;
+  currentWeek: InternalWeeklyMetricRecord;
+  weeklyHistory: InternalWeeklyMetricRecord[];
+  homePlaceSharePercent: number;
+}
+
+export type KinSuggestionKind = 'trait' | 'fact';
+
+export type KinSuggestionFactField =
+  | 'bio'
+  | 'tagline'
+  | 'occupation'
+  | 'currentCity'
+  | 'languages'
+  | 'originSummary'
+  | 'lifeHighlight';
+
+export type KinSuggestionStatus = 'pending' | 'accepted' | 'rejected';
+
+export type KinSuggestionPermissionProof =
+  | 'branch_permission'
+  | 'confirmed_invite'
+  | 'unjoined_living_private';
+
+export interface KinProfileSuggestionRecord {
+  id: string;
+  numericId: number;
+  suggesterUid: string;
+  suggesterName: string;
+  relationshipLabel: string;
+  targetUid: string;
+  targetMemberId: string;
+  targetName: string;
+  targetIsLiving: boolean;
+  permissionProofType: KinSuggestionPermissionProof;
+  permissionProofId: string;
+  kind: KinSuggestionKind;
+  trait?: UserTraitSelection;
+  factField: '' | KinSuggestionFactField;
+  factValue: string;
+  factHighlight?: LifeHighlightItem;
+  note: string;
+  status: KinSuggestionStatus;
+  reviewNote: string;
+  offeredAt: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BlockedRelativeRecord {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  blockedUid: string;
+  blockedName: string;
+  reason: string;
+  createdAt: string;
+}
+
+export type FamilyEventType = 'birthday' | 'wedding' | 'reunion' | 'memorial' | 'other';
+export type FamilyEventRsvpStatus = 'going' | 'maybe' | 'no';
+export type FamilyEventRecurrence = 'none' | 'yearly';
+export type FamilyEventSourceKind = 'manual' | 'profile_birthday' | 'profile_anniversary';
+
+export interface FamilyEventRsvpRecord {
+  uid: string;
+  numericId: number;
+  eventId: string;
+  responderName: string;
+  status: FamilyEventRsvpStatus;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AccessibleEventBranch {
+  branchKey: string;
+  branchOwnerUid: string;
+  branchOwnerName: string;
+  branchId: string;
+  branchScope: BranchScope;
+  branchRootPersonId: number;
+  branchLabel: string;
+  accessRole: 'owner' | 'add' | 'edit';
+  description: string;
+}
+
+export interface FamilyEventRecord {
+  id: string;
+  numericId: number;
+  creatorUid: string;
+  creatorName: string;
+  branchOwnerUid: string;
+  branchKey: string;
+  branchId: string;
+  branchScope: BranchScope;
+  branchRootPersonId: number;
+  branchLabel: string;
+  eventType: FamilyEventType;
+  title: string;
+  date: string;
+  place: string;
+  description: string;
+  recurrence: FamilyEventRecurrence;
+  sourceDate: string;
+  isAutoGenerated: boolean;
+  sourceKind: FamilyEventSourceKind;
+  participantUids: string[];
+  rsvps: FamilyEventRsvpRecord[];
+  myRsvp: FamilyEventRsvpStatus | null;
+  counts: {
+    going: number;
+    maybe: number;
+    no: number;
+  };
+  canEdit: boolean;
+  canDelete: boolean;
+  canRsvp: boolean;
+  isDerivedKinDate?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 

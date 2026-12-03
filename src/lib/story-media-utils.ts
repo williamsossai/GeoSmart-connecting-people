@@ -100,6 +100,20 @@ export function formatCompactFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+export function getLowBandwidthPhotoSettings(): { maxDimension: number; quality: number } {
+  const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & {
+    connection?: { effectiveType?: string; saveData?: boolean };
+  }) : undefined;
+  const conn = nav?.connection;
+  if (conn?.saveData || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g') {
+    return { maxDimension: 960, quality: 0.68 };
+  }
+  if (conn?.effectiveType === '3g') {
+    return { maxDimension: 1200, quality: 0.74 };
+  }
+  return { maxDimension: 1440, quality: 0.78 };
+}
+
 /**
  * Downscales large camera photos on mobile before uploading so uploads succeed
  * reliably on slow 2G/3G networks and low-RAM devices. Falls back cleanly to the
@@ -107,14 +121,18 @@ export function formatCompactFileSize(bytes: number): string {
  */
 export async function optimizePhotoForLowBandwidth(
   file: File,
-  maxDimension = 1600,
-  quality = 0.8,
+  maxDimension?: number,
+  quality?: number,
 ): Promise<{ blob: Blob; contentType: string; fileName: string }> {
+  const adaptive = getLowBandwidthPhotoSettings();
+  const targetMaxDim = maxDimension ?? adaptive.maxDimension;
+  const targetQuality = quality ?? adaptive.quality;
+
   const rawMime = resolveStoryUploadContentType(file, file.name);
   const isSupportedPhotoMime =
     rawMime === 'image/jpeg' || rawMime === 'image/png' || rawMime === 'image/webp';
 
-  if (isSupportedPhotoMime && file.size <= 350 * 1024) {
+  if (isSupportedPhotoMime && file.size <= 120 * 1024) {
     return { blob: file, contentType: rawMime, fileName: file.name || 'photo.jpg' };
   }
 
@@ -148,7 +166,7 @@ export async function optimizePhotoForLowBandwidth(
       throw new Error('Empty image dimensions');
     }
 
-    const scale = Math.min(1, maxDimension / Math.max(width, height));
+    const scale = Math.min(1, targetMaxDim / Math.max(width, height));
     const targetW = Math.max(1, Math.round(width * scale));
     const targetH = Math.max(1, Math.round(height * scale));
 
@@ -169,7 +187,7 @@ export async function optimizePhotoForLowBandwidth(
     img.src = '';
 
     const compressed = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((out) => resolve(out), 'image/jpeg', quality),
+      canvas.toBlob((out) => resolve(out), 'image/jpeg', targetQuality),
     );
     canvas.width = 0;
     canvas.height = 0;
@@ -197,4 +215,14 @@ export async function optimizePhotoForLowBandwidth(
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+/**
+ * Shrinks high-megapixel camera photos before loading into the avatar cropper so
+ * low-RAM phones do not run out of memory decoding 12MP+ bitmaps.
+ */
+export async function optimizeImageForAvatar(file: File): Promise<Blob> {
+  if (file.size <= 200 * 1024) return file;
+  const result = await optimizePhotoForLowBandwidth(file, 720, 0.82);
+  return result.blob;
 }
