@@ -2209,6 +2209,68 @@
         "skippedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerUid", "skippedAt"]
+    },
+    "UserTraitRecord": {
+      "title": "UserTraitRecord",
+      "description": "Owner-only selected profile trait stored in a flat subcollection under /users/{uid}/traits.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["talent", "hobby", "skill", "passion", "language", "sport", "craft"], "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "numericId", "ownerUid", "name", "category", "createdAt", "updatedAt"]
+    },
+    "UserLifeHighlightRecord": {
+      "title": "UserLifeHighlightRecord",
+      "description": "Owner-only personal life highlight stored in a flat subcollection under /users/{uid}/lifeHighlights.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "period": { "type": "string", "maxLength": 40 },
+        "detail": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "numericId", "ownerUid", "title", "period", "detail", "createdAt", "updatedAt"]
+    },
+    "SharedProfileTraitRecord": {
+      "title": "SharedProfileTraitRecord",
+      "description": "Non-PII shared trait record readable only when the owner explicitly shares traits with kin or community.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["talent", "hobby", "skill", "passion", "language", "sport", "craft"], "maxLength": 16 },
+        "visibility": { "type": "string", "enum": ["kin", "community"], "maxLength": 16 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "numericId", "ownerUid", "name", "category", "visibility", "updatedAt"]
+    },
+    "SharedProfileHighlightRecord": {
+      "title": "SharedProfileHighlightRecord",
+      "description": "Non-PII shared life highlight record readable only when the owner explicitly shares life highlights with kin or community.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "period": { "type": "string", "maxLength": 40 },
+        "detail": { "type": "string", "maxLength": 400 },
+        "visibility": { "type": "string", "enum": ["kin", "community"], "maxLength": 16 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "numericId", "ownerUid", "title", "period", "detail", "visibility", "updatedAt"]
     }
   },
   "firestore": {
@@ -2251,6 +2313,22 @@
     "/users/{uid}/promptSkips/{promptId}": {
       "schema": { "$ref": "#/entities/PromptSkipRecord" },
       "description": "Owner-only skipped family prompt markers."
+    },
+    "/users/{uid}/traits/{traitId}": {
+      "schema": { "$ref": "#/entities/UserTraitRecord" },
+      "description": "Owner-only selected profile traits."
+    },
+    "/users/{uid}/lifeHighlights/{highlightId}": {
+      "schema": { "$ref": "#/entities/UserLifeHighlightRecord" },
+      "description": "Owner-only personal life highlights."
+    },
+    "/sharedProfiles/{uid}/traits/{traitId}": {
+      "schema": { "$ref": "#/entities/SharedProfileTraitRecord" },
+      "description": "Shared profile traits readable only when fieldVisibility.traits allows kin or community."
+    },
+    "/sharedProfiles/{uid}/lifeHighlights/{highlightId}": {
+      "schema": { "$ref": "#/entities/SharedProfileHighlightRecord" },
+      "description": "Shared profile life highlights readable only when fieldVisibility.lifeHighlights allows kin or community."
     },
     "/sharedFamilyStories/{storyId}": {
       "schema": { "$ref": "#/entities/SharedFamilyStory" },

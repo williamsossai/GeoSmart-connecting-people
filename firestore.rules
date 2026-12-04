@@ -288,6 +288,72 @@ service cloud.firestore {
         && (items.size() < 12 || isValidLifeHighlightItem(items[11]));
     }
 
+    function isValidUserTraitDoc(data, uid, traitId) {
+      return data.keys().hasAll([
+          'id', 'numericId', 'ownerUid', 'name', 'category', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'numericId', 'ownerUid', 'name', 'category', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == traitId && data.id.size() <= 64
+        && data.numericId is int && data.numericId >= 1
+        && isValidId(data.ownerUid) && data.ownerUid == uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidTraitCategory(data.category)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserLifeHighlightDoc(data, uid, highlightId) {
+      return data.keys().hasAll([
+          'id', 'numericId', 'ownerUid', 'title', 'period', 'detail', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'numericId', 'ownerUid', 'title', 'period', 'detail', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == highlightId && data.id.size() <= 64
+        && data.numericId is int && data.numericId >= 1
+        && isValidId(data.ownerUid) && data.ownerUid == uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.period is string && data.period.size() <= 40
+        && data.detail is string && data.detail.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedTraitDoc(data, uid, traitId) {
+      return data.keys().hasAll([
+          'id', 'numericId', 'ownerUid', 'name', 'category', 'visibility', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'numericId', 'ownerUid', 'name', 'category', 'visibility', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == traitId && data.id.size() <= 64
+        && data.numericId is int && data.numericId >= 1
+        && isValidId(data.ownerUid) && data.ownerUid == uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidTraitCategory(data.category)
+        && data.visibility is string && data.visibility in ['kin', 'community']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedLifeHighlightDoc(data, uid, highlightId) {
+      return data.keys().hasAll([
+          'id', 'numericId', 'ownerUid', 'title', 'period', 'detail', 'visibility', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'numericId', 'ownerUid', 'title', 'period', 'detail', 'visibility', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == highlightId && data.id.size() <= 64
+        && data.numericId is int && data.numericId >= 1
+        && isValidId(data.ownerUid) && data.ownerUid == uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.period is string && data.period.size() <= 40
+        && data.detail is string && data.detail.size() <= 400
+        && data.visibility is string && data.visibility in ['kin', 'community']
+        && data.updatedAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // Validation Blueprints (Anti-Update-Gap Helpers)
     // ---------------------------------------------------------
@@ -1775,6 +1841,58 @@ service cloud.firestore {
           && (isOwner(uid) || isAdmin())
           && exists(/databases/$(database)/documents/users/$(uid));
       }
+
+      match /traits/{traitId} {
+        allow get: if isValidId(uid) && isValidId(traitId)
+          && (isOwner(uid) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(uid));
+        allow list: if isBootstrapAdmin() || (isOwner(uid) && existing().ownerUid == request.auth.uid);
+        allow create: if isValidId(uid) && isValidId(traitId)
+          && isOwner(uid)
+          && isValidUserTraitDoc(incoming(), uid, traitId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(uid));
+        allow update: if isValidId(uid) && isValidId(traitId)
+          && isOwner(uid)
+          && isValidUserTraitDoc(incoming(), uid, traitId)
+          && incoming().id == existing().id
+          && incoming().numericId == existing().numericId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'updatedAt'])
+          && exists(/databases/$(database)/documents/users/$(uid));
+        allow delete: if isValidId(uid) && isValidId(traitId)
+          && (isOwner(uid) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(uid));
+      }
+
+      match /lifeHighlights/{highlightId} {
+        allow get: if isValidId(uid) && isValidId(highlightId)
+          && (isOwner(uid) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(uid));
+        allow list: if isBootstrapAdmin() || (isOwner(uid) && existing().ownerUid == request.auth.uid);
+        allow create: if isValidId(uid) && isValidId(highlightId)
+          && isOwner(uid)
+          && isValidUserLifeHighlightDoc(incoming(), uid, highlightId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(uid));
+        allow update: if isValidId(uid) && isValidId(highlightId)
+          && isOwner(uid)
+          && isValidUserLifeHighlightDoc(incoming(), uid, highlightId)
+          && incoming().id == existing().id
+          && incoming().numericId == existing().numericId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'period', 'detail', 'updatedAt'])
+          && exists(/databases/$(database)/documents/users/$(uid));
+        allow delete: if isValidId(uid) && isValidId(highlightId)
+          && (isOwner(uid) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(uid));
+      }
     }
 
     // ---------------------------------------------------------
@@ -1860,6 +1978,82 @@ service cloud.firestore {
           'avatarStyle', 'visibility', 'updatedAt'
         ]);
       allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
+
+      match /traits/{traitId} {
+        allow get: if isValidId(uid) && isValidId(traitId) && (
+          isOwner(uid)
+          || isAdmin()
+          || (
+            isVerifiedUser()
+            && exists(/databases/$(database)/documents/sharedProfiles/$(uid))
+            && get(/databases/$(database)/documents/sharedProfiles/$(uid)).data.visibility in ['shared', 'public']
+            && get(/databases/$(database)/documents/sharedProfiles/$(uid)).data.fieldVisibility.traits in ['kin', 'community']
+          )
+        );
+        allow list: if isBootstrapAdmin()
+          || isOwner(uid)
+          || (
+            isVerifiedUser()
+            && existing().ownerUid == uid
+            && existing().visibility in ['kin', 'community']
+            && exists(/databases/$(database)/documents/sharedProfiles/$(uid))
+            && get(/databases/$(database)/documents/sharedProfiles/$(uid)).data.visibility in ['shared', 'public']
+            && get(/databases/$(database)/documents/sharedProfiles/$(uid)).data.fieldVisibility.traits in ['kin', 'community']
+          );
+        allow create: if isValidId(uid) && isValidId(traitId)
+          && isOwner(uid)
+          && isValidSharedTraitDoc(incoming(), uid, traitId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(uid));
+        allow update: if isValidId(uid) && isValidId(traitId)
+          && isOwner(uid)
+          && isValidSharedTraitDoc(incoming(), uid, traitId)
+          && incoming().id == existing().id
+          && incoming().numericId == existing().numericId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'visibility', 'updatedAt'])
+          && exists(/databases/$(database)/documents/users/$(uid));
+        allow delete: if isValidId(uid) && isValidId(traitId) && (isOwner(uid) || isAdmin());
+      }
+
+      match /lifeHighlights/{highlightId} {
+        allow get: if isValidId(uid) && isValidId(highlightId) && (
+          isOwner(uid)
+          || isAdmin()
+          || (
+            isVerifiedUser()
+            && exists(/databases/$(database)/documents/sharedProfiles/$(uid))
+            && get(/databases/$(database)/documents/sharedProfiles/$(uid)).data.visibility in ['shared', 'public']
+            && get(/databases/$(database)/documents/sharedProfiles/$(uid)).data.fieldVisibility.lifeHighlights in ['kin', 'community']
+          )
+        );
+        allow list: if isBootstrapAdmin()
+          || isOwner(uid)
+          || (
+            isVerifiedUser()
+            && existing().ownerUid == uid
+            && existing().visibility in ['kin', 'community']
+            && exists(/databases/$(database)/documents/sharedProfiles/$(uid))
+            && get(/databases/$(database)/documents/sharedProfiles/$(uid)).data.visibility in ['shared', 'public']
+            && get(/databases/$(database)/documents/sharedProfiles/$(uid)).data.fieldVisibility.lifeHighlights in ['kin', 'community']
+          );
+        allow create: if isValidId(uid) && isValidId(highlightId)
+          && isOwner(uid)
+          && isValidSharedLifeHighlightDoc(incoming(), uid, highlightId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(uid));
+        allow update: if isValidId(uid) && isValidId(highlightId)
+          && isOwner(uid)
+          && isValidSharedLifeHighlightDoc(incoming(), uid, highlightId)
+          && incoming().id == existing().id
+          && incoming().numericId == existing().numericId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'period', 'detail', 'visibility', 'updatedAt'])
+          && exists(/databases/$(database)/documents/users/$(uid));
+        allow delete: if isValidId(uid) && isValidId(highlightId) && (isOwner(uid) || isAdmin());
+      }
     }
 
     // ---------------------------------------------------------

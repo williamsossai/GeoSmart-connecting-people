@@ -535,8 +535,8 @@ function buildUserAccountSanitizationPatch(
           isAllowedTraitCategory(item.category) &&
           Object.keys(item).every((k) => k === 'id' || k === 'name' || k === 'category'),
       );
-    if (!allValidTraits) {
-      patch.traits = normalizeUserTraitsList(traitItems);
+    if (!allValidTraits || (Array.isArray(traitItems) && traitItems.length === 0)) {
+      patch.traits = deleteField();
     }
   }
 
@@ -560,8 +560,8 @@ function buildUserAccountSanitizationPatch(
           item.detail.length <= 400 &&
           Object.keys(item).every((k) => k === 'id' || k === 'title' || k === 'period' || k === 'detail'),
       );
-    if (!allValidHighlights) {
-      patch.lifeHighlights = normalizeLifeHighlightsList(items);
+    if (!allValidHighlights || (Array.isArray(items) && items.length === 0)) {
+      patch.lifeHighlights = deleteField();
     }
   }
 
@@ -1541,6 +1541,373 @@ async function getSharedProfileDocFresh(uid: string): Promise<DocumentSnapshot |
   }
 }
 
+interface UserTraitDoc {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  name: string;
+  category: TraitCategory;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+interface UserLifeHighlightDoc {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  title: string;
+  period: string;
+  detail: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+interface SharedProfileTraitDoc {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  name: string;
+  category: TraitCategory;
+  visibility: 'kin' | 'community';
+  updatedAt: unknown;
+}
+
+interface SharedProfileHighlightDoc {
+  id: string;
+  numericId: number;
+  ownerUid: string;
+  title: string;
+  period: string;
+  detail: string;
+  visibility: 'kin' | 'community';
+  updatedAt: unknown;
+}
+
+function mergeTraitsFromSubcollectionAndLegacy(
+  subcollectionDocs: UserTraitDoc[],
+  legacyTraits: unknown,
+): UserTraitSelection[] {
+  if (subcollectionDocs.length > 0) {
+    return normalizeUserTraitsList(subcollectionDocs).sort((a, b) => a.name.localeCompare(b.name));
+  }
+  return normalizeUserTraitsList(legacyTraits);
+}
+
+function mergeHighlightsFromSubcollectionAndLegacy(
+  subcollectionDocs: UserLifeHighlightDoc[],
+  legacyHighlights: unknown,
+): LifeHighlightItem[] {
+  if (subcollectionDocs.length > 0) {
+    const sorted = [...subcollectionDocs].sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt));
+    return normalizeLifeHighlightsList(sorted);
+  }
+  return normalizeLifeHighlightsList(legacyHighlights);
+}
+
+async function syncUserTraitsSubcollectionFs(
+  uid: string,
+  nextTraits: UserTraitSelection[] | null | undefined,
+): Promise<UserTraitSelection[]> {
+  const cleanTraits = normalizeUserTraitsList(nextTraits);
+  const path = `users/${uid}/traits`;
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, 'users', uid, 'traits'), where('ownerUid', '==', uid)),
+    );
+    const desiredById = new Map(cleanTraits.map((item) => [item.id, item]));
+    const existingById = new Map<string, (typeof existingSnap.docs)[number]>();
+
+    const batch = writeBatch(db);
+    let opCount = 0;
+
+    for (const d of existingSnap.docs) {
+      existingById.set(d.id, d);
+      if (!desiredById.has(d.id)) {
+        batch.delete(d.ref);
+        opCount += 1;
+      }
+    }
+
+    for (const item of cleanTraits) {
+      const existingDoc = existingById.get(item.id);
+      const raw = existingDoc?.data() as Partial<UserTraitDoc> | undefined;
+      const canUpdateInPlace =
+        Boolean(existingDoc) &&
+        raw?.id === item.id &&
+        raw?.ownerUid === uid &&
+        typeof raw?.numericId === 'number' &&
+        Number.isSafeInteger(raw.numericId) &&
+        raw.numericId >= 1 &&
+        isFirestoreTimestampLike(raw.createdAt);
+
+      if (canUpdateInPlace && existingDoc) {
+        if (raw?.name !== item.name || raw?.category !== item.category) {
+          batch.update(existingDoc.ref, {
+            name: item.name,
+            category: item.category,
+            updatedAt: serverTimestamp(),
+          });
+          opCount += 1;
+        }
+      } else {
+        batch.set(doc(db, 'users', uid, 'traits', item.id), {
+          id: item.id,
+          numericId: toNumericId(item.id),
+          ownerUid: uid,
+          name: item.name,
+          category: item.category,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        opCount += 1;
+      }
+    }
+
+    if (opCount > 0) {
+      await batch.commit();
+    }
+    return cleanTraits;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+async function syncUserLifeHighlightsSubcollectionFs(
+  uid: string,
+  nextHighlights: LifeHighlightItem[] | null | undefined,
+): Promise<LifeHighlightItem[]> {
+  const cleanHighlights = normalizeLifeHighlightsList(nextHighlights);
+  const path = `users/${uid}/lifeHighlights`;
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, 'users', uid, 'lifeHighlights'), where('ownerUid', '==', uid)),
+    );
+    const desiredById = new Map(cleanHighlights.map((item) => [item.id, item]));
+    const existingById = new Map<string, (typeof existingSnap.docs)[number]>();
+
+    const batch = writeBatch(db);
+    let opCount = 0;
+
+    for (const d of existingSnap.docs) {
+      existingById.set(d.id, d);
+      if (!desiredById.has(d.id)) {
+        batch.delete(d.ref);
+        opCount += 1;
+      }
+    }
+
+    for (const item of cleanHighlights) {
+      const existingDoc = existingById.get(item.id);
+      const raw = existingDoc?.data() as Partial<UserLifeHighlightDoc> | undefined;
+      const canUpdateInPlace =
+        Boolean(existingDoc) &&
+        raw?.id === item.id &&
+        raw?.ownerUid === uid &&
+        typeof raw?.numericId === 'number' &&
+        Number.isSafeInteger(raw.numericId) &&
+        raw.numericId >= 1 &&
+        isFirestoreTimestampLike(raw.createdAt);
+
+      if (canUpdateInPlace && existingDoc) {
+        if (
+          raw?.title !== item.title ||
+          raw?.period !== item.period ||
+          raw?.detail !== item.detail
+        ) {
+          batch.update(existingDoc.ref, {
+            title: item.title,
+            period: item.period,
+            detail: item.detail,
+            updatedAt: serverTimestamp(),
+          });
+          opCount += 1;
+        }
+      } else {
+        batch.set(doc(db, 'users', uid, 'lifeHighlights', item.id), {
+          id: item.id,
+          numericId: toNumericId(item.id),
+          ownerUid: uid,
+          title: item.title,
+          period: item.period,
+          detail: item.detail,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        opCount += 1;
+      }
+    }
+
+    if (opCount > 0) {
+      await batch.commit();
+    }
+    return cleanHighlights;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+async function syncSharedProfileTraitsSubcollectionFs(
+  uid: string,
+  traits: UserTraitSelection[],
+  fieldVis: FieldVisibilityLevel,
+): Promise<void> {
+  const path = `sharedProfiles/${uid}/traits`;
+  const shouldShare = fieldVis === 'kin' || fieldVis === 'community';
+  const desiredTraits = shouldShare ? normalizeUserTraitsList(traits) : [];
+  try {
+    const existingSnap = await getDocs(collection(db, 'sharedProfiles', uid, 'traits'));
+    const desiredById = new Map(desiredTraits.map((item) => [item.id, item]));
+    const existingById = new Map<string, (typeof existingSnap.docs)[number]>();
+
+    const batch = writeBatch(db);
+    let opCount = 0;
+
+    for (const d of existingSnap.docs) {
+      existingById.set(d.id, d);
+      if (!desiredById.has(d.id)) {
+        batch.delete(d.ref);
+        opCount += 1;
+      }
+    }
+
+    if (shouldShare) {
+      const vis: 'kin' | 'community' = fieldVis;
+      for (const item of desiredTraits) {
+        const existingDoc = existingById.get(item.id);
+        const raw = existingDoc?.data() as Partial<SharedProfileTraitDoc> | undefined;
+        const canUpdate =
+          Boolean(existingDoc) &&
+          raw?.id === item.id &&
+          raw?.ownerUid === uid &&
+          typeof raw?.numericId === 'number' &&
+          Number.isSafeInteger(raw.numericId) &&
+          raw.numericId >= 1;
+
+        if (canUpdate && existingDoc) {
+          if (raw?.name !== item.name || raw?.category !== item.category || raw?.visibility !== vis) {
+            batch.update(existingDoc.ref, {
+              name: item.name,
+              category: item.category,
+              visibility: vis,
+              updatedAt: serverTimestamp(),
+            });
+            opCount += 1;
+          }
+        } else {
+          batch.set(doc(db, 'sharedProfiles', uid, 'traits', item.id), {
+            id: item.id,
+            numericId: toNumericId(item.id),
+            ownerUid: uid,
+            name: item.name,
+            category: item.category,
+            visibility: vis,
+            updatedAt: serverTimestamp(),
+          });
+          opCount += 1;
+        }
+      }
+    }
+
+    if (opCount > 0) {
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+async function syncSharedProfileHighlightsSubcollectionFs(
+  uid: string,
+  highlights: LifeHighlightItem[],
+  fieldVis: FieldVisibilityLevel,
+): Promise<void> {
+  const path = `sharedProfiles/${uid}/lifeHighlights`;
+  const shouldShare = fieldVis === 'kin' || fieldVis === 'community';
+  const desiredItems = shouldShare ? normalizeLifeHighlightsList(highlights) : [];
+  try {
+    const existingSnap = await getDocs(collection(db, 'sharedProfiles', uid, 'lifeHighlights'));
+    const desiredById = new Map(desiredItems.map((item) => [item.id, item]));
+    const existingById = new Map<string, (typeof existingSnap.docs)[number]>();
+
+    const batch = writeBatch(db);
+    let opCount = 0;
+
+    for (const d of existingSnap.docs) {
+      existingById.set(d.id, d);
+      if (!desiredById.has(d.id)) {
+        batch.delete(d.ref);
+        opCount += 1;
+      }
+    }
+
+    if (shouldShare) {
+      const vis: 'kin' | 'community' = fieldVis;
+      for (const item of desiredItems) {
+        const existingDoc = existingById.get(item.id);
+        const raw = existingDoc?.data() as Partial<SharedProfileHighlightDoc> | undefined;
+        const canUpdate =
+          Boolean(existingDoc) &&
+          raw?.id === item.id &&
+          raw?.ownerUid === uid &&
+          typeof raw?.numericId === 'number' &&
+          Number.isSafeInteger(raw.numericId) &&
+          raw.numericId >= 1;
+
+        if (canUpdate && existingDoc) {
+          if (
+            raw?.title !== item.title ||
+            raw?.period !== item.period ||
+            raw?.detail !== item.detail ||
+            raw?.visibility !== vis
+          ) {
+            batch.update(existingDoc.ref, {
+              title: item.title,
+              period: item.period,
+              detail: item.detail,
+              visibility: vis,
+              updatedAt: serverTimestamp(),
+            });
+            opCount += 1;
+          }
+        } else {
+          batch.set(doc(db, 'sharedProfiles', uid, 'lifeHighlights', item.id), {
+            id: item.id,
+            numericId: toNumericId(item.id),
+            ownerUid: uid,
+            title: item.title,
+            period: item.period,
+            detail: item.detail,
+            visibility: vis,
+            updatedAt: serverTimestamp(),
+          });
+          opCount += 1;
+        }
+      }
+    }
+
+    if (opCount > 0) {
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+async function clearSharedProfileSubcollectionsFs(uid: string): Promise<void> {
+  for (const sub of ['traits', 'lifeHighlights'] as const) {
+    try {
+      const snap = await getDocs(collection(db, 'sharedProfiles', uid, sub));
+      if (!snap.empty) {
+        const batch = writeBatch(db);
+        for (const d of snap.docs) batch.delete(d.ref);
+        await batch.commit();
+      }
+    } catch {
+      // Ignore if parent sharedProfile or subcollection does not exist
+    }
+  }
+}
+
 async function syncSharedProfileFs(uid: string): Promise<void> {
   const userPath = `users/${uid}`;
   const sharedPath = `sharedProfiles/${uid}`;
@@ -1556,12 +1923,24 @@ async function syncSharedProfileFs(uid: string): Promise<void> {
   const derivedVisibility = deriveProfileVisibilityFromFields(fv);
   const hasAnySharedField = PROFILE_FIELD_KEYS.some((key) => fv[key] !== 'private');
 
-  const places = await listOwnerSubcollection<PlaceDoc>(uid, 'places').catch(() => [] as PlaceDoc[]);
+  const [places, traitDocs, highlightDocs] = await Promise.all([
+    listOwnerSubcollection<PlaceDoc>(uid, 'places').catch(() => [] as PlaceDoc[]),
+    listOwnerSubcollection<UserTraitDoc>(uid, 'traits').catch(() => [] as UserTraitDoc[]),
+    listOwnerSubcollection<UserLifeHighlightDoc>(uid, 'lifeHighlights').catch(
+      () => [] as UserLifeHighlightDoc[],
+    ),
+  ]);
   const sharedPlaces = places.filter((p) => p.visibility === 'shared' || p.visibility === 'public');
+  const effectiveTraits = mergeTraitsFromSubcollectionAndLegacy(traitDocs, user.traits);
+  const effectiveHighlights = mergeHighlightsFromSubcollectionAndLegacy(
+    highlightDocs,
+    user.lifeHighlights,
+  );
 
   // If every profile field is private AND legacy visibility is private,
-  // delete sharedProfiles/{uid} so nothing is exposed outside the owner account.
+  // delete sharedProfiles/{uid} and its subcollections so nothing is exposed outside the owner account.
   if (!hasAnySharedField && user.visibility === 'private') {
+    await clearSharedProfileSubcollectionsFs(uid);
     try {
       const existingShared = await getSharedProfileDocFresh(uid);
       if (existingShared && existingShared.exists()) {
@@ -1604,8 +1983,6 @@ async function syncSharedProfileFs(uid: string): Promise<void> {
     occupation: fv.occupation !== 'private' ? clamp(user.occupation, 120) : '',
     currentCity: fv.currentCity !== 'private' ? cityVal : '',
     languages: fv.languages !== 'private' ? normalizeLanguagesList(user.languages) : [],
-    traits: fv.traits !== 'private' ? normalizeUserTraitsList(user.traits) : [],
-    lifeHighlights: fv.lifeHighlights !== 'private' ? normalizeLifeHighlightsList(user.lifeHighlights) : [],
     birthDate: fv.birthDate !== 'private' ? normalizeIsoDateYmd(user.birthDate) : '',
     anniversaryDate: fv.anniversaryDate !== 'private' ? normalizeIsoDateYmd(user.anniversaryDate) : '',
     fieldVisibility: fv,
@@ -1665,6 +2042,11 @@ async function syncSharedProfileFs(uid: string): Promise<void> {
       handleFirestoreError(new Error(`${baseMsg} [${diag}]`), OperationType.WRITE, sharedPath);
     }
   }
+
+  await Promise.all([
+    syncSharedProfileTraitsSubcollectionFs(uid, effectiveTraits, fv.traits),
+    syncSharedProfileHighlightsSubcollectionFs(uid, effectiveHighlights, fv.lifeHighlights),
+  ]);
 }
 
 export async function ensureUserDocumentFs(fbUser: User): Promise<UserAccountDoc> {
@@ -1771,8 +2153,6 @@ export async function ensureUserDocumentFs(fbUser: User): Promise<UserAccountDoc
     occupation: '',
     currentCity: '',
     languages: [] as string[],
-    traits: [] as UserTraitSelection[],
-    lifeHighlights: [] as LifeHighlightItem[],
     fieldVisibility: { ...DEFAULT_PROFILE_FIELD_VISIBILITY },
     currentResidenceSummary: '',
     originSummary: '',
@@ -1825,11 +2205,15 @@ export async function getUserOverviewFs(uid: string): Promise<GeoSmartOverview> 
     userData = userSnap.data() as UserAccountDoc;
   }
 
-  const [places, communities, familyMembers, activityEvents] = await Promise.all([
+  const [places, communities, familyMembers, activityEvents, traitDocs, highlightDocs] = await Promise.all([
     listOwnerSubcollection<PlaceDoc>(uid, 'places'),
     listOwnerSubcollection<CommunityDoc>(uid, 'communities'),
     listOwnerSubcollection<FamilyMemberDoc>(uid, 'familyMembers'),
     listOwnerSubcollection<ActivityEventDoc>(uid, 'activityEvents'),
+    listOwnerSubcollection<UserTraitDoc>(uid, 'traits').catch(() => [] as UserTraitDoc[]),
+    listOwnerSubcollection<UserLifeHighlightDoc>(uid, 'lifeHighlights').catch(
+      () => [] as UserLifeHighlightDoc[],
+    ),
   ]);
 
   const sortedEvents = [...activityEvents].sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt));
@@ -1890,8 +2274,11 @@ export async function getUserOverviewFs(uid: string): Promise<GeoSmartOverview> 
       occupation: userData.occupation || null,
       currentCity: userData.currentCity || userData.currentResidenceSummary || null,
       languages: normalizeLanguagesList(userData.languages),
-      traits: normalizeUserTraitsList(userData.traits),
-      lifeHighlights: normalizeLifeHighlightsList(userData.lifeHighlights),
+      traits: mergeTraitsFromSubcollectionAndLegacy(traitDocs, userData.traits),
+      lifeHighlights: mergeHighlightsFromSubcollectionAndLegacy(
+        highlightDocs,
+        userData.lifeHighlights,
+      ),
       birthDate: normalizeIsoDateYmd(userData.birthDate) || null,
       anniversaryDate: normalizeIsoDateYmd(userData.anniversaryDate) || null,
       fieldVisibility: normalizeFieldVisibility(userData.fieldVisibility, userData.visibility),
@@ -2022,17 +2409,11 @@ export async function updateUserProfileFs(
         payload.languages = cleanLangs;
       }
     }
-    if (data.traits !== undefined) {
-      const cleanTraits = normalizeUserTraitsList(data.traits);
-      if (cleanTraits.length > 0 || 'traits' in rawDoc) {
-        payload.traits = cleanTraits;
-      }
+    if (data.traits !== undefined && 'traits' in rawDoc) {
+      payload.traits = deleteField();
     }
-    if (data.lifeHighlights !== undefined) {
-      const cleanHighlights = normalizeLifeHighlightsList(data.lifeHighlights);
-      if (cleanHighlights.length > 0 || 'lifeHighlights' in rawDoc) {
-        payload.lifeHighlights = cleanHighlights;
-      }
+    if (data.lifeHighlights !== undefined && 'lifeHighlights' in rawDoc) {
+      payload.lifeHighlights = deleteField();
     }
     if (data.birthDate !== undefined) {
       const cleanBirthDate = normalizeIsoDateYmd(data.birthDate);
@@ -2099,18 +2480,29 @@ export async function updateUserProfileFs(
     throw new Error('Please enter a valid anniversary date (YYYY-MM-DD).');
   }
 
+  if (data.traits !== undefined) {
+    await syncUserTraitsSubcollectionFs(uid, data.traits);
+  }
+  if (data.lifeHighlights !== undefined) {
+    await syncUserLifeHighlightsSubcollectionFs(uid, data.lifeHighlights);
+  }
+
   const existingPlacesForHomeCheck = await listOwnerSubcollection<PlaceDoc>(uid, 'places').catch(
     () => [] as PlaceDoc[],
   );
   const hadHomePlace = userHasHomePlaceSet(existingPlacesForHomeCheck, current);
 
-  const updates = await updateUsersDocWithHealingFs(
-    uid,
-    'updateUserProfileFs',
-    buildProfileUpdates,
-    rawCurrent,
-    sanitizationPatch,
-  );
+  const previewPayload = buildProfileUpdates(rawCurrent, sanitizationPatch);
+  const hasRootUserUpdates = Object.keys(previewPayload).some((k) => k !== 'updatedAt');
+  const updates = hasRootUserUpdates
+    ? await updateUsersDocWithHealingFs(
+        uid,
+        'updateUserProfileFs',
+        buildProfileUpdates,
+        rawCurrent,
+        sanitizationPatch,
+      )
+    : ({} as Record<string, unknown>);
 
   const hasHomePlace = userHasHomePlaceSet(existingPlacesForHomeCheck, {
     originSummary: String(('originSummary' in updates ? updates.originSummary : current.originSummary) || ''),
@@ -2778,6 +3170,47 @@ export async function getUserFamilyFs(uid: string): Promise<FamilyMemberWithPers
       : !m.isLiving;
     const canSeeCity = Boolean(sharedProfile && spFv && spFv.currentCity !== 'private');
 
+    const canSeeSharedTraits = Boolean(sharedProfile && spFv && spFv.traits !== 'private');
+    const canSeeSharedHighlights = Boolean(
+      sharedProfile && spFv && spFv.lifeHighlights !== 'private',
+    );
+    let sharedTraits: UserTraitSelection[] = [];
+    let sharedHighlights: LifeHighlightItem[] = [];
+    if (m.linkedUid && m.linkedUid !== uid && sharedProfile && (canSeeSharedTraits || canSeeSharedHighlights)) {
+      const [traitDocs, highlightDocs] = await Promise.all([
+        canSeeSharedTraits
+          ? getDocs(
+              query(
+                collection(db, 'sharedProfiles', m.linkedUid, 'traits'),
+                where('visibility', 'in', ['kin', 'community']),
+              ),
+            )
+              .then((snap) => snap.docs.map((d) => d.data() as SharedProfileTraitDoc))
+              .catch(() => [] as SharedProfileTraitDoc[])
+          : Promise.resolve([] as SharedProfileTraitDoc[]),
+        canSeeSharedHighlights
+          ? getDocs(
+              query(
+                collection(db, 'sharedProfiles', m.linkedUid, 'lifeHighlights'),
+                where('visibility', 'in', ['kin', 'community']),
+              ),
+            )
+              .then((snap) => snap.docs.map((d) => d.data() as SharedProfileHighlightDoc))
+              .catch(() => [] as SharedProfileHighlightDoc[])
+          : Promise.resolve([] as SharedProfileHighlightDoc[]),
+      ]);
+      sharedTraits = canSeeSharedTraits
+        ? traitDocs.length > 0
+          ? normalizeUserTraitsList(traitDocs).sort((a, b) => a.name.localeCompare(b.name))
+          : normalizeUserTraitsList(sharedProfile.traits)
+        : [];
+      sharedHighlights = canSeeSharedHighlights
+        ? highlightDocs.length > 0
+          ? normalizeLifeHighlightsList(highlightDocs)
+          : normalizeLifeHighlightsList(sharedProfile.lifeHighlights)
+        : [];
+    }
+
     results.push({
       relationshipId: m.numericId,
       personId: m.numericId,
@@ -2807,14 +3240,8 @@ export async function getUserFamilyFs(uid: string): Promise<FamilyMemberWithPers
         sharedProfile && spFv && spFv.languages !== 'private'
           ? normalizeLanguagesList(sharedProfile.languages)
           : [],
-      traits:
-        sharedProfile && spFv && spFv.traits !== 'private'
-          ? normalizeUserTraitsList(sharedProfile.traits)
-          : [],
-      lifeHighlights:
-        sharedProfile && spFv && spFv.lifeHighlights !== 'private'
-          ? normalizeLifeHighlightsList(sharedProfile.lifeHighlights)
-          : [],
+      traits: sharedTraits,
+      lifeHighlights: sharedHighlights,
       fieldVisibility: spFv || undefined,
       gender: effectiveGender,
       isLiving: m.isLiving,
@@ -6925,6 +7352,8 @@ export async function deleteUserAccountFs(uid: string): Promise<void> {
     'blockedRelatives',
     'consentRecords',
     'promptSkips',
+    'traits',
+    'lifeHighlights',
   ] as const;
   const docRefs: Array<ReturnType<typeof doc>> = [];
 
@@ -6950,6 +7379,8 @@ export async function deleteUserAccountFs(uid: string): Promise<void> {
       handleFirestoreError(error, OperationType.DELETE, `users/${uid}/*`);
     }
   }
+
+  await clearSharedProfileSubcollectionsFs(uid);
 
   const [placesBeforeDelete, userSnapBeforeDelete] = await Promise.all([
     listOwnerSubcollection<PlaceDoc>(uid, 'places').catch(() => [] as PlaceDoc[]),
@@ -8464,7 +8895,10 @@ export async function reviewKinProfileSuggestionFs(
       if (!isAllowedTraitCategory(sug.trait.category)) {
         throw new Error('Only allowed trait categories can be added.');
       }
-      const existingTraits = normalizeUserTraitsList(account.traits);
+      const traitDocs = await listOwnerSubcollection<UserTraitDoc>(ownerUid, 'traits').catch(
+        () => [] as UserTraitDoc[],
+      );
+      const existingTraits = mergeTraitsFromSubcollectionAndLegacy(traitDocs, account.traits);
       const alreadyHas = existingTraits.some(
         (t) => t.id === sug.trait!.id || t.name.toLowerCase() === sug.trait!.name.toLowerCase(),
       );
@@ -8475,7 +8909,14 @@ export async function reviewKinProfileSuggestionFs(
       await updateUserProfileFs(ownerUid, { traits: nextTraits });
     } else if (sug.kind === 'fact' && sug.factField) {
       if (sug.factField === 'lifeHighlight' && sug.factHighlight) {
-        const existingHighlights = normalizeLifeHighlightsList(account.lifeHighlights);
+        const highlightDocs = await listOwnerSubcollection<UserLifeHighlightDoc>(
+          ownerUid,
+          'lifeHighlights',
+        ).catch(() => [] as UserLifeHighlightDoc[]);
+        const existingHighlights = mergeHighlightsFromSubcollectionAndLegacy(
+          highlightDocs,
+          account.lifeHighlights,
+        );
         const alreadyHas = existingHighlights.some(
           (h) => h.title.toLowerCase() === sug.factHighlight!.title.toLowerCase(),
         );

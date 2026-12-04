@@ -190,6 +190,36 @@ export const TRAIT_CATALOG_ADVERSARIAL_PAYLOADS: DirtyDozenCase[] = [
     },
     expectedOutcome: 'PERMISSION_DENIED',
   },
+  {
+    id: 104,
+    name: 'Forbidden Trait Category - Faith Rejected in User Traits Subcollection',
+    targetPath: 'users/user_a/traits/bad_trait',
+    operation: 'create',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      id: 'bad_trait',
+      numericId: 502,
+      ownerUid: 'user_a',
+      name: 'Faith Practice',
+      category: 'faith',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 105,
+    name: 'Cross-User OwnerUid Spoof Rejected on User Traits Subcollection',
+    targetPath: 'users/user_a/traits/trait_1',
+    operation: 'create',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      id: 'trait_1',
+      numericId: 503,
+      ownerUid: 'victim_uid',
+      name: 'Singing',
+      category: 'talent',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
 ];
 
 export const KIN_SUGGESTION_ADVERSARIAL_PAYLOADS: DirtyDozenCase[] = [
