@@ -17,9 +17,13 @@ import type { PlaceConnectionType, PlaceWithConnection, VisibilitySetting } from
 import {
   addPlaceConnectionFs,
   getUserPlacesFs,
+  isEligiblePrimaryHomePlace,
   removePlaceConnectionFs,
+  resolvePrimaryHomePlace,
+  setPrimaryHomePlaceFs,
   updatePlaceConnectionFs,
 } from '../lib/firestore-repo.ts';
+import { formatHomePlaceSummary } from '../lib/community-search.ts';
 import {
   clearFormDraft,
   enqueueOfflineMutation,
@@ -52,9 +56,10 @@ const PLACE_DRAFT_KEY = 'add-place';
 const locationSelectClass = 'w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#05224C] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500';
 
 export const PlaceView: React.FC = () => {
-  const { currentUser, refreshOverview } = useAuth();
+  const { currentUser, userOverview, refreshOverview } = useAuth();
   const { t } = useTranslation();
   const [places, setPlaces] = useState<PlaceWithConnection[]>([]);
+  const [settingPrimaryId, setSettingPrimaryId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingPlace, setEditingPlace] = useState<PlaceWithConnection | null>(null);
@@ -418,6 +423,28 @@ export const PlaceView: React.FC = () => {
     setDisconnectTarget({ id: connectionId, name: placeName });
   };
 
+  const handleSetPrimaryHomePlace = async (place: PlaceWithConnection) => {
+    if (!currentUser?.uid || !place.docId || !isEligiblePrimaryHomePlace(place)) return;
+    setSettingPrimaryId(place.docId);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      await setPrimaryHomePlaceFs(currentUser.uid, place.docId);
+      await refreshOverview();
+      setSuccessMsg(`"${place.name}" is now your primary home place.`);
+      setTimeout(() => setSuccessMsg(null), 4000);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not update your primary home place.');
+    } finally {
+      setSettingPrimaryId(null);
+    }
+  };
+
+  const primaryHomePlace = resolvePrimaryHomePlace(
+    places,
+    userOverview?.user?.primaryHomePlaceId || null,
+  );
+
   const openAddPlace = () => {
     setEditingPlace(null);
     resetPlaceFields();
@@ -528,6 +555,28 @@ export const PlaceView: React.FC = () => {
         </div>
       )}
 
+      {/* Primary Home Place Summary */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 shrink-0">
+            <Landmark className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+              Primary Home Place
+            </p>
+            <p className="text-sm font-semibold text-slate-900 mt-0.5">
+              {primaryHomePlace
+                ? formatHomePlaceSummary(primaryHomePlace)
+                : 'No primary home place set yet'}
+            </p>
+            <p className="text-xs text-slate-500 mt-0.5">
+              One primary home place per person is used to match you with your home community. Residence places stay separate.
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Main Content */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-6 sm:space-y-8">
         <div>
@@ -571,7 +620,15 @@ export const PlaceView: React.FC = () => {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {livingPlaces.map((p) => (
-                    <PlaceCard key={p.connectionId} place={p} onEdit={openEditPlace} onRemove={handleRemove} />
+                    <PlaceCard
+                      key={p.connectionId}
+                      place={p}
+                      isPrimaryHome={Boolean(primaryHomePlace && ((primaryHomePlace.docId && primaryHomePlace.docId === p.docId) || primaryHomePlace.connectionId === p.connectionId))}
+                      settingPrimary={Boolean(p.docId && settingPrimaryId === p.docId)}
+                      onSetPrimaryHome={handleSetPrimaryHomePlace}
+                      onEdit={openEditPlace}
+                      onRemove={handleRemove}
+                    />
                   ))}
                 </div>
               )}
@@ -590,7 +647,15 @@ export const PlaceView: React.FC = () => {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {originPlaces.map((p) => (
-                    <PlaceCard key={p.connectionId} place={p} onEdit={openEditPlace} onRemove={handleRemove} />
+                    <PlaceCard
+                      key={p.connectionId}
+                      place={p}
+                      isPrimaryHome={Boolean(primaryHomePlace && ((primaryHomePlace.docId && primaryHomePlace.docId === p.docId) || primaryHomePlace.connectionId === p.connectionId))}
+                      settingPrimary={Boolean(p.docId && settingPrimaryId === p.docId)}
+                      onSetPrimaryHome={handleSetPrimaryHomePlace}
+                      onEdit={openEditPlace}
+                      onRemove={handleRemove}
+                    />
                   ))}
                 </div>
               )}
@@ -609,7 +674,15 @@ export const PlaceView: React.FC = () => {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {ancestralPlaces.map((p) => (
-                    <PlaceCard key={p.connectionId} place={p} onEdit={openEditPlace} onRemove={handleRemove} />
+                    <PlaceCard
+                      key={p.connectionId}
+                      place={p}
+                      isPrimaryHome={Boolean(primaryHomePlace && ((primaryHomePlace.docId && primaryHomePlace.docId === p.docId) || primaryHomePlace.connectionId === p.connectionId))}
+                      settingPrimary={Boolean(p.docId && settingPrimaryId === p.docId)}
+                      onSetPrimaryHome={handleSetPrimaryHomePlace}
+                      onEdit={openEditPlace}
+                      onRemove={handleRemove}
+                    />
                   ))}
                 </div>
               )}
@@ -626,7 +699,15 @@ export const PlaceView: React.FC = () => {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {otherPlaces.map((p) => (
-                    <PlaceCard key={p.connectionId} place={p} onEdit={openEditPlace} onRemove={handleRemove} />
+                    <PlaceCard
+                      key={p.connectionId}
+                      place={p}
+                      isPrimaryHome={Boolean(primaryHomePlace && ((primaryHomePlace.docId && primaryHomePlace.docId === p.docId) || primaryHomePlace.connectionId === p.connectionId))}
+                      settingPrimary={Boolean(p.docId && settingPrimaryId === p.docId)}
+                      onSetPrimaryHome={handleSetPrimaryHomePlace}
+                      onEdit={openEditPlace}
+                      onRemove={handleRemove}
+                    />
                   ))}
                 </div>
               </div>
@@ -1004,14 +1085,18 @@ export const PlaceView: React.FC = () => {
 
 const PlaceCard: React.FC<{
   place: PlaceWithConnection;
+  isPrimaryHome: boolean;
+  settingPrimary: boolean;
+  onSetPrimaryHome: (place: PlaceWithConnection) => void;
   onEdit: (place: PlaceWithConnection) => void;
   onRemove: (id: number, name: string) => void;
-}> = ({ place, onEdit, onRemove }) => {
+}> = ({ place, isPrimaryHome, settingPrimary, onSetPrimaryHome, onEdit, onRemove }) => {
   const pName = place.name || (place as any).place?.name || 'Place';
   const townCity = place.townCity || (place as any).place?.townCity;
   const stateRegion = place.stateRegion || (place as any).place?.stateRegion;
   const country = place.country || (place as any).place?.country;
   const districtLga = place.districtLga || (place as any).place?.districtLga;
+  const eligible = isEligiblePrimaryHomePlace(place);
 
   const formattedSubtitle = [
     townCity || pName,
@@ -1028,7 +1113,14 @@ const PlaceCard: React.FC<{
           <MapPin className="w-4 h-4 text-sky-700" />
         </div>
         <div className="min-w-0">
-          <h4 className="text-sm font-bold text-slate-900">{pName}</h4>
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-sm font-bold text-slate-900">{pName}</h4>
+            {isPrimaryHome && (
+              <span className="text-[11px] font-semibold text-emerald-700">
+                Primary home place
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-500">{formattedSubtitle}</p>
           {districtLga && (
             <p className="text-[11px] text-slate-400 mt-0.5">
@@ -1044,6 +1136,18 @@ const PlaceCard: React.FC<{
             <span className="inline-block mt-1.5 px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">
               {place.humanLabel}
             </span>
+          )}
+          {eligible && !isPrimaryHome && place.docId && (
+            <div className="mt-2">
+              <button
+                type="button"
+                disabled={settingPrimary}
+                onClick={() => onSetPrimaryHome(place)}
+                className="min-h-10 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-[#05224C] transition disabled:opacity-50"
+              >
+                {settingPrimary ? 'Updating…' : 'Set as primary home place'}
+              </button>
+            </div>
           )}
         </div>
       </div>

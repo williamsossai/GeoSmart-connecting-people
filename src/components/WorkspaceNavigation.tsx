@@ -32,19 +32,46 @@ const sectionLabelKeys: Record<WorkspaceSection, TranslationKey> = {
   place: 'section.place',
 };
 
-const sectionTabs: Record<
-  WorkspaceSection,
-  Array<{ id: FamilySubView; labelKey: TranslationKey; shortLabelKey: TranslationKey; hintKey: TranslationKey }>
-> = {
+interface SectionTabItem {
+  id: FamilySubView;
+  matchViews?: FamilySubView[];
+  labelKey: TranslationKey;
+  shortLabelKey: TranslationKey;
+  hintKey: TranslationKey;
+}
+
+const sectionTabs: Record<WorkspaceSection, SectionTabItem[]> = {
   overview: [{ id: 'overview', labelKey: 'subnav.summary', shortLabelKey: 'subnav.summary', hintKey: 'subnav.summaryHint' }],
   profile: [{ id: 'overview', labelKey: 'subnav.profileDetails', shortLabelKey: 'section.profile', hintKey: 'subnav.profileDetailsHint' }],
   family: [
-    { id: 'overview', labelKey: 'subnav.familyOverview', shortLabelKey: 'subnav.familyOverviewShort', hintKey: 'subnav.familyOverviewHint' },
-    { id: 'tree', labelKey: 'subnav.familyTree', shortLabelKey: 'subnav.familyTreeShort', hintKey: 'subnav.familyTreeHint' },
-    { id: 'groups', labelKey: 'subnav.groups', shortLabelKey: 'subnav.groupsShort', hintKey: 'subnav.groupsHint' },
-    { id: 'invitations', labelKey: 'subnav.invitations', shortLabelKey: 'subnav.invitationsShort', hintKey: 'subnav.invitationsHint' },
-    { id: 'stories', labelKey: 'subnav.stories', shortLabelKey: 'subnav.storiesShort', hintKey: 'subnav.storiesHint' },
-    { id: 'events', labelKey: 'subnav.familyEvents', shortLabelKey: 'subnav.familyEventsShort', hintKey: 'subnav.familyEventsHint' },
+    {
+      id: 'overview',
+      matchViews: ['overview', 'tree', 'invitations'],
+      labelKey: 'subnav.familyPeople',
+      shortLabelKey: 'subnav.familyPeopleShort',
+      hintKey: 'subnav.familyPeopleHint',
+    },
+    {
+      id: 'wall',
+      matchViews: ['wall'],
+      labelKey: 'subnav.familyWall',
+      shortLabelKey: 'subnav.familyWallShort',
+      hintKey: 'subnav.familyWallHint',
+    },
+    {
+      id: 'stories',
+      matchViews: ['stories'],
+      labelKey: 'subnav.stories',
+      shortLabelKey: 'subnav.storiesShort',
+      hintKey: 'subnav.storiesHint',
+    },
+    {
+      id: 'groups',
+      matchViews: ['groups', 'events'],
+      labelKey: 'subnav.familyGather',
+      shortLabelKey: 'subnav.familyGatherShort',
+      hintKey: 'subnav.familyGatherHint',
+    },
   ],
   community: [{ id: 'overview', labelKey: 'subnav.communities', shortLabelKey: 'subnav.communities', hintKey: 'subnav.communitiesHint' }],
   place: [{ id: 'overview', labelKey: 'subnav.places', shortLabelKey: 'subnav.places', hintKey: 'subnav.placesHint' }],
@@ -62,11 +89,13 @@ const followLink = (
 export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route, onNavigate }) => {
   const { t } = useTranslation();
   const [isSecondaryOpen, setIsSecondaryOpen] = useState(false);
-  const { pendingCount, groupsPendingCount, hasUnreadActivity, alertsEnabled } = useInvitationNotifications();
+  const { groupsPendingCount, hasUnreadActivity, alertsEnabled } = useInvitationNotifications();
   const showInvitationActivity = alertsEnabled && hasUnreadActivity;
   const tabs = sectionTabs[route.section];
   const activeSectionLabel = t(sectionLabelKeys[route.section]);
   const activeFamilyView = route.section === 'family' ? route.familyView : 'overview';
+  const isTabSelected = (tab: SectionTabItem) =>
+    tab.matchViews ? tab.matchViews.includes(activeFamilyView) : activeFamilyView === tab.id;
 
   const navigateFromPrimary = (section: WorkspaceSection) => {
     const sameSection = section === route.section;
@@ -115,7 +144,7 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
       className="space-y-1"
     >
       {tabs.map((tab) => {
-        const selected = activeFamilyView === tab.id;
+        const selected = isTabSelected(tab);
         const href = getWorkspacePath(route.section, tab.id);
         return (
           <a
@@ -129,22 +158,6 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
           >
             <span className="flex items-center justify-between gap-2">
               <span className="block text-sm font-semibold">{t(tab.labelKey)}</span>
-              {tab.id === 'invitations' && (
-                <span className="inline-flex items-center gap-1.5">
-                  {showInvitationActivity && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-amber-500" />}
-                  {pendingCount > 0 && (
-                    <span aria-label={`${pendingCount} pending invitations`} className="min-w-5 rounded-full bg-sky-100 px-1.5 py-0.5 text-center text-[10px] font-bold leading-4 text-sky-900 tabular-nums">
-                      {pendingCount > 99 ? '99+' : pendingCount}
-                    </span>
-                  )}
-                  {(showInvitationActivity || pendingCount > 0) && (
-                    <span className="sr-only">
-                      {showInvitationActivity ? `${t('nav.newInviteActivity')}. ` : ''}
-                      {pendingCount > 0 ? `${pendingCount} pending invitations.` : ''}
-                    </span>
-                  )}
-                </span>
-              )}
               {tab.id === 'groups' && groupsPendingCount > 0 && (
                 <span aria-label={`${groupsPendingCount} pending group invitations`} className="min-w-5 rounded-full bg-amber-100 px-1.5 py-0.5 text-center text-[10px] font-bold leading-4 text-amber-900 tabular-nums">
                   {groupsPendingCount > 99 ? '99+' : groupsPendingCount}
@@ -160,39 +173,31 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route,
 
   return (
     <>
-      {/* Mobile contextual sub-navigation */}
+      {/* Mobile contextual sub-navigation (fits cleanly in 4 equal columns without scrolling) */}
       {tabs.length > 1 && (
         <div className="border-b border-slate-200 bg-white lg:hidden">
           <nav
             id="secondary-menu-compact"
             aria-label={`${activeSectionLabel} menu`}
-            className="flex overflow-x-auto overscroll-x-contain px-3"
+            className="flex items-stretch justify-around px-2"
           >
             {tabs.map((tab) => {
-              const selected = activeFamilyView === tab.id;
+              const selected = isTabSelected(tab);
               const href = getWorkspacePath(route.section, tab.id);
-              const badgeCount =
-                tab.id === 'invitations'
-                  ? pendingCount
-                  : tab.id === 'groups'
-                    ? groupsPendingCount
-                    : 0;
+              const badgeCount = tab.id === 'groups' ? groupsPendingCount : 0;
               return (
                 <a
                   key={tab.id}
                   href={href}
                   aria-current={selected ? 'page' : undefined}
                   onClick={(event) => followLink(event, () => onNavigate(route.section, tab.id))}
-                  className={`relative inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3.5 text-xs transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C] ${
+                  className={`relative inline-flex min-h-11 items-center justify-center gap-1 whitespace-nowrap border-b-2 px-2 text-xs transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C] ${
                     selected
                       ? 'border-[#05224C] font-semibold text-[#05224C]'
                       : 'border-transparent font-medium text-slate-500 hover:text-slate-800'
                   }`}
                 >
-                  <span>{t(tab.shortLabelKey)}</span>
-                  {tab.id === 'invitations' && showInvitationActivity && (
-                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                  )}
+                  <span className="truncate">{t(tab.shortLabelKey)}</span>
                   {badgeCount > 0 && (
                     <span className="text-[11px] font-semibold text-sky-700 tabular-nums">
                       {badgeCount > 99 ? '99+' : badgeCount}

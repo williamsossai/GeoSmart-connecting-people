@@ -1,12 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from './AuthContext.tsx';
 import {
   Shield,
-  Activity,
   Users,
-  Compass,
-  MapPin,
-  Server,
   Database,
   Lock,
   Search,
@@ -21,9 +17,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  adminListCommunitiesFs,
   adminListTraitSuggestionsFs,
   adminReviewTraitSuggestionFs,
+  adminUpdateCommunityThresholdFs,
   adminUpdateUserStatusFs,
+  computeAdminCommunityRatioRows,
   getAdminDashboardDataFs,
   getInternalMetricsFs,
 } from '../lib/firestore-repo.ts';
@@ -33,7 +32,10 @@ import {
   filterTraitCatalog,
 } from '../lib/trait-catalog.ts';
 import type {
+  AdminCommunityRatioRow,
+  CommunityCounterLedger,
   InternalMetricsOverview,
+  Release2Community,
   TraitCatalogEntry,
   TraitCategory,
   TraitSuggestionRecord,
@@ -52,12 +54,22 @@ export const AdminConsole: React.FC = () => {
   const [logs, setLogs] = useState<any[]>([]);
   const [traitSuggestions, setTraitSuggestions] = useState<TraitSuggestionRecord[]>([]);
   const [traitCatalog, setTraitCatalog] = useState<TraitCatalogEntry[]>([]);
+  const [communitiesList, setCommunitiesList] = useState<
+    Array<{ community: Release2Community; counters: CommunityCounterLedger | null }>
+  >([]);
+  const [editingCommunityId, setEditingCommunityId] = useState<string | null>(null);
+  const [thresholdDraft, setThresholdDraft] = useState<string>('');
+  const [thresholdReason, setThresholdReason] = useState<string>('');
+  const [thresholdSaving, setThresholdSaving] = useState(false);
+  const [thresholdNotice, setThresholdNotice] = useState<string | null>(null);
+  const [thresholdError, setThresholdError] = useState<string | null>(null);
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogCategoryFilter, setCatalogCategoryFilter] = useState<TraitCategory | 'all'>('all');
   const [traitReviewNotice, setTraitReviewNotice] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [ratioFilter, setRatioFilter] = useState<'all' | 'above_min' | 'skewed'>('all');
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'users' | 'traits' | 'activity' | 'logs'
+    'overview' | 'users' | 'communities' | 'traits' | 'activity' | 'logs'
   >('overview');
   const [, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -81,6 +93,13 @@ export const AdminConsole: React.FC = () => {
         setLogs(data.logs);
       } catch (err) {
         console.error('Failed to fetch admin directory data:', err);
+      }
+
+      try {
+        const commRows = await adminListCommunitiesFs();
+        setCommunitiesList(commRows);
+      } catch (err) {
+        console.error('Failed to fetch Release 2 communities:', err);
       }
 
       try {
@@ -154,6 +173,33 @@ export const AdminConsole: React.FC = () => {
     catalogCategoryFilter,
   );
 
+  const allRatioRows: AdminCommunityRatioRow[] = useMemo(
+    () => computeAdminCommunityRatioRows(communitiesList),
+    [communitiesList],
+  );
+  const aboveMinRatioCount = useMemo(
+    () => allRatioRows.filter((r) => r.aboveMinGroupSize).length,
+    [allRatioRows],
+  );
+  const skewedRatioCount = useMemo(
+    () =>
+      allRatioRows.filter(
+        (r) => r.skewLevel === 'moderate_skew' || r.skewLevel === 'high_skew',
+      ).length,
+    [allRatioRows],
+  );
+  const filteredRatioRows = useMemo(() => {
+    if (ratioFilter === 'above_min') {
+      return allRatioRows.filter((r) => r.aboveMinGroupSize);
+    }
+    if (ratioFilter === 'skewed') {
+      return allRatioRows.filter(
+        (r) => r.skewLevel === 'moderate_skew' || r.skewLevel === 'high_skew',
+      );
+    }
+    return allRatioRows;
+  }, [allRatioRows, ratioFilter]);
+
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 sm:py-10 space-y-8">
       {/* Header */}
@@ -191,6 +237,13 @@ export const AdminConsole: React.FC = () => {
           { id: 'overview' as const, label: 'Platform & Health' },
           { id: 'users' as const, label: 'User Governance' },
           {
+            id: 'communities' as const,
+            label:
+              communitiesList.length > 0
+                ? `Community Thresholds (${communitiesList.length})`
+                : 'Community Thresholds',
+          },
+          {
             id: 'traits' as const,
             label:
               pendingTraitsCount > 0
@@ -203,7 +256,7 @@ export const AdminConsole: React.FC = () => {
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`pb-3 text-sm font-semibold transition border-b-2 whitespace-nowrap ${
+            className={`pb-3 min-h-11 text-sm font-semibold transition border-b-2 whitespace-nowrap ${
               activeTab === tab.id
                 ? 'border-[#05224C] text-[#05224C]'
                 : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -401,6 +454,344 @@ export const AdminConsole: React.FC = () => {
                       </tbody>
                     </table>
                   </div>
+                </div>
+
+                {/* Release 2 Community Metrics (Counts Only — Zero Names or Content) */}
+                <div className="space-y-4 pt-4 border-t border-slate-100">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        {t('admin.communityMetricsTitle')}
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {t('admin.communityMetricsSubtitle')}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
+                      <p className="text-xs text-slate-600 font-medium">
+                        {t('admin.metricCommunitiesStatus')}
+                      </p>
+                      <div className="mt-1.5 flex items-baseline gap-3 tabular-nums">
+                        <div>
+                          <span className="text-2xl font-bold text-amber-800">
+                            {internalMetrics?.summary.communitiesFormingCount ?? 0}
+                          </span>
+                          <span className="ml-1 text-[11px] font-medium text-slate-600">
+                            forming
+                          </span>
+                        </div>
+                        <span className="text-slate-300">/</span>
+                        <div>
+                          <span className="text-2xl font-bold text-emerald-700">
+                            {internalMetrics?.summary.communitiesActiveCount ?? 0}
+                          </span>
+                          <span className="ml-1 text-[11px] font-medium text-slate-600">
+                            active
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                        {(internalMetrics?.summary.communitiesFormingCount ?? 0) +
+                          (internalMetrics?.summary.communitiesActiveCount ?? 0)}{' '}
+                        total communities
+                      </p>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
+                      <p className="text-xs text-slate-600 font-medium">
+                        {t('admin.metricStewardsAppointed')}
+                      </p>
+                      <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                        {internalMetrics?.summary.stewardsAppointedCount ?? 0}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                        {internalMetrics?.currentWeek.stewardsAppointedCount ?? 0} this week
+                      </p>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
+                      <p className="text-xs text-slate-600 font-medium">
+                        {t('admin.metricJoinRequestsApproved')}
+                      </p>
+                      <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                        {internalMetrics?.summary.joinRequestsApprovedCount ?? 0}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                        {internalMetrics?.currentWeek.joinRequestsApprovedCount ?? 0} this week
+                      </p>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
+                      <p className="text-xs text-slate-600 font-medium">
+                        {t('admin.metricDirectoryListings')}
+                      </p>
+                      <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                        {internalMetrics?.summary.directoryListingsCount ?? 0}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                        {internalMetrics?.currentWeek.directoryListingsCount ?? 0} listed this week
+                      </p>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
+                      <p className="text-xs text-slate-600 font-medium">
+                        {t('admin.metricDisputes')}
+                      </p>
+                      <div className="mt-1.5 flex items-baseline gap-3 tabular-nums">
+                        <div>
+                          <span className="text-2xl font-bold text-amber-800">
+                            {internalMetrics?.summary.disputesOpenedCount ?? 0}
+                          </span>
+                          <span className="ml-1 text-[11px] font-medium text-slate-600">
+                            opened
+                          </span>
+                        </div>
+                        <span className="text-slate-300">/</span>
+                        <div>
+                          <span className="text-2xl font-bold text-emerald-700">
+                            {internalMetrics?.summary.disputesClosedCount ?? 0}
+                          </span>
+                          <span className="ml-1 text-[11px] font-medium text-slate-600">
+                            closed
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                        {Math.max(
+                          0,
+                          (internalMetrics?.summary.disputesOpenedCount ?? 0) -
+                            (internalMetrics?.summary.disputesClosedCount ?? 0),
+                        )}{' '}
+                        currently open
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* 8-week weekly community counts */}
+                  <div className="space-y-2 pt-1">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      {t('admin.weeklyCommunityTableTitle')}
+                    </h4>
+                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                      <table className="w-full text-left text-xs text-slate-700">
+                        <thead className="bg-slate-50 text-slate-600 font-semibold text-[11px] border-b border-slate-200">
+                          <tr>
+                            <th className="px-3 py-2.5">{t('admin.colWeek')}</th>
+                            <th className="px-3 py-2.5 text-right">
+                              {t('admin.colStewardsAppointed')}
+                            </th>
+                            <th className="px-3 py-2.5 text-right">
+                              {t('admin.colJoinRequestsApproved')}
+                            </th>
+                            <th className="px-3 py-2.5 text-right">
+                              {t('admin.colDirectoryListings')}
+                            </th>
+                            <th className="px-3 py-2.5 text-right">
+                              {t('admin.colDisputesOpened')}
+                            </th>
+                            <th className="px-3 py-2.5 text-right">
+                              {t('admin.colDisputesClosed')}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 tabular-nums">
+                          {(internalMetrics?.weeklyHistory || []).map((row) => (
+                            <tr key={`comm_${row.id}`} className="hover:bg-slate-50/60 transition">
+                              <td className="px-3 py-2.5 font-medium text-slate-900">
+                                <span>{row.weekKey}</span>
+                                <span className="ml-2 text-[11px] text-slate-400">
+                                  ({row.weekStartIso} – {row.weekEndIso})
+                                </span>
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-semibold text-[#05224C]">
+                                {row.stewardsAppointedCount}
+                              </td>
+                              <td className="px-3 py-2.5 text-right">
+                                {row.joinRequestsApprovedCount}
+                              </td>
+                              <td className="px-3 py-2.5 text-right">
+                                {row.directoryListingsCount}
+                              </td>
+                              <td className="px-3 py-2.5 text-right text-amber-800">
+                                {row.disputesOpenedCount}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-semibold text-emerald-700">
+                                {row.disputesClosedCount}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Members by Type & Resident-to-Extended Ratio per Community (No Names) */}
+                <div className="space-y-4 pt-4 border-t border-slate-100">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        {t('admin.ratioSectionTitle')}
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {t('admin.ratioSectionSubtitle')}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                        {allRatioRows.length} tracked · {aboveMinRatioCount} above min group size ·{' '}
+                        {skewedRatioCount} skewed
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                      {[
+                        {
+                          id: 'all' as const,
+                          label: `${t('admin.ratioFilterAll')} (${allRatioRows.length})`,
+                        },
+                        {
+                          id: 'above_min' as const,
+                          label: `${t('admin.ratioFilterAboveMin')} (${aboveMinRatioCount})`,
+                        },
+                        {
+                          id: 'skewed' as const,
+                          label: `${t('admin.ratioFilterSkewed')} (${skewedRatioCount})`,
+                        },
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setRatioFilter(f.id)}
+                          className={`min-h-11 px-3.5 py-2 rounded-lg border text-xs font-semibold transition tabular-nums ${
+                            ratioFilter === f.id
+                              ? 'bg-[#05224C] border-[#05224C] text-white'
+                              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {filteredRatioRows.length === 0 ? (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-600">
+                      {t('admin.ratioEmpty')}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                      <table className="w-full text-left text-xs text-slate-700">
+                        <thead className="bg-slate-50 text-slate-600 font-semibold text-[11px] border-b border-slate-200">
+                          <tr>
+                            <th className="px-3 py-2.5">{t('admin.colCommunityCode')}</th>
+                            <th className="px-3 py-2.5">{t('admin.colTypeStatus')}</th>
+                            <th className="px-3 py-2.5 text-right">{t('admin.colResidents')}</th>
+                            <th className="px-3 py-2.5 text-right">
+                              {t('admin.colExtendedMembers')}
+                            </th>
+                            <th className="px-3 py-2.5">
+                              {t('admin.colResidentExtendedRatio')}
+                            </th>
+                            <th className="px-3 py-2.5">{t('admin.colSkewStatus')}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 tabular-nums">
+                          {filteredRatioRows.map((row) => (
+                            <tr
+                              key={row.communityCode}
+                              className="hover:bg-slate-50/60 transition"
+                            >
+                              <td className="px-3 py-2.5 font-mono font-bold text-[#05224C]">
+                                {row.communityCode}
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-700">
+                                    {row.communityKind}
+                                  </span>
+                                  <span
+                                    className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                                      row.status === 'active'
+                                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                        : 'bg-amber-50 border-amber-200 text-amber-900'
+                                    }`}
+                                  >
+                                    {row.status}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-semibold text-slate-900">
+                                {row.aboveMinGroupSize && row.residentCount !== null ? (
+                                  row.residentCount
+                                ) : (
+                                  <span className="text-[11px] font-normal text-slate-500">
+                                    {t('admin.ratioHiddenLabel')}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-semibold text-slate-900">
+                                {row.aboveMinGroupSize && row.extendedCount !== null ? (
+                                  row.extendedCount
+                                ) : (
+                                  <span className="text-[11px] font-normal text-slate-500">
+                                    {t('admin.ratioHiddenLabel')}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2.5 min-w-48">
+                                {row.aboveMinGroupSize &&
+                                row.residentSharePercent !== null &&
+                                row.extendedSharePercent !== null ? (
+                                  <div className="space-y-1">
+                                    <div className="flex items-center justify-between text-[11px]">
+                                      <span className="font-bold text-[#05224C]">
+                                        {row.ratioText}
+                                      </span>
+                                      <span className="text-slate-500">
+                                        {row.residentSharePercent}% res / {row.extendedSharePercent}%
+                                        ext
+                                      </span>
+                                    </div>
+                                    <div
+                                      className="h-2 w-full rounded bg-sky-200 overflow-hidden flex"
+                                      aria-label={`${row.residentSharePercent}% resident, ${row.extendedSharePercent}% extended`}
+                                    >
+                                      <div
+                                        className="h-full bg-[#05224C]"
+                                        style={{ width: `${row.residentSharePercent}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                                    <Lock className="w-3 h-3 shrink-0" />
+                                    <span>Min {row.minGroupSize} per type</span>
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <span
+                                  className={`inline-block rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                    row.skewLevel === 'high_skew'
+                                      ? 'bg-red-50 border-red-200 text-red-800'
+                                      : row.skewLevel === 'moderate_skew'
+                                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                                        : row.skewLevel === 'balanced'
+                                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                          : 'bg-slate-100 border-slate-200 text-slate-600'
+                                  }`}
+                                >
+                                  {row.skewLabel}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -608,6 +999,238 @@ export const AdminConsole: React.FC = () => {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* 2b. Community Thresholds (Admin Only) */}
+      {activeTab === 'communities' && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-5">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Community Activation Thresholds
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Communities start in forming status with a default threshold of 20 confirmed members. Only a platform administrator can change a community&apos;s threshold, and it can never be lower than its minimum group size. Residents and extended members stay counted separately.
+            </p>
+          </div>
+
+          {thresholdNotice && (
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900 flex items-center gap-2"
+            >
+              <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{thresholdNotice}</span>
+            </div>
+          )}
+
+          {thresholdError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-900 flex items-center gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>{thresholdError}</span>
+            </div>
+          )}
+
+          {communitiesList.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-6 text-xs text-slate-600">
+              No communities have been proposed yet.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {communitiesList.map(({ community, counters }) => {
+                const resCnt = counters?.residentConfirmedCount ?? 0;
+                const extCnt = counters?.extendedConfirmedCount ?? 0;
+                const isEditing = editingCommunityId === community.id;
+                const bothMeetMin =
+                  resCnt >= community.minGroupSize && extCnt >= community.minGroupSize;
+
+                return (
+                  <div
+                    key={community.id}
+                    className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-slate-900">{community.name}</span>
+                          <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold uppercase text-slate-700">
+                            {community.communityKind}
+                          </span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-semibold uppercase ${
+                              community.status === 'active'
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                : 'bg-amber-100 text-amber-900 border border-amber-200'
+                            }`}
+                          >
+                            {community.status}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600">
+                          {[community.village, community.district, community.region, community.country]
+                            .filter(Boolean)
+                            .join(', ')}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setThresholdError(null);
+                          setThresholdNotice(null);
+                          if (isEditing) {
+                            setEditingCommunityId(null);
+                          } else {
+                            setEditingCommunityId(community.id);
+                            setThresholdDraft(String(community.activationThreshold));
+                            setThresholdReason('');
+                          }
+                        }}
+                        className="min-h-11 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 shrink-0"
+                      >
+                        {isEditing ? 'Close' : 'Edit threshold'}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs tabular-nums">
+                      <div className="rounded-lg bg-white border border-slate-200 p-2.5">
+                        <p className="text-[11px] text-slate-500">Threshold</p>
+                        <p className="text-sm font-bold text-[#05224C]">
+                          {community.activationThreshold}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-white border border-slate-200 p-2.5">
+                        <p className="text-[11px] text-slate-500">Min group size</p>
+                        <p className="text-sm font-bold text-slate-800">
+                          {community.minGroupSize}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-white border border-slate-200 p-2.5">
+                        <p className="text-[11px] text-slate-500">Progress</p>
+                        <p className="text-sm font-bold text-[#05224C]">
+                          {community.activationProgressPercent}%
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-white border border-slate-200 p-2.5">
+                        <p className="text-[11px] text-slate-500">Residents</p>
+                        <p className="text-sm font-bold text-slate-900">
+                          {resCnt}
+                          {!bothMeetMin && (
+                            <span className="ml-1 text-[10px] font-normal text-slate-500">
+                              (hidden to members)
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-white border border-slate-200 p-2.5">
+                        <p className="text-[11px] text-slate-500">Extended</p>
+                        <p className="text-sm font-bold text-slate-900">
+                          {extCnt}
+                          {!bothMeetMin && (
+                            <span className="ml-1 text-[10px] font-normal text-slate-500">
+                              (hidden to members)
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    {isEditing && (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          setThresholdError(null);
+                          setThresholdNotice(null);
+                          const parsed = Number(thresholdDraft);
+                          if (!Number.isFinite(parsed) || parsed < community.minGroupSize || parsed > 10000) {
+                            setThresholdError(
+                              `Threshold must be at least ${community.minGroupSize} (minimum group size) and at most 10,000.`,
+                            );
+                            return;
+                          }
+                          if (thresholdReason.trim().length < 3) {
+                            setThresholdError('Enter a brief audit reason (at least 3 characters).');
+                            return;
+                          }
+                          setThresholdSaving(true);
+                          try {
+                            const updated = await adminUpdateCommunityThresholdFs(
+                              community.id,
+                              parsed,
+                              thresholdReason.trim(),
+                            );
+                            setThresholdNotice(
+                              `Updated activation threshold for "${updated.name}" to ${updated.activationThreshold} (status: ${updated.status}).`,
+                            );
+                            setEditingCommunityId(null);
+                            setThresholdReason('');
+                            await fetchAllAdminData();
+                          } catch (err) {
+                            setThresholdError(
+                              err instanceof Error ? err.message : 'Failed to update threshold.',
+                            );
+                          } finally {
+                            setThresholdSaving(false);
+                          }
+                        }}
+                        className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <label className="block space-y-1">
+                            <span className="text-[11px] font-semibold uppercase text-slate-600">
+                              New activation threshold (min {community.minGroupSize})
+                            </span>
+                            <input
+                              type="number"
+                              min={community.minGroupSize}
+                              max={10000}
+                              required
+                              value={thresholdDraft}
+                              onChange={(e) => setThresholdDraft(e.target.value)}
+                              className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C] tabular-nums"
+                            />
+                          </label>
+                          <label className="block space-y-1">
+                            <span className="text-[11px] font-semibold uppercase text-slate-600">
+                              Operational audit reason
+                            </span>
+                            <input
+                              type="text"
+                              required
+                              minLength={3}
+                              value={thresholdReason}
+                              onChange={(e) => setThresholdReason(e.target.value)}
+                              placeholder="e.g. Verified small village readiness"
+                              className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingCommunityId(null)}
+                            className="min-h-11 px-3.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={thresholdSaving}
+                            className="min-h-11 px-4 rounded-lg bg-[#05224C] text-white text-xs font-semibold hover:bg-[#083473] disabled:opacity-50"
+                          >
+                            {thresholdSaving ? 'Saving...' : 'Save threshold'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

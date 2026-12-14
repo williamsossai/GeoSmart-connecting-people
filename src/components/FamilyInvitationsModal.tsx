@@ -16,20 +16,27 @@ import {
   History,
   UserPlus,
   Ban,
+  EyeOff,
+  ShieldCheck,
 } from 'lucide-react';
 import type {
   BranchAuditLogEntry,
   BranchPermissionLevel,
   BranchPermissionRecord,
+  ChildHandoverSummary,
+  ChildProfileRecord,
   FamilyInvitationRecord,
   FamilyMemberWithPerson,
   InvitationShareMode,
   KinshipDiscoveryMatch,
 } from '../types.ts';
+import { isUnder18Ymd } from '../lib/age-utils.ts';
 import { getDisplayRelationshipLabel, getRelationshipLabel } from '../lib/family-relationships.ts';
 import { useAuth } from './AuthContext.tsx';
 import {
   acceptFamilyInvitationByCodeFs,
+  blockRelativeFs,
+  claimChildHandoverFs,
   claimDiscoveredPersonFs,
   createFamilyInvitationFs,
   declineFamilyInvitationFs,
@@ -38,6 +45,8 @@ import {
   getOwnerBranchPermissionsFs,
   getSentFamilyInvitationsFs,
   getUserFamilyFs,
+  listIncomingChildHandoversFs,
+  lookupChildHandoverByCodeFs,
   lookupInvitationByCodeFs,
   recordBranchShareChannelFs,
   revokeBranchPermissionFs,
@@ -49,10 +58,12 @@ import {
   buildInvitationShareText,
   buildSmsShareHref,
   buildWhatsAppShareHref,
+  clearPendingHandoverCode,
   clearPendingInviteCode,
   describePermissionLevel,
   formatAuditActionLabel,
   formatPermissionLabel,
+  getPendingHandoverCode,
   getPendingInviteCode,
 } from '../lib/branch-sharing.ts';
 
@@ -64,14 +75,16 @@ interface FamilyInvitationsModalProps {
   onOpened?: () => void;
   embedded?: boolean;
   existingMembers?: FamilyMemberWithPerson[];
+  onHandoverClaimed?: (claimed: ChildProfileRecord) => void;
 }
 
 function cleanInviteQueryParam() {
   try {
     const url = new URL(window.location.href);
-    if (url.searchParams.has('invite') || url.searchParams.has('code')) {
+    if (url.searchParams.has('invite') || url.searchParams.has('code') || url.searchParams.has('handover')) {
       url.searchParams.delete('invite');
       url.searchParams.delete('code');
+      url.searchParams.delete('handover');
       const nextSearch = url.searchParams.toString();
       window.history.replaceState(null, '', `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}`);
     }
@@ -102,6 +115,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
   onOpened,
   embedded = false,
   existingMembers,
+  onHandoverClaimed,
 }) => {
   const { currentUser } = useAuth();
   const [invitations, setInvitations] = useState<FamilyInvitationRecord[]>([]);
@@ -152,10 +166,18 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
   const [permError, setPermError] = useState<string | null>(null);
   const [permSuccess, setPermSuccess] = useState<string | null>(null);
 
+  // Pending 18+ childhood handovers
+  const [incomingHandovers, setIncomingHandovers] = useState<ChildHandoverSummary[]>([]);
+  const [handoverPreview, setHandoverPreview] = useState<ChildHandoverSummary | null>(null);
+  const [busyHandoverId, setBusyHandoverId] = useState<string | null>(null);
+
   const effectiveMembers = existingMembers && existingMembers.length > 0 ? existingMembers : familyMembers;
   const branchOptions = useMemo(() => buildBranchOptions(effectiveMembers), [effectiveMembers]);
   const unlinkedLivingMembers = useMemo(
-    () => effectiveMembers.filter((m) => m.isLiving && !m.hasAccount),
+    () =>
+      effectiveMembers.filter(
+        (m) => m.isLiving && !m.hasAccount && !m.isMinorChild && !m.childProfileId && !isUnder18Ymd(m.birthDate),
+      ),
     [effectiveMembers],
   );
 
@@ -163,13 +185,15 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
     if (!currentUser?.uid) return;
     setLoading(true);
     try {
-      const [sent, discovery, perms, logs, membersList] = await Promise.all([
+      const [sent, discovery, perms, logs, membersList, handovers] = await Promise.all([
         getSentFamilyInvitationsFs(currentUser.uid),
         getKinshipDiscoverySuggestionsFs(currentUser.uid),
         getOwnerBranchPermissionsFs(currentUser.uid).catch(() => [] as BranchPermissionRecord[]),
         getBranchAuditLogsFs(currentUser.uid).catch(() => [] as BranchAuditLogEntry[]),
         existingMembers ? Promise.resolve(existingMembers) : getUserFamilyFs(currentUser.uid).catch(() => [] as FamilyMemberWithPerson[]),
+        listIncomingChildHandoversFs(currentUser.uid).catch(() => [] as ChildHandoverSummary[]),
       ]);
+      setIncomingHandovers(handovers);
       setInvitations(sent);
       setBranchPermissions(perms);
       setAuditLogs(logs);
@@ -195,6 +219,18 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       } else {
         setPendingCodePreview(null);
         setPendingCodeError(null);
+      }
+
+      const storedHandover = getPendingHandoverCode();
+      if (storedHandover) {
+        try {
+          const hPreview = await lookupChildHandoverByCodeFs(currentUser.uid, storedHandover);
+          setHandoverPreview(hPreview);
+          setPendingCodeError(null);
+        } catch (err: any) {
+          setHandoverPreview(null);
+          setRedeemError(err?.message || 'This 18+ handover link is no longer valid.');
+        }
       }
     } catch (err) {
       console.error('Failed to load invitations:', err);
@@ -326,19 +362,117 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
     }
   };
 
+  const handleHideFromPreviewInviter = async () => {
+    if (!currentUser?.uid || !pendingCodePreview?.inviterUid) return;
+    setPendingCodeBusy(true);
+    setPendingCodeError(null);
+    try {
+      await blockRelativeFs(currentUser.uid, {
+        blockedUid: pendingCodePreview.inviterUid,
+        blockedName: pendingCodePreview.discoveredByName,
+        reason: 'Silently hidden from invitation link',
+      });
+      clearPendingInviteCode();
+      cleanInviteQueryParam();
+      setPendingCodePreview(null);
+      setRedeemSuccess(`Silently hid from ${pendingCodePreview.discoveredByName}. They were not notified.`);
+      await loadAllInvitationData();
+      await onSuccess?.();
+    } catch (err: any) {
+      setPendingCodeError(err.message || 'Could not hide from this relative.');
+    } finally {
+      setPendingCodeBusy(false);
+    }
+  };
+
+  const handleHideFromReceivedInviter = async (invitation: KinshipDiscoveryMatch) => {
+    if (!currentUser?.uid || !invitation.inviterUid) return;
+    setBusyInvitationId(invitation.invitationId);
+    setRedeemError(null);
+    try {
+      await blockRelativeFs(currentUser.uid, {
+        blockedUid: invitation.inviterUid,
+        blockedName: invitation.discoveredByName,
+        reason: 'Silently hidden from incoming invitation',
+      });
+      setReceivedInvitations((current) =>
+        current.filter((item) => item.inviterUid !== invitation.inviterUid),
+      );
+      setRedeemSuccess(`Silently hid from ${invitation.discoveredByName}. They were not notified.`);
+      await loadAllInvitationData();
+      await onSuccess?.();
+    } catch (error: any) {
+      setRedeemError(error.message || 'Could not hide from this relative.');
+    } finally {
+      setBusyInvitationId(null);
+    }
+  };
+
+  const handleClaimChildHandover = async (opts: { handoverId?: string; handoverCode?: string }) => {
+    if (!currentUser?.uid) return;
+    const key = opts.handoverId || opts.handoverCode || 'code';
+    setBusyHandoverId(key);
+    setRedeemError(null);
+    try {
+      const claimed = await claimChildHandoverFs(currentUser.uid, opts);
+      clearPendingHandoverCode();
+      cleanInviteQueryParam();
+      setHandoverPreview(null);
+      setIncomingHandovers((prev) => prev.filter((h) => h.id !== opts.handoverId));
+      setRedeemSuccess('Childhood profile claimed. Complete your privacy review now.');
+      await loadAllInvitationData();
+      await onSuccess?.();
+      onHandoverClaimed?.(claimed);
+    } catch (err: any) {
+      setRedeemError(err.message || 'Could not claim this 18+ handover.');
+    } finally {
+      setBusyHandoverId(null);
+    }
+  };
+
   const handleLookupManualCode = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanCode = parseCodeInput(manualCode);
-    if (!currentUser?.uid || !cleanCode) return;
+    const trimmed = manualCode.trim();
+    if (!currentUser?.uid || !trimmed) return;
+    let handoverParam = '';
+    try {
+      if (trimmed.includes('handover=')) {
+        const u = new URL(trimmed.startsWith('http') ? trimmed : `https://geosmart.local/${trimmed.replace(/^\/+/, '')}`);
+        handoverParam = (u.searchParams.get('handover') || '').trim();
+      }
+    } catch {
+      // Ignore
+    }
+    const cleanCode = handoverParam || parseCodeInput(trimmed);
     setRedeeming(true);
     setRedeemError(null);
     setRedeemSuccess(null);
 
     try {
-      const preview = await lookupInvitationByCodeFs(currentUser.uid, cleanCode);
-      setPendingCodePreview(preview);
-      setPendingCodeError(null);
-      setManualCode('');
+      if (handoverParam) {
+        const hPreview = await lookupChildHandoverByCodeFs(currentUser.uid, handoverParam);
+        setHandoverPreview(hPreview);
+        setPendingCodePreview(null);
+        setManualCode('');
+      } else {
+        try {
+          const preview = await lookupInvitationByCodeFs(currentUser.uid, cleanCode);
+          setPendingCodePreview(preview);
+          setHandoverPreview(null);
+          setPendingCodeError(null);
+          setManualCode('');
+        } catch (inviteErr: any) {
+          try {
+            const hPreview = await lookupChildHandoverByCodeFs(currentUser.uid, cleanCode);
+            setHandoverPreview(hPreview);
+            setPendingCodePreview(null);
+            setPendingCodeError(null);
+            setManualCode('');
+          } catch {
+            throw inviteErr;
+          }
+        }
+      }
     } catch (err: any) {
       setRedeemError(err.message || 'Could not find that invitation code or link.');
     } finally {
@@ -524,6 +658,17 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                     </p>
                   </div>
                   <div className="flex flex-col sm:flex-row gap-2 sm:justify-end">
+                    {pendingCodePreview.inviterUid && (
+                      <button
+                        type="button"
+                        disabled={pendingCodeBusy}
+                        onClick={() => void handleHideFromPreviewInviter()}
+                        className="min-h-11 px-4 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60 sm:mr-auto"
+                      >
+                        <EyeOff className="w-4 h-4" />
+                        <span>Hide silently</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={pendingCodeBusy}
@@ -834,6 +979,18 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {invitation.inviterUid && (
+                    <button
+                      type="button"
+                      onClick={() => void handleHideFromReceivedInviter(invitation)}
+                      disabled={busyInvitationId !== null}
+                      title="Silently hide so this relative cannot see, invite, or suggest anything about you (no notification sent)"
+                      className="min-h-11 inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                    >
+                      <EyeOff className="w-3.5 h-3.5" />
+                      <span>Hide silently</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void handleDeclineReceivedInvitation(invitation)}
@@ -854,6 +1011,71 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
               </div>
             ))}
           </div>
+
+          {/* 18+ Childhood Record Handovers Ready to Claim */}
+          {(incomingHandovers.length > 0 || handoverPreview) && (
+            <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+                    18+ Childhood Record Handover Ready
+                  </h4>
+                  <p className="text-xs text-emerald-800 mt-0.5">
+                    Claim ownership of the childhood profile managed for you. You will immediately review every field and viewer choice before keeping or deleting it.
+                  </p>
+                </div>
+              </div>
+              {handoverPreview && (
+                <div className="rounded-xl border border-emerald-300 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">
+                      Childhood profile for {handoverPreview.childFirstName}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      Handed over by {handoverPreview.guardianName}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyHandoverId !== null}
+                    onClick={() =>
+                      void handleClaimChildHandover({
+                        handoverId: handoverPreview.id,
+                        handoverCode: handoverPreview.handoverCode,
+                      })
+                    }
+                    className="min-h-11 rounded-lg bg-[#05224C] hover:bg-[#07306b] px-4 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-60"
+                  >
+                    {busyHandoverId ? 'Claiming…' : 'Claim & review everything'}
+                  </button>
+                </div>
+              )}
+              {incomingHandovers.map((h) => (
+                <div
+                  key={h.id}
+                  className="rounded-xl border border-emerald-200 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">
+                      Childhood profile for {h.childFirstName}
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      Prepared by {h.guardianName}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyHandoverId !== null}
+                    onClick={() => void handleClaimChildHandover({ handoverId: h.id })}
+                    className="min-h-11 rounded-lg bg-[#05224C] hover:bg-[#07306b] px-4 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-60"
+                  >
+                    {busyHandoverId === h.id ? 'Claiming…' : 'Claim & review everything'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Enter Invitation Code or Paste Link */}
           <div className="p-4 rounded-xl bg-gradient-to-r from-sky-50 via-slate-50 to-indigo-50/40 border border-sky-200 space-y-3 shadow-2xs">

@@ -117,23 +117,25 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
       });
       setConfirmBlockTarget(null);
       await loadInbox();
-      showTempNotice(`${confirmBlockTarget.suggesterName} can no longer send suggestions.`);
+      showTempNotice(
+        `You are now silently hidden from ${confirmBlockTarget.suggesterName}. They were not notified.`,
+      );
     } catch (err) {
-      setErrorMsg(formatFirestoreUiError(err, 'Could not block relative.'));
+      setErrorMsg(formatFirestoreUiError(err, 'Could not hide from this relative.'));
     } finally {
       setBusyId(null);
     }
   };
 
   const handleUnblock = async (record: BlockedRelativeRecord) => {
-    setBusyId(`unblock:${record.blockedUid}`);
+    setBusyId(`unblock:${record.id}`);
     setErrorMsg(null);
     try {
-      await unblockRelativeFs(uid, record.blockedUid);
+      await unblockRelativeFs(uid, record.id || record.blockedUid);
       await loadInbox();
-      showTempNotice(`Unblocked ${record.blockedName}.`);
+      showTempNotice(`Removed hide & block for ${record.blockedName}.`);
     } catch (err) {
-      setErrorMsg(formatFirestoreUiError(err, 'Could not unblock relative.'));
+      setErrorMsg(formatFirestoreUiError(err, 'Could not remove hide & block.'));
     } finally {
       setBusyId(null);
     }
@@ -305,7 +307,7 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                     <div className="flex items-start gap-2 text-red-900">
                       <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                       <span>
-                        Block <strong>{sug.suggesterName}</strong>? They will not be able to send any trait or fact suggestions, and their pending suggestions will be dismissed.
+                        Hide from &amp; block <strong>{sug.suggesterName}</strong>? They cannot see, search for, invite, or suggest anything about you. <strong>No notification is sent to them.</strong>
                       </span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -313,7 +315,7 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                         type="button"
                         disabled={isBusy}
                         onClick={() => setConfirmBlockTarget(null)}
-                        className="min-h-10 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        className="min-h-11 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
                       >
                         Cancel
                       </button>
@@ -321,9 +323,9 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleConfirmBlock()}
-                        className="min-h-10 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-60"
+                        className="min-h-11 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-60"
                       >
-                        {isBusy ? 'Blocking…' : 'Confirm block'}
+                        {isBusy ? 'Hiding…' : 'Hide silently'}
                       </button>
                     </div>
                   </div>
@@ -360,7 +362,7 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                       className="min-h-11 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-red-700 hover:bg-red-50 text-xs font-medium whitespace-nowrap transition sm:ml-auto"
                     >
                       <UserX className="w-4 h-4" />
-                      <span>Block relative</span>
+                      <span>Hide &amp; block</span>
                     </button>
                   </div>
                 )}
@@ -426,33 +428,33 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
       {showBlocked && blockedRelatives.length > 0 && (
         <div className="border-t border-slate-200 bg-slate-50/70 px-4 sm:px-6 py-4 space-y-2.5">
           <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-            Blocked Relatives
+            Hidden &amp; Blocked Relatives
           </h3>
           <p className="text-xs text-slate-500">
-            Blocked relatives cannot suggest traits or profile facts to you.
+            Hidden relatives cannot see, search for, invite, or suggest anything about you. They are never notified.
           </p>
           <ul className="divide-y divide-slate-200/80 border border-slate-200 rounded-xl bg-white">
             {blockedRelatives.map((rel) => {
-              const unblocking = busyId === `unblock:${rel.blockedUid}`;
+              const unblocking = busyId === `unblock:${rel.id}`;
               return (
                 <li
-                  key={rel.blockedUid}
+                  key={rel.id}
                   className="px-3.5 py-3 flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0">
                     <p className="font-semibold text-slate-900 truncate">{rel.blockedName}</p>
                     <p className="text-slate-500 tabular-nums">
-                      Blocked on {new Date(rel.createdAt).toLocaleDateString()}
+                      Hidden silently on {new Date(rel.createdAt).toLocaleDateString()}
                     </p>
                   </div>
                   <button
                     type="button"
                     disabled={unblocking}
                     onClick={() => void handleUnblock(rel)}
-                    className="min-h-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] whitespace-nowrap shrink-0 disabled:opacity-60"
+                    className="min-h-11 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] whitespace-nowrap shrink-0 disabled:opacity-60"
                   >
                     <UserCheck className="w-3.5 h-3.5" />
-                    <span>{unblocking ? 'Unblocking…' : 'Unblock'}</span>
+                    <span>{unblocking ? 'Removing…' : 'Remove hide'}</span>
                   </button>
                 </li>
               );

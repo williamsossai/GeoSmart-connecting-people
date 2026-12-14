@@ -65,17 +65,29 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
     <div className={compact ? 'space-y-3' : 'space-y-4'}>
       {/* Prompt of the Week */}
       <div className="rounded-2xl border border-amber-200/80 bg-amber-50/45 p-4 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-amber-950">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-950 min-w-0">
             <Sparkles className="h-4 w-4 text-amber-700 shrink-0" />
             <span>Prompt of the week</span>
             {promptOfTheWeek && (
-              <span className="font-normal text-slate-600">
+              <span className="hidden sm:inline font-normal text-slate-600 truncate">
                 · {FAMILY_PROMPT_CATEGORY_LABELS[promptOfTheWeek.category]}
               </span>
             )}
           </div>
-          <span className="text-[11px] text-slate-600">Private by default</span>
+          {promptOfTheWeek ? (
+            <button
+              type="button"
+              disabled={busyPromptId === promptOfTheWeek.id}
+              onClick={() => void onSkipPrompt(promptOfTheWeek.id)}
+              className="min-h-9 px-2 text-xs font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 transition whitespace-nowrap disabled:opacity-50 shrink-0"
+            >
+              <SkipForward className="h-3.5 w-3.5 shrink-0" />
+              <span>{busyPromptId === promptOfTheWeek.id ? 'Skipping…' : 'Skip'}</span>
+            </button>
+          ) : (
+            <span className="text-[11px] text-slate-600">Private by default</span>
+          )}
         </div>
 
         {promptOfTheWeek ? (
@@ -116,7 +128,7 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectPrompt(promptOfTheWeek, 'photo', false)}
-                className="min-h-11 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                className="hidden sm:inline-flex min-h-10 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] items-center gap-1.5 transition whitespace-nowrap"
               >
                 <Camera className="h-3.5 w-3.5 shrink-0" />
                 <span>Photo</span>
@@ -125,20 +137,10 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectPrompt(promptOfTheWeek, 'voice_note', true)}
-                className="min-h-11 px-3 rounded-xl border border-amber-300 bg-white hover:bg-amber-50 text-xs font-semibold text-amber-950 inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                className="min-h-11 px-2 text-xs font-semibold text-amber-950 hover:underline inline-flex items-center gap-1.5 transition whitespace-nowrap"
               >
                 <UserCheck className="h-3.5 w-3.5 shrink-0" />
-                <span>Answer for an elder</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={busyPromptId === promptOfTheWeek.id}
-                onClick={() => void onSkipPrompt(promptOfTheWeek.id)}
-                className="min-h-11 px-3 rounded-xl border border-transparent text-xs font-semibold text-slate-600 hover:bg-white/80 hover:text-slate-900 inline-flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50"
-              >
-                <SkipForward className="h-3.5 w-3.5 shrink-0" />
-                <span>{busyPromptId === promptOfTheWeek.id ? 'Skipping…' : 'Skip prompt'}</span>
+                <span>For an elder</span>
               </button>
             </div>
           </>

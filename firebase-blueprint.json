@@ -148,10 +148,15 @@
           "description": "Personal origin summary",
           "maxLength": 200
         },
+        "primaryHomePlaceId": {
+          "type": "string",
+          "description": "Document ID of the user's single primary home place connection in /users/{uid}/places",
+          "maxLength": 128
+        },
         "avatarUrl": {
           "type": "string",
-          "description": "Optional profile image URL or authenticated avatar path",
-          "maxLength": 500
+          "description": "Optional profile image URL, authenticated avatar path, or compact base64 photo data URL",
+          "maxLength": 160000
         },
         "avatarStyle": {
           "type": "object",
@@ -378,7 +383,8 @@
         },
         "avatarUrl": {
           "type": "string",
-          "maxLength": 500
+          "description": "Optional shared profile image URL, authenticated avatar path, or compact base64 photo data URL",
+          "maxLength": 160000
         },
         "avatarStyle": {
           "type": "object",
@@ -411,6 +417,31 @@
           "type": "string",
           "enum": ["private", "shared", "public"],
           "maxLength": 16
+        },
+        "allowedKinUids": {
+          "type": "array",
+          "description": "Explicit list of connected adult relative UIDs permitted to view shared profile fields.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9_\\-]+$"
+          }
+        },
+        "allowedCommunityIds": {
+          "type": "array",
+          "description": "Confirmed community IDs permitted to view fields explicitly set to community audience.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-zA-Z0-9_\\-]+$"
+          }
+        },
+        "lastKinInviteId": {
+          "type": "string",
+          "description": "Optional accepted family invitation ID proving an invitee self-addition to allowedKinUids.",
+          "maxLength": 128
         },
         "updatedAt": {
           "type": "string",
@@ -784,6 +815,15 @@
         "originPlaceCountry": {
           "type": "string",
           "maxLength": 100
+        },
+        "isMinorChild": {
+          "type": "boolean",
+          "description": "True when this entry represents a person under 18 with messaging and kin suggestions disabled."
+        },
+        "childProfileId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional ID of the guardian-managed ChildProfile record in /childProfiles/{childId}."
         },
         "createdAt": {
           "type": "string",
@@ -1886,7 +1926,7 @@
     },
     "InternalMetricSummary": {
       "title": "InternalMetricSummary",
-      "description": "Count-only platform summary metrics (total users, users with home place set, returning users, invitations sent and accepted). Never stores names, stories, emails, UIDs, or tracking events.",
+      "description": "Count-only platform and community summary metrics (users, home place coverage, returning users, invitations, communities forming/active, stewards appointed, join requests approved, directory listings, disputes opened/closed). Never stores names, stories, emails, UIDs, or content.",
       "type": "object",
       "properties": {
         "id": {
@@ -1910,6 +1950,27 @@
         "invitationsAcceptedCount": {
           "type": "integer"
         },
+        "communitiesFormingCount": {
+          "type": "integer"
+        },
+        "communitiesActiveCount": {
+          "type": "integer"
+        },
+        "stewardsAppointedCount": {
+          "type": "integer"
+        },
+        "joinRequestsApprovedCount": {
+          "type": "integer"
+        },
+        "directoryListingsCount": {
+          "type": "integer"
+        },
+        "disputesOpenedCount": {
+          "type": "integer"
+        },
+        "disputesClosedCount": {
+          "type": "integer"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -1927,7 +1988,7 @@
     },
     "InternalWeeklyMetrics": {
       "title": "InternalWeeklyMetrics",
-      "description": "Count-only ISO weekly aggregate metrics (active families, returning users, invitations sent, invitations accepted). Contains zero personal content or user identifiers.",
+      "description": "Count-only ISO weekly aggregate metrics across family and community actions. Contains zero personal content, community names, or user identifiers.",
       "type": "object",
       "properties": {
         "id": {
@@ -1964,6 +2025,21 @@
           "type": "integer"
         },
         "invitationsAcceptedCount": {
+          "type": "integer"
+        },
+        "stewardsAppointedCount": {
+          "type": "integer"
+        },
+        "joinRequestsApprovedCount": {
+          "type": "integer"
+        },
+        "directoryListingsCount": {
+          "type": "integer"
+        },
+        "disputesOpenedCount": {
+          "type": "integer"
+        },
+        "disputesClosedCount": {
           "type": "integer"
         },
         "updatedAt": {
@@ -2050,13 +2126,15 @@
     },
     "BlockedRelative": {
       "title": "BlockedRelative",
-      "description": "Owner-managed blocklist entry preventing a connected relative from sending profile suggestions.",
+      "description": "Owner-managed silent hiding and blocklist entry preventing a relative (linked, unjoined placeholder, or email) from seeing, searching for, inviting, or suggesting anything without notification.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "numericId": { "type": "integer" },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "blockedUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "blockedUid": { "type": "string", "maxLength": 128 },
+        "blockedMemberId": { "type": "string", "maxLength": 128 },
+        "blockedEmailLower": { "type": "string", "maxLength": 254 },
         "blockedName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "reason": { "type": "string", "maxLength": 240 },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -2182,10 +2260,10 @@
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "subjectName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "personNumericId": { "type": "integer" },
-        "scope": { "type": "string", "enum": ["elder_story_dictation"], "maxLength": 40 },
+        "scope": { "type": "string", "enum": ["elder_story_dictation", "community_membership"], "maxLength": 40 },
         "purpose": { "type": "string", "minLength": 1, "maxLength": 280 },
-        "method": { "type": "string", "enum": ["verbal_in_person", "verbal_phone_video", "written_note"], "maxLength": 32 },
-        "storyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "method": { "type": "string", "enum": ["verbal_in_person", "verbal_phone_video", "written_note", "in_app_opt_in"], "maxLength": 32 },
+        "storyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Target story ID or community ID for the consent record" },
         "status": { "type": "string", "enum": ["active", "revoked"], "maxLength": 16 },
         "note": { "type": "string", "maxLength": 300 },
         "consentedAtIso": { "type": "string", "minLength": 10, "maxLength": 40 },
@@ -2241,6 +2319,19 @@
       },
       "required": ["id", "numericId", "ownerUid", "title", "period", "detail", "createdAt", "updatedAt"]
     },
+    "UserFieldVisibilityRecord": {
+      "title": "UserFieldVisibilityRecord",
+      "description": "Owner-only per-field privacy visibility level stored in a flat subcollection under /users/{uid}/fieldVisibility.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["photo", "bio", "tagline", "occupation", "currentCity", "languages", "traits", "lifeHighlights", "originSummary", "birthDate", "anniversaryDate"], "maxLength": 32 },
+        "numericId": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "level": { "type": "string", "enum": ["private", "kin", "community"], "maxLength": 16 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "numericId", "ownerUid", "level", "updatedAt"]
+    },
     "SharedProfileTraitRecord": {
       "title": "SharedProfileTraitRecord",
       "description": "Non-PII shared trait record readable only when the owner explicitly shares traits with kin or community.",
@@ -2271,6 +2362,643 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "numericId", "ownerUid", "title", "period", "detail", "visibility", "updatedAt"]
+    },
+    "ChildProfile": {
+      "title": "ChildProfile",
+      "description": "Guardian-managed heritage record for a child under 18 with strictly limited fields, no messaging, no kin suggestions, close-family-only viewer allowlist, and mandatory handover review at 18.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^child_[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "guardianUid": { "type": "string", "minLength": 0, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$", "description": "Active guardian UID while under 18; cleared to empty string once claimed at 18." },
+        "guardianName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "guardianRole": { "type": "string", "enum": ["parent", "guardian"], "maxLength": 16 },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastName": { "type": "string", "maxLength": 80 },
+        "birthDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "becomesAdultAt": { "type": "string", "format": "date-time" },
+        "gender": { "type": "string", "enum": ["female", "male", "non_binary", "another", "unspecified"], "maxLength": 20 },
+        "relationshipToGuardian": { "type": "string", "enum": ["child", "grandchild", "sibling", "relative", "other"], "maxLength": 24 },
+        "originPlaceName": { "type": "string", "maxLength": 120 },
+        "originPlaceCountry": { "type": "string", "maxLength": 100 },
+        "avatarStyle": { "type": "object" },
+        "approvedCloseFamilyUids": { "type": "array", "maxItems": 15 },
+        "sourceMemberId": { "type": "string", "maxLength": 128 },
+        "handoverStatus": { "type": "string", "enum": ["guardian_managed", "ready_at_18", "claimed"], "maxLength": 24 },
+        "handoverTargetEmail": { "type": "string", "maxLength": 254 },
+        "handoverInviteId": { "type": "string", "maxLength": 128 },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "claimedAt": { "type": "string", "format": "date-time" },
+        "reviewCompletedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "guardianUid", "guardianName", "guardianRole",
+        "firstName", "lastName", "birthDate", "becomesAdultAt", "gender",
+        "relationshipToGuardian", "originPlaceName", "originPlaceCountry",
+        "approvedCloseFamilyUids", "sourceMemberId", "handoverStatus",
+        "handoverTargetEmail", "handoverInviteId", "claimedByUid",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "ChildHandover": {
+      "title": "ChildHandover",
+      "description": "Custody handover invite allowing a person turning 18 to claim their childhood profile and review everything.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^chov_[a-f0-9]{64}$" },
+        "numericId": { "type": "integer" },
+        "childId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^child_[a-zA-Z0-9_\\-]+$" },
+        "guardianUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guardianName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "childFirstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "handoverCodeHash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "targetEmail": { "type": "string", "maxLength": 254 },
+        "shareMode": { "type": "string", "enum": ["email", "link"], "maxLength": 16 },
+        "status": { "type": "string", "enum": ["pending", "claimed", "revoked"], "maxLength": 16 },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "becomesAdultAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "claimedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "childId", "guardianUid", "guardianName", "childFirstName",
+        "handoverCodeHash", "targetEmail", "shareMode", "status", "claimedByUid",
+        "becomesAdultAt", "expiresAt", "createdAt", "updatedAt"
+      ]
+    },
+    "BranchWallPost": {
+      "title": "BranchWallPost",
+      "description": "Single-branch family wall post (text, photo, or voice note; no videos; no unjoined living person tags).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "branchKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchOwnerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchScope": { "type": "string", "enum": ["ancestors", "descendants", "siblings", "spouse_children", "person"], "maxLength": 24 },
+        "branchRootPersonId": { "type": "integer" },
+        "branchLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "postType": { "type": "string", "enum": ["text", "photo", "voice_note"], "maxLength": 16 },
+        "mediaType": { "type": "string", "enum": ["none", "photo", "audio"], "maxLength": 16 },
+        "contentType": { "type": "string", "maxLength": 80 },
+        "fileSize": { "type": "integer" },
+        "storagePath": { "type": "string", "maxLength": 256 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "taggedPeople": { "type": "array", "maxItems": 5 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "branchKey", "branchOwnerUid", "branchOwnerName",
+        "branchId", "branchScope", "branchRootPersonId", "branchLabel",
+        "authorUid", "authorName", "postType", "mediaType", "contentType",
+        "fileSize", "storagePath", "body", "taggedPeople", "createdAt", "updatedAt"
+      ]
+    },
+    "BranchWallComment": {
+      "title": "BranchWallComment",
+      "description": "Reply comment on a single-branch family wall post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "branchKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "numericId", "branchKey", "postId", "authorUid", "authorName", "body", "createdAt", "updatedAt"]
+    },
+    "BranchWallReaction": {
+      "title": "BranchWallReaction",
+      "description": "Reaction by an accessible branch member on a wall post.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "branchKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "responderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reactionType": { "type": "string", "enum": ["heart", "celebrate", "warmth", "amen"], "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "numericId", "branchKey", "postId", "responderName", "reactionType", "createdAt", "updatedAt"]
+    },
+    "BranchWallReport": {
+      "title": "BranchWallReport",
+      "description": "Moderation report on a single-branch wall post visible to the reporter and branch owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "branchKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reason": { "type": "string", "enum": ["inappropriate", "harassment", "privacy_concern", "inaccurate", "spam"], "maxLength": 32 },
+        "details": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["open"], "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "numericId", "branchKey", "postId", "reporterUid", "reporterName", "reason", "details", "status", "createdAt"]
+    },
+    "Community": {
+      "title": "Community",
+      "description": "Release 2 community (village, clan, or association) readable strictly by its confirmed members, with separate resident/extended display counts hidden until active and both counts meet minGroupSize.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "communityKind": { "type": "string", "enum": ["village", "clan", "association"], "maxLength": 24 },
+        "country": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "region": { "type": "string", "maxLength": 120 },
+        "district": { "type": "string", "maxLength": 120 },
+        "village": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["forming", "active"], "maxLength": 16 },
+        "minGroupSize": { "type": "integer", "description": "Minimum group size (at least 5) below which member counts are hidden from members" },
+        "activationThreshold": { "type": "integer", "description": "Admin-configurable activation threshold (default 20, never below minGroupSize) before directory, notice board, and counts unlock" },
+        "activationProgressPercent": { "type": "integer", "description": "Non-identifying 0-100 progress toward activationThreshold, kept 0 below minGroupSize without exposing member lists" },
+        "residentDisplayCount": { "type": ["integer", "null"], "description": "Confirmed resident member count shown only when active and BOTH resident and extended counts meet minGroupSize; null otherwise, never merged" },
+        "extendedDisplayCount": { "type": ["integer", "null"], "description": "Confirmed extended member count shown only when active and BOTH resident and extended counts meet minGroupSize; null otherwise, never merged" },
+        "stewardCount": { "type": "integer", "description": "Count of active community stewards" },
+        "rulesText": { "type": "string", "minLength": 1, "maxLength": 5000 },
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastGovernanceActionId": { "type": "string", "maxLength": 128 },
+        "publicProfileSettings": {
+          "type": "object",
+          "description": "Default community-only visibility flags controlled by dual-steward governance determining what, if anything, non-members can see.",
+          "properties": {
+            "visibleToNonMembers": { "type": "boolean" },
+            "showName": { "type": "boolean" },
+            "showLocation": { "type": "boolean" },
+            "showDescription": { "type": "boolean" },
+            "showRules": { "type": "boolean" },
+            "showNamedStewards": { "type": "boolean" },
+            "showMemberCounts": { "type": "boolean" },
+            "showHeritageMap": { "type": "boolean" }
+          }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "name", "communityKind", "country", "region", "district", "village",
+        "description", "status", "minGroupSize", "activationThreshold", "activationProgressPercent",
+        "residentDisplayCount", "extendedDisplayCount", "stewardCount",
+        "rulesText", "creatorUid", "lastGovernanceActionId", "createdAt", "updatedAt"
+      ]
+    },
+    "CommunityDiscovery": {
+      "title": "CommunityDiscovery",
+      "description": "Minimal non-PII community search index allowing verified users to search by name, country, region, district, or village without exposing member lists, stewards, counts, notices, or directory records.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "communityKind": { "type": "string", "enum": ["village", "clan", "association"], "maxLength": 24 },
+        "country": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "region": { "type": "string", "maxLength": 120 },
+        "district": { "type": "string", "maxLength": 120 },
+        "village": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["forming", "active"], "maxLength": 16 },
+        "searchTerms": {
+          "type": "array",
+          "maxItems": 24,
+          "items": { "type": "string", "minLength": 1, "maxLength": 80 }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "communityId", "name", "communityKind", "country",
+        "region", "district", "village", "status", "searchTerms",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "CommunityCounterLedger": {
+      "title": "CommunityCounterLedger",
+      "description": "Steward-readable internal community membership counters keeping resident and extended counts strictly separate before activation or below minGroupSize.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["summary"], "maxLength": 16 },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "residentConfirmedCount": { "type": "integer" },
+        "extendedConfirmedCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "communityId", "residentConfirmedCount", "extendedConfirmedCount", "updatedAt"]
+    },
+    "CommunityMembership": {
+      "title": "CommunityMembership",
+      "description": "Voluntary, revocable link between a person/family and a community, distinguishing resident vs extended members and tracking verification tiers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personDisplayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "memberType": { "type": "string", "enum": ["resident", "extended"], "maxLength": 16 },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "left"], "maxLength": 16 },
+        "vouchers": { "type": "array", "maxItems": 10, "description": "Unique UIDs of existing confirmed community members who vouched (no self-vouch or duplicate vouch)." },
+        "vouchSignals": { "type": "array", "maxItems": 10, "description": "Non-PII per-vouch timing and new-account signals for steward pattern review." },
+        "verificationTier": { "type": "string", "enum": ["self-reported", "community-confirmed", "verified"], "maxLength": 24 },
+        "verificationEvidenceNote": { "type": "string", "maxLength": 800 },
+        "verifiedByUid": { "type": "string", "maxLength": 128 },
+        "verifiedByRole": { "type": "string", "enum": ["", "founding_steward", "steward", "elder_advisor", "field_agent"], "maxLength": 24 },
+        "verifiedAtIso": { "type": "string", "maxLength": 40 },
+        "consentRecordId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "consentGranted": { "type": "boolean" },
+        "consentedAtIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "revokedAtIso": { "type": "string", "maxLength": 40 },
+        "approvedByStewardUids": { "type": "array", "maxItems": 10 },
+        "stewardActionId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "communityId", "personUid", "personDisplayName",
+        "memberType", "status", "vouchers", "vouchSignals", "verificationTier",
+        "verificationEvidenceNote", "verifiedByUid", "verifiedByRole", "verifiedAtIso",
+        "consentRecordId", "consentGranted", "consentedAtIso", "revokedAtIso",
+        "approvedByStewardUids", "stewardActionId", "createdAt", "updatedAt"
+      ]
+    },
+    "CommunitySteward": {
+      "title": "CommunitySteward",
+      "description": "Appointed steward or approved field agent of a community acting under published rules; governance stewards require two to agree on sensitive actions, while approved field agents can verify records with an evidence note.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personDisplayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["founding_steward", "steward", "elder_advisor", "field_agent"], "maxLength": 24 },
+        "status": { "type": "string", "enum": ["active", "stepped_down", "removed"], "maxLength": 16 },
+        "appointedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "coApprovedByUid": { "type": "string", "maxLength": 128 },
+        "stewardActionId": { "type": "string", "maxLength": 128 },
+        "appointedAtIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "stewardGroup": { "type": "string", "enum": ["elders", "women", "youth", "general"], "maxLength": 24 },
+        "showNameOnProfile": { "type": "boolean", "description": "Opt-in toggle allowing this steward to be named on the community profile (false by default)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "communityId", "personUid", "personDisplayName",
+        "role", "status", "appointedByUid", "coApprovedByUid",
+        "stewardActionId", "appointedAtIso", "createdAt", "updatedAt"
+      ]
+    },
+    "CommunityStewardAction": {
+      "title": "CommunityStewardAction",
+      "description": "Immutable steward and field-agent verification audit log and dual-steward approval ledger visible to all stewards of the community.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actionType": {
+          "type": "string",
+          "enum": [
+            "activate_community",
+            "confirm_member",
+            "remove_member",
+            "appoint_steward",
+            "remove_steward",
+            "approve_verification",
+            "moderate_notice",
+            "resolve_dispute",
+            "update_rules",
+            "cross_community_share"
+          ],
+          "maxLength": 32
+        },
+        "initiatorStewardUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "approverStewardUids": { "type": "array", "maxItems": 10 },
+        "targetCollection": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "rulesClause": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["proposed", "approved", "rejected", "executed"], "maxLength": 16 },
+        "rejectedByUid": { "type": "string", "maxLength": 128 },
+        "proposedData": { "type": "object", "description": "Optional immutable structured proposal details for co-steward review." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "communityId", "actionType", "initiatorStewardUid",
+        "approverStewardUids", "targetCollection", "targetId", "summary",
+        "rulesClause", "status", "rejectedByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "CommunityVerification": {
+      "title": "CommunityVerification",
+      "description": "Verification record with tiered trust (self-reported, community-confirmed via >= 2 member vouches, verified by steward/approved field agent with evidence note) within a community.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordType": {
+          "type": "string",
+          "enum": ["membership", "lineage", "place_heritage", "directory_entry", "organisation", "custom_claim"],
+          "maxLength": 24
+        },
+        "recordId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectUid": { "type": "string", "maxLength": 128 },
+        "tier": { "type": "string", "enum": ["self-reported", "community-confirmed", "verified"], "maxLength": 24 },
+        "confirmedByUids": { "type": "array", "maxItems": 10 },
+        "vouchSignals": { "type": "array", "maxItems": 10, "description": "Non-PII per-vouch timing and new-account signals for steward pattern review." },
+        "stewardActionId": { "type": "string", "maxLength": 128 },
+        "evidenceNote": { "type": "string", "maxLength": 800 },
+        "verifiedByUid": { "type": "string", "maxLength": 128 },
+        "verifiedByRole": { "type": "string", "enum": ["", "founding_steward", "steward", "elder_advisor", "field_agent"], "maxLength": 24 },
+        "verifiedAtIso": { "type": "string", "maxLength": 40 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "communityId", "recordType", "recordId", "subjectUid",
+        "tier", "confirmedByUids", "vouchSignals", "stewardActionId", "evidenceNote",
+        "verifiedByUid", "verifiedByRole", "verifiedAtIso", "createdByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "CommunityDirectoryEntry": {
+      "title": "CommunityDirectoryEntry",
+      "description": "Field-by-field opt-in community directory entry locked until community activation; nothing is listed by default.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entryKind": { "type": "string", "enum": ["person", "organisation", "enterprise"], "maxLength": 16 },
+        "listed": { "type": "boolean" },
+        "listingFields": {
+          "type": "object",
+          "properties": {
+            "showDisplayName": { "type": "boolean" },
+            "showSkills": { "type": "boolean" },
+            "showMemberType": { "type": "boolean" },
+            "showRoleOrCraft": { "type": "boolean" },
+            "showLocality": { "type": "boolean" },
+            "showHeritageOrigin": { "type": "boolean" },
+            "showBio": { "type": "boolean" },
+            "showLanguages": { "type": "boolean" },
+            "showContactNote": { "type": "boolean" }
+          },
+          "required": [
+            "showDisplayName", "showSkills", "showMemberType", "showRoleOrCraft", "showLocality",
+            "showHeritageOrigin", "showBio", "showLanguages", "showContactNote"
+          ]
+        },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "skills": { "type": "string", "maxLength": 240 },
+        "memberTypeLabel": { "type": "string", "enum": ["", "resident", "extended"], "maxLength": 16 },
+        "roleOrCraft": { "type": "string", "maxLength": 120 },
+        "locality": { "type": "string", "maxLength": 120 },
+        "heritageOrigin": { "type": "string", "maxLength": 160 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "languages": { "type": "array", "maxItems": 12 },
+        "contactNote": { "type": "string", "maxLength": 200 },
+        "verificationTier": { "type": "string", "enum": ["self-reported", "community-confirmed", "verified"], "maxLength": 24 },
+        "verificationId": { "type": "string", "maxLength": 128 },
+        "consentGrantedAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "communityId", "ownerUid", "entryKind", "listed",
+        "listingFields", "displayName", "skills", "memberTypeLabel", "roleOrCraft",
+        "locality", "heritageOrigin", "bio", "languages", "contactNote",
+        "verificationTier", "verificationId", "consentGrantedAtIso",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "CommunityNotice": {
+      "title": "CommunityNotice",
+      "description": "Community notice board item (announcement, event, or request) locked before community activation, visible only to confirmed members, displaying resident or extended member role, reportable by members, and removable by stewards under published rules with audit logging.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorMemberType": { "type": "string", "enum": ["resident", "extended"], "maxLength": 16 },
+        "category": { "type": "string", "enum": ["announcement", "event", "request"], "maxLength": 20 },
+        "eventDate": { "type": "string", "maxLength": 80 },
+        "eventLocation": { "type": "string", "maxLength": 140 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["draft", "published", "archived"], "maxLength": 16 },
+        "moderationState": { "type": "string", "enum": ["pending", "approved", "flagged", "removed"], "maxLength": 16 },
+        "moderatedByStewardUids": { "type": "array", "maxItems": 10 },
+        "moderationActionId": { "type": "string", "maxLength": 128 },
+        "moderationNote": { "type": "string", "maxLength": 400 },
+        "rulesClause": { "type": "string", "maxLength": 200 },
+        "reportCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "communityId", "authorUid", "authorName", "authorMemberType",
+        "category", "eventDate", "eventLocation", "title", "text", "status",
+        "moderationState", "moderatedByStewardUids", "moderationActionId",
+        "moderationNote", "rulesClause", "reportCount", "createdAt", "updatedAt"
+      ]
+    },
+    "CommunityNoticeReport": {
+      "title": "CommunityNoticeReport",
+      "description": "Confirmed-member report against a community notice board post, readable strictly by the reporter and community governance stewards.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "noticeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "maxLength": 120 },
+        "reporterMemberType": { "type": "string", "enum": ["resident", "extended"], "maxLength": 16 },
+        "reason": { "type": "string", "enum": ["inappropriate", "harassment", "privacy_concern", "inaccurate", "spam"], "maxLength": 32 },
+        "details": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["open"], "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "communityId", "noticeId", "reporterUid",
+        "reporterName", "reporterMemberType", "reason", "details", "status", "createdAt"
+      ]
+    },
+    "CommunityDispute": {
+      "title": "CommunityDispute",
+      "description": "Contested community claim (lineage, clan, land, membership, verification, notice) with side-by-side alternative accounts and append-only audit trail.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "raisedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "raisedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetRecordType": {
+          "type": "string",
+          "enum": ["lineage", "clan", "land", "membership", "directory_entry", "verification", "notice", "other"],
+          "maxLength": 24
+        },
+        "targetRecordId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "contested", "under_review", "resolved", "dismissed"], "maxLength": 16 },
+        "stewardDecision": { "type": "string", "maxLength": 1500 },
+        "outcome": {
+          "type": "string",
+          "enum": ["pending", "remains_contested", "dual_accounts_published", "record_amended", "dismissed"],
+          "maxLength": 32
+        },
+        "stewardActionId": { "type": "string", "maxLength": 128 },
+        "stewardApproverUids": { "type": "array", "maxItems": 10 },
+        "alternativeAccounts": { "type": "array", "maxItems": 10, "description": "Side-by-side alternative accounts, append-only so claims are never silently overwritten" },
+        "auditTrail": { "type": "array", "maxItems": 25, "description": "Append-only audit trail of dispute actions" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "communityId", "raisedByUid", "raisedByName",
+        "targetRecordType", "targetRecordId", "reason", "status",
+        "stewardDecision", "outcome", "stewardActionId", "stewardApproverUids",
+        "alternativeAccounts", "auditTrail", "createdAt", "updatedAt"
+      ]
+    },
+    "BranchWallMediaBlob": {
+      "title": "BranchWallMediaBlob",
+      "description": "Compressed single-branch family wall photo fallback stored inside Firestore when media HTTP upload is unreachable.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contentType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"], "maxLength": 32 },
+        "fileSize": { "type": "integer" },
+        "dataUrl": { "type": "string", "minLength": 30, "maxLength": 750000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "branchKey", "ownerUid", "contentType", "fileSize", "dataUrl", "createdAt"]
+    },
+    "StoryMediaBlob": {
+      "title": "StoryMediaBlob",
+      "description": "Compressed family story photo fallback stored under owner's private collection when media HTTP upload is unreachable.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contentType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"], "maxLength": 32 },
+        "fileSize": { "type": "integer" },
+        "dataUrl": { "type": "string", "minLength": 30, "maxLength": 750000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "contentType", "fileSize", "dataUrl", "createdAt"]
+    },
+    "SharedFamilyStoryMediaBlob": {
+      "title": "SharedFamilyStoryMediaBlob",
+      "description": "Compressed shared family story photo fallback gated by parent sharedFamilyStories allowedUids.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contentType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"], "maxLength": 32 },
+        "fileSize": { "type": "integer" },
+        "dataUrl": { "type": "string", "minLength": 30, "maxLength": 750000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storyId", "ownerUid", "contentType", "fileSize", "dataUrl", "createdAt"]
+    },
+    "CommunityHeritageLink": {
+      "title": "CommunityHeritageLink",
+      "description": "Ward or community level heritage origin link showing historical roots without ever storing individual house or personal locations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "originLevel": { "type": "string", "enum": ["ward", "community"], "maxLength": 16 },
+        "originPlaceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "originWardOrArea": { "type": "string", "maxLength": 120 },
+        "originDistrict": { "type": "string", "maxLength": 120 },
+        "originRegion": { "type": "string", "maxLength": 120 },
+        "originCountry": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "communityWard": { "type": "string", "maxLength": 120 },
+        "linkKind": { "type": "string", "enum": ["ancestral_origin", "sister_community", "diaspora_branch", "historical_route"], "maxLength": 24 },
+        "eraOrPeriod": { "type": "string", "maxLength": 80 },
+        "storyNote": { "type": "string", "maxLength": 500 },
+        "originLat": { "type": "number" },
+        "originLng": { "type": "number" },
+        "destinationLat": { "type": "number" },
+        "destinationLng": { "type": "number" },
+        "tier": { "type": "string", "enum": ["self-reported", "community-confirmed", "verified"], "maxLength": 24 },
+        "verificationId": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "communityId", "originLevel", "originPlaceName", "originWardOrArea",
+        "originDistrict", "originRegion", "originCountry", "communityWard", "linkKind",
+        "eraOrPeriod", "storyNote", "originLat", "originLng", "destinationLat", "destinationLng",
+        "tier", "verificationId", "createdByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "CommunityPublicProfile": {
+      "title": "CommunityPublicProfile",
+      "description": "Opt-in non-member community profile projection synchronized only after dual-steward consent, omitting all unshared fields, unnamed stewards, individual locations, and counts below minimum group size.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "numericId": { "type": "integer" },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enabled": { "type": "boolean" },
+        "visibility": { "type": "object" },
+        "name": { "type": "string", "maxLength": 120 },
+        "communityKind": { "type": "string", "enum": ["", "village", "clan", "association"], "maxLength": 24 },
+        "country": { "type": "string", "maxLength": 100 },
+        "region": { "type": "string", "maxLength": 120 },
+        "district": { "type": "string", "maxLength": 120 },
+        "village": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "rulesText": { "type": "string", "maxLength": 5000 },
+        "communityStatus": { "type": "string", "enum": ["forming", "active"], "maxLength": 16 },
+        "minGroupSize": { "type": "integer" },
+        "residentDisplayCount": { "type": ["integer", "null"] },
+        "extendedDisplayCount": { "type": ["integer", "null"] },
+        "namedStewards": { "type": "array", "maxItems": 25 },
+        "heritageLinks": { "type": "array", "maxItems": 30 },
+        "stewardActionId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "numericId", "communityId", "enabled", "visibility", "name", "communityKind",
+        "country", "region", "district", "village", "description", "rulesText",
+        "communityStatus", "minGroupSize", "residentDisplayCount", "extendedDisplayCount",
+        "namedStewards", "heritageLinks", "stewardActionId", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -2280,7 +3008,7 @@
     },
     "/sharedProfiles/{uid}": {
       "schema": { "$ref": "#/entities/SharedProfile" },
-      "description": "Non-PII shareable summaries readable by authenticated users only when visibility is shared or public."
+      "description": "Non-PII shareable summaries readable strictly by owner, connected relatives in allowedKinUids, or confirmed co-members of allowedCommunityIds when visibility allows community."
     },
     "/users/{uid}/places/{placeId}": {
       "schema": { "$ref": "#/entities/PlaceConnection" },
@@ -2322,6 +3050,10 @@
       "schema": { "$ref": "#/entities/UserLifeHighlightRecord" },
       "description": "Owner-only personal life highlights."
     },
+    "/users/{uid}/fieldVisibility/{fieldKey}": {
+      "schema": { "$ref": "#/entities/UserFieldVisibilityRecord" },
+      "description": "Owner-only per-field profile visibility settings."
+    },
     "/sharedProfiles/{uid}/traits/{traitId}": {
       "schema": { "$ref": "#/entities/SharedProfileTraitRecord" },
       "description": "Shared profile traits readable only when fieldVisibility.traits allows kin or community."
@@ -2349,6 +3081,22 @@
     "/sharedBranches/{branchKey}/members/{memberId}": {
       "schema": { "$ref": "#/entities/SharedBranchMember" },
       "description": "Branch member snapshots readable by viewers, creatable by add/edit grantees, and editable by edit grantees."
+    },
+    "/sharedBranches/{branchKey}/wallPosts/{postId}": {
+      "schema": { "$ref": "#/entities/BranchWallPost" },
+      "description": "Single-branch family wall posts accessible to members with branch access (blocked relatives mutually hidden)."
+    },
+    "/sharedBranches/{branchKey}/wallPosts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/BranchWallComment" },
+      "description": "Comments on single-branch family wall posts."
+    },
+    "/sharedBranches/{branchKey}/wallPosts/{postId}/reactions/{responderUid}": {
+      "schema": { "$ref": "#/entities/BranchWallReaction" },
+      "description": "Member reactions on single-branch family wall posts."
+    },
+    "/sharedBranches/{branchKey}/wallPosts/{postId}/reports/{reporterUid}": {
+      "schema": { "$ref": "#/entities/BranchWallReport" },
+      "description": "Post moderation reports readable strictly by the reporter and the branch owner."
     },
     "/branchAuditLogs/{logId}": {
       "schema": { "$ref": "#/entities/BranchAuditLog" },
@@ -2394,6 +3142,14 @@
       "schema": { "$ref": "#/entities/FamilyEventRsvp" },
       "description": "Participant RSVPs (going, maybe, no) under a family event."
     },
+    "/childProfiles/{childId}": {
+      "schema": { "$ref": "#/entities/ChildProfile" },
+      "description": "Guardian-controlled under-18 child profiles visible only to chosen close family until handed to the adult at 18."
+    },
+    "/childHandovers/{handoverId}": {
+      "schema": { "$ref": "#/entities/ChildHandover" },
+      "description": "One-time custody handover invitations for transferring a child profile to the person at age 18."
+    },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRole" },
       "description": "Trusted administrator directory (read-only to clients)."
@@ -2409,6 +3165,70 @@
     "/internalWeeklyMetrics/{weekId}": {
       "schema": { "$ref": "#/entities/InternalWeeklyMetrics" },
       "description": "Count-only ISO weekly internal metrics readable strictly by platform administrators."
+    },
+    "/communities/{communityId}": {
+      "schema": { "$ref": "#/entities/Community" },
+      "description": "Release 2 communities (village, clan, association) readable strictly by confirmed members of that community."
+    },
+    "/communityDiscoveries/{communityId}": {
+      "schema": { "$ref": "#/entities/CommunityDiscovery" },
+      "description": "Non-PII discovery index for searching communities by name, country, region, district, or village without exposing members, counts, or community internals."
+    },
+    "/communities/{communityId}/stewardCounters/{counterId}": {
+      "schema": { "$ref": "#/entities/CommunityCounterLedger" },
+      "description": "Steward-only internal resident and extended counts kept strictly separate and hidden from general members before activation or below minimum group size."
+    },
+    "/communities/{communityId}/memberships/{memberUid}": {
+      "schema": { "$ref": "#/entities/CommunityMembership" },
+      "description": "Voluntary, revocable community memberships separating resident and extended members."
+    },
+    "/communities/{communityId}/stewards/{stewardUid}": {
+      "schema": { "$ref": "#/entities/CommunitySteward" },
+      "description": "Community stewards acting under published rules; sensitive actions require two stewards to agree."
+    },
+    "/communities/{communityId}/stewardActions/{actionId}": {
+      "schema": { "$ref": "#/entities/CommunityStewardAction" },
+      "description": "Immutable steward audit log and dual-steward approval proposals visible to stewards of that community."
+    },
+    "/communities/{communityId}/verifications/{verificationId}": {
+      "schema": { "$ref": "#/entities/CommunityVerification" },
+      "description": "Tiered verification records (self-reported, community-confirmed, verified) readable only by confirmed members of that community."
+    },
+    "/communities/{communityId}/directoryEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/CommunityDirectoryEntry" },
+      "description": "Field-by-field opt-in community directory entries locked until activation threshold and readable only by confirmed members."
+    },
+    "/communities/{communityId}/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/CommunityNotice" },
+      "description": "Community notice board items (announcements, events, requests) locked before activation threshold, visible only to confirmed members, and moderated by stewards under community rules."
+    },
+    "/communities/{communityId}/notices/{noticeId}/reports/{reporterUid}": {
+      "schema": { "$ref": "#/entities/CommunityNoticeReport" },
+      "description": "Member reports on notice board posts, readable strictly by the reporter and community stewards."
+    },
+    "/communities/{communityId}/disputes/{disputeId}": {
+      "schema": { "$ref": "#/entities/CommunityDispute" },
+      "description": "Community dispute records allowing side-by-side alternative accounts and immutable audit trail, readable only by confirmed members."
+    },
+    "/communities/{communityId}/heritageLinks/{linkId}": {
+      "schema": { "$ref": "#/entities/CommunityHeritageLink" },
+      "description": "Community and ward-level heritage origin links readable by confirmed members of the community; individual addresses and GPS are forbidden."
+    },
+    "/communityPublicProfiles/{communityId}": {
+      "schema": { "$ref": "#/entities/CommunityPublicProfile" },
+      "description": "Steward-approved non-member profile projection exposing strictly chosen fields, opted-in steward names, gated group counts, and ward/community heritage links."
+    },
+    "/sharedBranches/{branchKey}/wallMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/BranchWallMediaBlob" },
+      "description": "Compressed photo fallback blobs for single-branch family wall posts."
+    },
+    "/users/{uid}/storyMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/StoryMediaBlob" },
+      "description": "Owner-only compressed photo fallback blobs for family stories."
+    },
+    "/sharedFamilyStories/{storyId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/SharedFamilyStoryMediaBlob" },
+      "description": "Shared family story compressed photo fallback blobs readable only by allowed connected family."
     }
   }
 }

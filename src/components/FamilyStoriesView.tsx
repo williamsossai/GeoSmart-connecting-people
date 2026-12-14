@@ -6,9 +6,13 @@ import { getUserFamilyFs } from '../lib/firestore-repo.ts';
 
 interface FamilyStoriesViewProps {
   members?: FamilyMemberWithPerson[];
+  headerAction?: React.ReactNode;
 }
 
-export const FamilyStoriesView: React.FC<FamilyStoriesViewProps> = ({ members: propMembers }) => {
+export const FamilyStoriesView: React.FC<FamilyStoriesViewProps> = ({
+  members: propMembers,
+  headerAction,
+}) => {
   const { currentUser, userOverview } = useAuth();
   const [loadedMembers, setLoadedMembers] = useState<FamilyMemberWithPerson[]>(propMembers || []);
 
@@ -42,6 +46,7 @@ export const FamilyStoriesView: React.FC<FamilyStoriesViewProps> = ({ members: p
         members={loadedMembers}
         selfDisplayName={selfDisplayName}
         selfTreePersonId={userOverview?.person?.id}
+        headerAction={headerAction}
       />
     </div>
   );

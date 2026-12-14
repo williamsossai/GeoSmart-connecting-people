@@ -24,7 +24,13 @@ import {
   normalizeAvatarStyle,
   type AvatarStyle,
 } from '../lib/avatar-presets.ts';
-import { optimizeImageForAvatar } from '../lib/story-media-utils.ts';
+import {
+  compressPhotoForFirestore,
+  formatMediaFetchError,
+  isLikelyFetchNetworkOrRedirectError,
+  materializeBlobForUpload,
+  optimizeImageForAvatar,
+} from '../lib/story-media-utils.ts';
 import { CharacterIllustration, FlairIcon, UserAvatar } from './UserAvatar.tsx';
 import { useAuth } from './AuthContext.tsx';
 import { formatFirestoreUiError } from '../lib/firebase.ts';
@@ -247,19 +253,45 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
           throw new Error('Sign in again before uploading a photo.');
         }
         const { blob, contentType } = await exportCroppedBlob(stagedImage);
-        const uploadRes = await fetch('/api/profile/avatar', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': contentType,
-          },
-          body: blob,
-        });
-        const payload = (await uploadRes.json().catch(() => ({}))) as { avatarUrl?: string; error?: string };
-        if (!uploadRes.ok || !payload.avatarUrl) {
+        const uploadBlob = await materializeBlobForUpload(blob, contentType);
+        let uploadRes: Response | null = null;
+        let fetchErr: unknown = null;
+        try {
+          uploadRes = await fetch('/api/profile/avatar', {
+            method: 'POST',
+            redirect: 'manual',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': contentType,
+            },
+            body: uploadBlob,
+          });
+        } catch (err) {
+          fetchErr = err;
+        }
+
+        let payload: { avatarUrl?: string; error?: string } = {};
+        if (uploadRes && uploadRes.type !== 'opaqueredirect') {
+          payload = (await uploadRes.json().catch(() => ({}))) as typeof payload;
+        }
+
+        if (uploadRes && uploadRes.ok && payload.avatarUrl) {
+          finalUrl = payload.avatarUrl;
+        } else if (
+          !uploadRes ||
+          isLikelyFetchNetworkOrRedirectError(fetchErr, uploadRes) ||
+          (!uploadRes.ok && !payload.error)
+        ) {
+          const compact = await compressPhotoForFirestore(uploadBlob, {
+            maxBinaryBytes: 112 * 1024,
+            maxDataUrlChars: 155000,
+            startMaxDim: 256,
+            preferWebp: true,
+          });
+          finalUrl = compact.dataUrl;
+        } else {
           throw new Error(payload.error || 'Could not upload your profile photo.');
         }
-        finalUrl = payload.avatarUrl;
       }
 
       if (nextStyle.mode !== 'photo') {
@@ -269,6 +301,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
           if (token) {
             await fetch('/api/profile/avatar', {
               method: 'DELETE',
+              redirect: 'manual',
               headers: { Authorization: `Bearer ${token}` },
             }).catch(() => {});
           }
@@ -281,7 +314,11 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
       });
       onClose();
     } catch (err: any) {
-      setErrorMsg(formatFirestoreUiError(err, 'Could not save your profile picture.'));
+      setErrorMsg(
+        isLikelyFetchNetworkOrRedirectError(err)
+          ? formatMediaFetchError(err, 'Could not save your profile picture.')
+          : formatFirestoreUiError(err, 'Could not save your profile picture.'),
+      );
     } finally {
       setSaving(false);
     }

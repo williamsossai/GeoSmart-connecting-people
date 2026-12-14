@@ -18,10 +18,15 @@ import {
 } from './lib/workspace-routes.ts';
 import { ShieldCheck, Database, MailCheck } from 'lucide-react';
 import {
+  extractHandoverCodeFromLocation,
   extractInviteCodeFromLocation,
+  getPendingHandoverCode,
   getPendingInviteCode,
+  setPendingHandoverCode,
   setPendingInviteCode,
 } from './lib/branch-sharing.ts';
+import { listMyClaimedChildProfilesFs } from './lib/firestore-repo.ts';
+import type { ChildProfileRecord } from './types.ts';
 
 const ProfileView = lazy(() =>
   import('./components/ProfileView.tsx').then((m) => ({ default: m.ProfileView })),
@@ -50,6 +55,9 @@ const SettingsModal = lazy(() =>
 const DeleteAccountModal = lazy(() =>
   import('./components/DeleteAccountModal.tsx').then((m) => ({ default: m.DeleteAccountModal })),
 );
+const ChildHandoverReviewModal = lazy(() =>
+  import('./components/ChildHandoverReviewModal.tsx').then((m) => ({ default: m.ChildHandoverReviewModal })),
+);
 
 const SectionFallback: React.FC<{ label: string }> = ({ label }) => (
   <div className="max-w-5xl mx-auto px-4 py-12 flex items-center justify-center">
@@ -65,8 +73,12 @@ const readLocation = () => {
   if (urlInvite) {
     setPendingInviteCode(urlInvite);
   }
+  const urlHandover = extractHandoverCodeFromLocation();
+  if (urlHandover) {
+    setPendingHandoverCode(urlHandover);
+  }
   let pathname = window.location.pathname.replace(/\/+$/, '') || '/';
-  const knownRoutes = new Set(['/', '/profile', '/family', '/family/tree', '/family/groups', '/family/invitations', '/family/stories', '/family/events', '/community', '/place', '/admin']);
+  const knownRoutes = new Set(['/', '/profile', '/family', '/family/tree', '/family/wall', '/family/groups', '/family/invitations', '/family/stories', '/family/events', '/community', '/place', '/admin']);
   if (!knownRoutes.has(pathname)) {
     window.history.replaceState(null, '', `/${window.location.search || ''}`);
     pathname = '/';
@@ -100,6 +112,7 @@ const MainAppContent: React.FC = () => {
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [verificationNotice, setVerificationNotice] = useState<string | null>(null);
   const [verificationBusy, setVerificationBusy] = useState(false);
+  const [handoverReviewProfile, setHandoverReviewProfile] = useState<ChildProfileRecord | null>(null);
 
   useEffect(() => {
     const syncRoute = () => {
@@ -124,13 +137,31 @@ const MainAppContent: React.FC = () => {
   useEffect(() => {
     if (loading || !currentUser || emailVerificationRequired || isAdminRoute) return;
     const pendingInvite = getPendingInviteCode();
+    const pendingHandover = getPendingHandoverCode();
     if (
-      pendingInvite &&
+      (pendingInvite || pendingHandover) &&
       (workspaceRoute.section !== 'family' || workspaceRoute.familyView !== 'invitations')
     ) {
       navigateTo('family', 'invitations');
     }
   }, [loading, currentUser, emailVerificationRequired, isAdminRoute, workspaceRoute.section, workspaceRoute.familyView]);
+
+  useEffect(() => {
+    if (loading || !currentUser?.uid || emailVerificationRequired || isAdminRoute) return;
+    let cancelled = false;
+    listMyClaimedChildProfilesFs(currentUser.uid)
+      .then((profiles) => {
+        if (cancelled) return;
+        const pendingReview = profiles.find((p) => !p.reviewCompletedAt);
+        if (pendingReview) {
+          setHandoverReviewProfile((prev) => prev || pendingReview);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, currentUser?.uid, emailVerificationRequired, isAdminRoute]);
 
   if (loading) {
     return (
@@ -316,7 +347,10 @@ const MainAppContent: React.FC = () => {
         >
           {visitedSections.has('overview') && (
             <section hidden={workspaceRoute.section !== 'overview'} aria-label="Overview preview" className="min-h-full">
-              <HomeOverview onNavigate={(tab) => navigateTo(tab)} />
+              <HomeOverview
+                onNavigate={(tab, familyView) => navigateTo(tab, familyView)}
+                onOpenHandoverReview={(profile) => setHandoverReviewProfile(profile)}
+              />
             </section>
           )}
           {visitedSections.has('profile') && (
@@ -344,7 +378,7 @@ const MainAppContent: React.FC = () => {
           {visitedSections.has('community') && (
             <section hidden={workspaceRoute.section !== 'community'} aria-label="Community preview" className="min-h-full">
               <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>
-                <CommunityView />
+                <CommunityView onNavigateToPlaces={() => navigateTo('place')} />
               </Suspense>
             </section>
           )}
@@ -390,6 +424,21 @@ const MainAppContent: React.FC = () => {
           <DeleteAccountModal
             isOpen={isDeleteModalOpen}
             onClose={() => setIsDeleteModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {handoverReviewProfile && currentUser?.uid && (
+        <Suspense fallback={null}>
+          <ChildHandoverReviewModal
+            isOpen={Boolean(handoverReviewProfile)}
+            profile={handoverReviewProfile}
+            uid={currentUser.uid}
+            onClose={() => setHandoverReviewProfile(null)}
+            onCompleted={async () => {
+              setHandoverReviewProfile(null);
+              await refreshOverview();
+            }}
           />
         </Suspense>
       )}

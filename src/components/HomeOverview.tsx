@@ -1,16 +1,40 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from './AuthContext.tsx';
-import { User, Users, Compass, MapPin, ArrowRight, Shield } from 'lucide-react';
+import { User, Users, Compass, MapPin, ArrowRight, Shield, ShieldCheck } from 'lucide-react';
 import { UserAvatar } from './UserAvatar.tsx';
 import { useTranslation } from '../i18n/LanguageContext.tsx';
+import {
+  listIncomingChildHandoversFs,
+  listMyClaimedChildProfilesFs,
+} from '../lib/firestore-repo.ts';
+import type { ChildHandoverSummary, ChildProfileRecord } from '../types.ts';
 
 interface HomeOverviewProps {
-  onNavigate: (tab: 'profile' | 'family' | 'community' | 'place') => void;
+  onNavigate: (tab: 'profile' | 'family' | 'community' | 'place', familyView?: 'overview' | 'invitations') => void;
+  onOpenHandoverReview?: (profile: ChildProfileRecord) => void;
 }
 
-export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate }) => {
-  const { userOverview } = useAuth();
+export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate, onOpenHandoverReview }) => {
+  const { currentUser, emailVerificationRequired, userOverview } = useAuth();
   const { t } = useTranslation();
+  const [pendingHandovers, setPendingHandovers] = useState<ChildHandoverSummary[]>([]);
+  const [unreviewedProfiles, setUnreviewedProfiles] = useState<ChildProfileRecord[]>([]);
+
+  useEffect(() => {
+    if (!currentUser?.uid || emailVerificationRequired) return;
+    let cancelled = false;
+    Promise.all([
+      listIncomingChildHandoversFs(currentUser.uid).catch(() => [] as ChildHandoverSummary[]),
+      listMyClaimedChildProfilesFs(currentUser.uid).catch(() => [] as ChildProfileRecord[]),
+    ]).then(([handovers, claimed]) => {
+      if (cancelled) return;
+      setPendingHandovers(handovers);
+      setUnreviewedProfiles(claimed.filter((p) => !p.reviewCompletedAt));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.uid, emailVerificationRequired, userOverview?.stats.familyCount]);
 
   const stats = userOverview?.stats || {
     countriesCount: 0,
@@ -66,6 +90,42 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate }) => {
           {stats.familyCount === 1 ? 'family connection' : 'family connections'}
         </p>
       </div>
+
+      {/* 18+ Childhood Record Handover / Review Banner */}
+      {(unreviewedProfiles.length > 0 || pendingHandovers.length > 0) && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#05224C] text-white">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-[#05224C]">
+                {unreviewedProfiles.length > 0
+                  ? 'Review your handed-over childhood heritage record'
+                  : 'Your childhood heritage profile is ready at 18'}
+              </h2>
+              <p className="mt-0.5 text-xs text-emerald-950">
+                {unreviewedProfiles.length > 0
+                  ? 'Inspect every field, decide who (if anyone) can keep viewing it, or delete it completely.'
+                  : `${pendingHandovers[0].guardianName} prepared custody handover for ${pendingHandovers[0].childFirstName}. Open Invitations to claim and review everything.`}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (unreviewedProfiles.length > 0 && onOpenHandoverReview) {
+                onOpenHandoverReview(unreviewedProfiles[0]);
+              } else {
+                onNavigate('family', 'invitations');
+              }
+            }}
+            className="min-h-11 shrink-0 rounded-xl bg-[#05224C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#07306b]"
+          >
+            {unreviewedProfiles.length > 0 ? 'Review Everything' : 'Claim & Review'}
+          </button>
+        </div>
+      )}
 
       {/* Four Primary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-5">

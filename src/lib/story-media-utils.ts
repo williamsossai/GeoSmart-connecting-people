@@ -226,3 +226,217 @@ export async function optimizeImageForAvatar(file: File): Promise<Blob> {
   const result = await optimizePhotoForLowBandwidth(file, 720, 0.82);
   return result.blob;
 }
+
+/**
+ * Materializes a File/Blob (especially Android content:// URIs or cloud picker
+ * handles) into an in-memory ArrayBuffer-backed Blob so fetch() never fails
+ * mid-upload with NotReadableError / "Failed to fetch".
+ */
+export async function materializeBlobForUpload(
+  blob: Blob,
+  fallbackMime?: string,
+): Promise<Blob> {
+  const mime =
+    (blob.type || fallbackMime || 'application/octet-stream')
+      .split(';')[0]
+      .trim()
+      .toLowerCase() || 'application/octet-stream';
+  try {
+    const buffer = await blob.arrayBuffer();
+    if (buffer.byteLength > 0) {
+      return new Blob([buffer], { type: mime });
+    }
+  } catch {
+    // Fall back to original blob if arrayBuffer fails
+  }
+  return blob;
+}
+
+/**
+ * Detects browser network errors, CORS/auth-bridge 302 redirects (opaqueredirect
+ * or HTML login pages returned instead of JSON), and transient 5xx proxy errors.
+ */
+export function isLikelyFetchNetworkOrRedirectError(
+  error: unknown,
+  res?: Response | null,
+): boolean {
+  if (res) {
+    if (res.type === 'opaqueredirect' || res.status === 0 || res.status >= 500) {
+      return true;
+    }
+    if (res.redirected && res.url && /aistudio\.google\.com|accounts\.google\.com/i.test(res.url)) {
+      return true;
+    }
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html') && !res.ok) {
+      return true;
+    }
+  }
+  if (!error) return false;
+  const msg = String(
+    error instanceof Error ? `${error.name} ${error.message}` : error,
+  ).toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('load failed') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('fetch') ||
+    msg.includes('timed out') ||
+    msg.includes('abort') ||
+    msg.includes('notreadableerror') ||
+    msg.includes('unexpected token <') ||
+    msg.includes('cors')
+  );
+}
+
+/**
+ * Translates raw browser fetch errors into plain-language feedback so users never
+ * see raw "Failed to fetch" messages.
+ */
+export function formatMediaFetchError(error: unknown, fallbackMessage: string): string {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return 'You appear to be offline. Reconnect to the internet and try again.';
+  }
+  if (isLikelyFetchNetworkOrRedirectError(error)) {
+    return 'Could not reach the media service right now. Check your connection or refresh the page and try again.';
+  }
+  const msg = error instanceof Error ? error.message.trim() : String(error || '').trim();
+  return msg || fallbackMessage;
+}
+
+function encodeCanvasToDataUrl(
+  canvas: HTMLCanvasElement,
+  mime: 'image/jpeg' | 'image/webp',
+  quality: number,
+): string | null {
+  try {
+    const out = canvas.toDataURL(mime, quality);
+    if (!out.startsWith(`data:${mime};base64,`)) {
+      return null;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function estimateDataUrlBinarySize(dataUrl: string): number {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) return 0;
+  const b64 = dataUrl.slice(commaIdx + 1);
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  return Math.max(1, Math.floor((b64.length * 3) / 4) - padding);
+}
+
+/**
+ * Compresses an image Blob into a compact base64 Data URL safe for Firestore
+ * document fallback storage (well under the 1 MiB Firestore document cap).
+ */
+export async function compressPhotoForFirestore(
+  blob: Blob,
+  options?: {
+    maxBinaryBytes?: number;
+    maxDataUrlChars?: number;
+    startMaxDim?: number;
+    preferWebp?: boolean;
+  },
+): Promise<{ dataUrl: string; contentType: 'image/jpeg' | 'image/webp'; fileSize: number }> {
+  const maxBinaryBytes = options?.maxBinaryBytes ?? 420 * 1024;
+  const maxDataUrlChars = options?.maxDataUrlChars ?? 650000;
+  const startMaxDim = options?.startMaxDim ?? 1280;
+  const preferWebp = Boolean(options?.preferWebp);
+
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    throw new Error('Image compression requires a browser environment.');
+  }
+
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      const timer = window.setTimeout(() => reject(new Error('Image decode timed out.')), 8000);
+      el.onload = () => {
+        window.clearTimeout(timer);
+        resolve(el);
+      };
+      el.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error('Could not read that photo.'));
+      };
+      el.src = objectUrl;
+    });
+
+    const width = img.naturalWidth || img.width;
+    const height = img.naturalHeight || img.height;
+    if (!width || !height) {
+      throw new Error('Could not read photo dimensions.');
+    }
+
+    const dimCandidates = Array.from(
+      new Set([startMaxDim, Math.min(startMaxDim, 960), Math.min(startMaxDim, 720), 480, 320]),
+    ).sort((a, b) => b - a);
+    const qualityCandidates = [0.78, 0.66, 0.54, 0.42];
+    const mimeCandidates: Array<'image/webp' | 'image/jpeg'> = preferWebp
+      ? ['image/webp', 'image/jpeg']
+      : ['image/jpeg'];
+
+    let bestCandidate: {
+      dataUrl: string;
+      contentType: 'image/jpeg' | 'image/webp';
+      fileSize: number;
+    } | null = null;
+
+    for (const maxDim of dimCandidates) {
+      const scale = Math.min(1, maxDim / Math.max(width, height));
+      const targetW = Math.max(1, Math.round(width * scale));
+      const targetH = Math.max(1, Math.round(height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Canvas 2D context unavailable.');
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+      for (const mime of mimeCandidates) {
+        for (const quality of qualityCandidates) {
+          const dataUrl = encodeCanvasToDataUrl(canvas, mime, quality);
+          if (!dataUrl) continue;
+          const fileSize = estimateDataUrlBinarySize(dataUrl);
+          if (
+            !bestCandidate ||
+            dataUrl.length < bestCandidate.dataUrl.length
+          ) {
+            bestCandidate = { dataUrl, contentType: mime, fileSize };
+          }
+          if (dataUrl.length <= maxDataUrlChars && fileSize <= maxBinaryBytes) {
+            canvas.width = 0;
+            canvas.height = 0;
+            img.src = '';
+            return { dataUrl, contentType: mime, fileSize };
+          }
+        }
+      }
+
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+
+    img.src = '';
+    if (
+      bestCandidate &&
+      bestCandidate.dataUrl.length <= maxDataUrlChars &&
+      bestCandidate.fileSize <= maxBinaryBytes
+    ) {
+      return bestCandidate;
+    }
+    throw new Error('Photo is still too large to store directly. Please choose a smaller photo.');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+

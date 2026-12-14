@@ -7,12 +7,14 @@ import {
   Search,
   Maximize2,
   SlidersHorizontal,
+  Palette,
   X,
 } from 'lucide-react';
 import { FamilyTreeNodeCard } from './FamilyTreeNodeCard.tsx';
 import { getDisplayRelationshipLabel, getGenerationTitle } from '../lib/family-relationships.ts';
+import { getNodeTraitHighlightState } from '../lib/family-tree-traits.ts';
 import { FamilyLineageHierarchy } from './FamilyLineageHierarchy.tsx';
-import type { FamilyTreeGraph, FamilyTreeNode } from '../types.ts';
+import type { FamilyTreeGraph, FamilyTreeNode, TraitCategory } from '../types.ts';
 
 interface FamilyTreeCanvasProps {
   tree: FamilyTreeGraph;
@@ -20,6 +22,10 @@ interface FamilyTreeCanvasProps {
   layoutStyle: 'canvas' | 'hierarchy';
   density: 'compact' | 'comfortable';
   onDensityChange: (density: 'compact' | 'comfortable') => void;
+  colorByTrait?: boolean;
+  onColorByTraitChange?: (enabled: boolean) => void;
+  activeTraitCategory?: TraitCategory | 'none' | null;
+  spotlightPersonIds?: Set<number> | null;
   mobileSearchOpen?: boolean;
   onMobileSearchOpenChange?: (open: boolean) => void;
   fitTrigger?: number;
@@ -44,6 +50,10 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
   layoutStyle,
   density,
   onDensityChange,
+  colorByTrait = false,
+  onColorByTraitChange,
+  activeTraitCategory = null,
+  spotlightPersonIds = null,
   mobileSearchOpen = false,
   onMobileSearchOpenChange,
   fitTrigger = 0,
@@ -52,6 +62,13 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const canvasRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const getHighlight = (node: FamilyTreeNode) =>
+    colorByTrait
+      ? getNodeTraitHighlightState(node, {
+          activeCategory: activeTraitCategory,
+          spotlightPersonIds,
+        })
+      : { highlighted: false, dimmed: false };
 
   // Zoom controls
   const handleZoomIn = () => setZoom((z) => Math.min(Math.round((z + 0.15) * 100) / 100, 1.8));
@@ -176,6 +193,23 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                 />
               </div>
 
+              {onColorByTraitChange && (
+                <button
+                  type="button"
+                  onClick={() => onColorByTraitChange(!colorByTrait)}
+                  aria-pressed={colorByTrait}
+                  title="Shade people by their dominant accepted trait category"
+                  className={`min-h-10 rounded-lg border px-3 text-xs font-semibold flex items-center gap-1.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#05224C] ${
+                    colorByTrait
+                      ? 'border-[#05224C] bg-[#05224C] text-white shadow-2xs'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <Palette aria-hidden="true" className="w-3.5 h-3.5" />
+                  <span>Colour by trait</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => onDensityChange(density === 'compact' ? 'comfortable' : 'compact')}
@@ -253,6 +287,9 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
           <FamilyLineageHierarchy
             tree={tree}
             onSelectNode={onSelectNode}
+            colorByTrait={colorByTrait}
+            activeTraitCategory={activeTraitCategory}
+            spotlightPersonIds={spotlightPersonIds}
           />
         </div>
       ) : (
@@ -297,14 +334,20 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                       accentClass={gen === 1 ? 'text-sky-800' : 'text-slate-500'}
                     />
                     <div className="flex w-full sm:w-auto items-center justify-center gap-2.5 sm:gap-3.5 flex-wrap max-w-4xl">
-                      {tierNodes.map((node) => (
-                        <FamilyTreeNodeCard
-                          key={node.personId}
-                          node={node}
-                          onClick={onSelectNode}
-                          density={density}
-                        />
-                      ))}
+                      {tierNodes.map((node) => {
+                        const hl = getHighlight(node);
+                        return (
+                          <FamilyTreeNodeCard
+                            key={node.personId}
+                            node={node}
+                            onClick={onSelectNode}
+                            density={density}
+                            colorByTrait={colorByTrait}
+                            highlighted={hl.highlighted}
+                            dimmed={hl.dimmed}
+                          />
+                        );
+                      })}
                     </div>
 
                     {/* Pedigree Branch Drop */}
@@ -326,14 +369,20 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                   const showSelf = matchesSearch(selfNode);
                   return (
                     <div className="flex w-full sm:w-auto items-stretch justify-center gap-2 sm:gap-3 flex-wrap">
-                      {showSelf && (
-                        <FamilyTreeNodeCard
-                          node={selfNode}
-                          onClick={onSelectNode}
-                          isFocused
-                          density={density}
-                        />
-                      )}
+                      {showSelf && (() => {
+                        const hl = getHighlight(selfNode);
+                        return (
+                          <FamilyTreeNodeCard
+                            node={selfNode}
+                            onClick={onSelectNode}
+                            isFocused
+                            density={density}
+                            colorByTrait={colorByTrait}
+                            highlighted={hl.highlighted}
+                            dimmed={hl.dimmed}
+                          />
+                        );
+                      })()}
 
                       {showSelf && visibleSpouses.length > 0 && (
                         <div aria-hidden="true" className="flex items-center self-center">
@@ -341,14 +390,20 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                         </div>
                       )}
 
-                      {visibleSpouses.map((node) => (
-                        <FamilyTreeNodeCard
-                          key={node.personId}
-                          node={node}
-                          onClick={onSelectNode}
-                          density={density}
-                        />
-                      ))}
+                      {visibleSpouses.map((node) => {
+                        const hl = getHighlight(node);
+                        return (
+                          <FamilyTreeNodeCard
+                            key={node.personId}
+                            node={node}
+                            onClick={onSelectNode}
+                            density={density}
+                            colorByTrait={colorByTrait}
+                            highlighted={hl.highlighted}
+                            dimmed={hl.dimmed}
+                          />
+                        );
+                      })}
                     </div>
                   );
                 })()}
@@ -360,14 +415,20 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                       {siblings.every((s) => s.relationshipType === 'sibling') ? 'Siblings' : 'Siblings & Peers'} · {siblings.length}
                     </span>
                     <div className="flex w-full sm:w-auto items-center justify-center gap-2.5 sm:gap-3 flex-wrap max-w-3xl">
-                      {siblings.filter(matchesSearch).map((node) => (
-                        <FamilyTreeNodeCard
-                          key={node.personId}
-                          node={node}
-                          onClick={onSelectNode}
-                          density={density}
-                        />
-                      ))}
+                      {siblings.filter(matchesSearch).map((node) => {
+                        const hl = getHighlight(node);
+                        return (
+                          <FamilyTreeNodeCard
+                            key={node.personId}
+                            node={node}
+                            onClick={onSelectNode}
+                            density={density}
+                            colorByTrait={colorByTrait}
+                            highlighted={hl.highlighted}
+                            dimmed={hl.dimmed}
+                          />
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -395,14 +456,20 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                       accentClass={gen === -1 ? 'text-emerald-800' : 'text-teal-800'}
                     />
                     <div className="flex w-full sm:w-auto items-center justify-center gap-2.5 sm:gap-3.5 flex-wrap max-w-4xl">
-                      {tierNodes.map((node) => (
-                        <FamilyTreeNodeCard
-                          key={node.personId}
-                          node={node}
-                          onClick={onSelectNode}
-                          density={density}
-                        />
-                      ))}
+                      {tierNodes.map((node) => {
+                        const hl = getHighlight(node);
+                        return (
+                          <FamilyTreeNodeCard
+                            key={node.personId}
+                            node={node}
+                            onClick={onSelectNode}
+                            density={density}
+                            colorByTrait={colorByTrait}
+                            highlighted={hl.highlighted}
+                            dimmed={hl.dimmed}
+                          />
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -413,14 +480,20 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                 <div className="flex flex-col items-center space-y-2.5 pt-3 w-full">
                   <GenerationDivider label="Extended Kinship" accentClass="text-purple-800" />
                   <div className="flex w-full sm:w-auto items-center justify-center gap-2.5 sm:gap-3.5 flex-wrap max-w-4xl">
-                    {extended.filter(matchesSearch).map((node) => (
-                      <FamilyTreeNodeCard
-                        key={node.personId}
-                        node={node}
-                        onClick={onSelectNode}
-                        density={density}
-                      />
-                    ))}
+                    {extended.filter(matchesSearch).map((node) => {
+                      const hl = getHighlight(node);
+                      return (
+                        <FamilyTreeNodeCard
+                          key={node.personId}
+                          node={node}
+                          onClick={onSelectNode}
+                          density={density}
+                          colorByTrait={colorByTrait}
+                          highlighted={hl.highlighted}
+                          dimmed={hl.dimmed}
+                        />
+                      );
+                    })}
                   </div>
                 </div>
               )}

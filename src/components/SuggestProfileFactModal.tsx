@@ -194,14 +194,15 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
   };
 
   const handleUnblockInline = async () => {
-    if (!eligibility?.targetUid) return;
+    const targetKey = eligibility?.targetUid || eligibility?.targetMemberId;
+    if (!targetKey) return;
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      await unblockRelativeFs(suggesterUid, eligibility.targetUid);
+      await unblockRelativeFs(suggesterUid, targetKey);
       await loadData();
     } catch (err) {
-      setErrorMsg(formatFirestoreUiError(err, 'Could not unblock relative.'));
+      setErrorMsg(formatFirestoreUiError(err, 'Could not remove hide & block.'));
     } finally {
       setSubmitting(false);
     }

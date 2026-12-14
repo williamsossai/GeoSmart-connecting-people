@@ -57,6 +57,55 @@ export function buildInvitationLink(inviteCode: string): string {
   return `${origin}/family/invitations?invite=${encodeURIComponent(inviteCode.trim())}`;
 }
 
+export const PENDING_HANDOVER_STORAGE_KEY = 'geosmart_pending_handover_code';
+
+export function getPendingHandoverCode(): string | null {
+  try {
+    const val = window.sessionStorage.getItem(PENDING_HANDOVER_STORAGE_KEY);
+    return val && /^[A-Za-z0-9_-]{8,64}$/.test(val.trim()) ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setPendingHandoverCode(code: string): void {
+  const clean = code.trim();
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(clean)) return;
+  try {
+    window.sessionStorage.setItem(PENDING_HANDOVER_STORAGE_KEY, clean);
+  } catch {
+    // Ignore storage unavailability in restricted contexts
+  }
+}
+
+export function clearPendingHandoverCode(): void {
+  try {
+    window.sessionStorage.removeItem(PENDING_HANDOVER_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function extractHandoverCodeFromLocation(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('handover') || '';
+    const clean = raw.trim();
+    if (/^[A-Za-z0-9_-]{8,64}$/.test(clean)) {
+      return clean;
+    }
+  } catch {
+    // Ignore malformed query
+  }
+  return null;
+}
+
+export function buildChildHandoverLink(handoverCode: string): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return `${origin}/family/invitations?handover=${encodeURIComponent(handoverCode.trim())}`;
+}
+
 export function formatPermissionLabel(level: BranchPermissionLevel | undefined | null): string {
   switch (level) {
     case 'edit':

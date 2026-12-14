@@ -32,6 +32,7 @@ import type {
 import {
   deleteFamilyStoryFs,
   getFamilyStoriesFs,
+  getStoryPhotoFallbackFs,
   listSkippedPromptIdsFs,
   revokeConsentRecordFs,
   skipFamilyPromptFs,
@@ -42,8 +43,10 @@ import { getPromptById, type FamilyPromptItem } from '../lib/family-prompts.ts';
 import {
   formatCompactFileSize,
   formatDurationSeconds,
+  formatMediaFetchError,
   MAX_STORY_MEDIA_BYTES,
   MAX_STORY_PHOTO_BYTES,
+  materializeBlobForUpload,
   optimizePhotoForLowBandwidth,
   pickSupportedAudioRecorderMime,
   resolveStoryUploadContentType,
@@ -88,6 +91,8 @@ interface PersonMemoriesPanelProps {
   variant?: 'modal' | 'page';
   /** Show the Gentle Family Prompts library and Prompt of the Week */
   showPrompts?: boolean;
+  /** Optional right-side header action when rendered as a standalone Family tab */
+  headerAction?: React.ReactNode;
 }
 
 export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
@@ -99,6 +104,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   onStoriesChanged,
   variant = 'page',
   showPrompts = false,
+  headerAction,
 }) => {
   const { currentUser, idToken } = useAuth();
   const { t } = useTranslation();
@@ -596,14 +602,18 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
     setOptimizingPhoto(true);
     try {
       const optimized = await optimizePhotoForLowBandwidth(file);
-      if (optimized.blob.size > MAX_STORY_PHOTO_BYTES) {
+      const materialized = await materializeBlobForUpload(
+        optimized.blob,
+        optimized.contentType,
+      );
+      if (materialized.size > MAX_STORY_PHOTO_BYTES) {
         setError('Please choose a photo smaller than 15 MB.');
         return;
       }
       if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
-      const localUrl = URL.createObjectURL(optimized.blob);
+      const localUrl = URL.createObjectURL(materialized);
       setPreviewObjectUrl(localUrl);
-      setSelectedBlob(optimized.blob);
+      setSelectedBlob(materialized);
       setSelectedFileName(optimized.fileName);
       setSelectedContentType(optimized.contentType);
       setTitle((prev) => {
@@ -808,7 +818,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
         setError('error' in result ? result.error : 'Upload failed.');
       }
     } catch (saveErr: any) {
-      setError(saveErr?.message || 'Could not save this item.');
+      setError(formatMediaFetchError(saveErr, 'Could not save this item.'));
     } finally {
       setSaving(false);
     }
@@ -875,19 +885,61 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
     setMediaLoadingId(story.id);
     setError(null);
     try {
+      if (story.mediaType === 'photo' && story.storagePath.includes('/smedia_')) {
+        const directUrl = await getStoryPhotoFallbackFs(currentUser.uid, {
+          storyId: story.storyId,
+          ownerUid: story.ownerUid,
+          storagePath: story.storagePath,
+        });
+        if (directUrl) {
+          setLoadedMediaMap((prev) => ({ ...prev, [story.id]: directUrl }));
+          setActiveMediaStoryId(story.id);
+          setLightboxImage({ src: directUrl, title: story.title });
+          return;
+        }
+      }
+
       const token = await getFreshToken();
       const ownerQuery =
         story.ownerUid && story.ownerUid !== currentUser.uid
           ? `?ownerUid=${encodeURIComponent(story.ownerUid)}`
           : '';
-      const response = await fetch(
-        `/api/family/stories/${encodeURIComponent(story.storyId)}/media${ownerQuery}`,
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-      if (!response.ok) {
+      let response: Response | null = null;
+      let fetchErr: unknown = null;
+      try {
+        response = await fetch(
+          `/api/family/stories/${encodeURIComponent(story.storyId)}/media${ownerQuery}`,
+          {
+            redirect: 'manual',
+            headers: { Authorization: `Bearer ${token}` },
+          },
+        );
+      } catch (err) {
+        fetchErr = err;
+      }
+
+      if (!response || !response.ok || response.type === 'opaqueredirect') {
+        if (story.mediaType === 'photo') {
+          const fallbackUrl = await getStoryPhotoFallbackFs(currentUser.uid, {
+            storyId: story.storyId,
+            ownerUid: story.ownerUid,
+            storagePath: story.storagePath,
+          });
+          if (fallbackUrl) {
+            setLoadedMediaMap((prev) => ({ ...prev, [story.id]: fallbackUrl }));
+            setActiveMediaStoryId(story.id);
+            setLightboxImage({ src: fallbackUrl, title: story.title });
+            return;
+          }
+        }
+        if (fetchErr) throw fetchErr;
+        if (!response || response.type === 'opaqueredirect') {
+          throw new Error('Could not reach the media service.');
+        }
         const errPayload = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(errPayload.error || 'Could not load this file.');
       }
+
       const blob = await response.blob();
       const objectUrl = URL.createObjectURL(blob);
       setLoadedMediaMap((prev) => ({ ...prev, [story.id]: objectUrl }));
@@ -896,7 +948,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
         setLightboxImage({ src: objectUrl, title: story.title });
       }
     } catch (mediaErr: any) {
-      setError(mediaErr?.message || 'Could not load this media item.');
+      setError(formatMediaFetchError(mediaErr, 'Could not load this media item.'));
     } finally {
       setMediaLoadingId(null);
     }
@@ -1159,8 +1211,8 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   return (
     <div className={variant === 'modal' ? 'space-y-3.5' : 'space-y-5'}>
       {/* Section Header */}
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <h4
             className={
               variant === 'modal'
@@ -1180,6 +1232,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
             </p>
           )}
         </div>
+        {headerAction && <div className="shrink-0">{headerAction}</div>}
       </div>
 
       {/* Offline banner */}
@@ -1221,13 +1274,13 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       />
 
       {/* Quick One-Tap Capture Bar */}
-      <div className={variant === 'modal' ? 'grid grid-cols-3 gap-2' : 'grid grid-cols-1 sm:grid-cols-3 gap-2'}>
+      <div className="grid grid-cols-3 gap-2">
         <button
           type="button"
           aria-label={isRecording ? 'Tap to stop recording voice note' : t('stories.tapRecord')}
           onClick={() => void handleOneTapRecordToggle()}
           className={`${
-            variant === 'modal' ? 'min-h-11 px-2.5' : 'min-h-12 px-3.5'
+            variant === 'modal' ? 'min-h-11 px-2' : 'min-h-11 sm:min-h-12 px-2 sm:px-3.5'
           } rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
             isRecording
               ? 'bg-red-600 hover:bg-red-700 text-white shadow-xs'
@@ -1242,7 +1295,10 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           ) : (
             <>
               <Mic className="h-3.5 w-3.5 shrink-0" />
-              <span>{variant === 'modal' ? t('stories.tapRecordShort') : t('stories.tapRecord')}</span>
+              <span className="sm:hidden">{t('stories.tapRecordShort')}</span>
+              <span className="hidden sm:inline">
+                {variant === 'modal' ? t('stories.tapRecordShort') : t('stories.tapRecord')}
+              </span>
             </>
           )}
         </button>
@@ -1255,11 +1311,14 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
             photoInputRef.current?.click();
           }}
           className={`${
-            variant === 'modal' ? 'min-h-11 px-2.5' : 'min-h-12 px-3.5'
+            variant === 'modal' ? 'min-h-11 px-2' : 'min-h-11 sm:min-h-12 px-2 sm:px-3.5'
           } rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap disabled:opacity-50`}
         >
           <Camera className="h-3.5 w-3.5 shrink-0" />
-          <span>{variant === 'modal' ? t('stories.addPhotoShort') : t('stories.addPhoto')}</span>
+          <span className="sm:hidden">{t('stories.addPhotoShort')}</span>
+          <span className="hidden sm:inline">
+            {variant === 'modal' ? t('stories.addPhotoShort') : t('stories.addPhoto')}
+          </span>
         </button>
 
         <button
@@ -1267,11 +1326,14 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           disabled={isRecording}
           onClick={() => openQuickAction('story')}
           className={`${
-            variant === 'modal' ? 'min-h-11 px-2.5' : 'min-h-12 px-3.5'
+            variant === 'modal' ? 'min-h-11 px-2' : 'min-h-11 sm:min-h-12 px-2 sm:px-3.5'
           } rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap disabled:opacity-50`}
         >
           <Plus className="h-3.5 w-3.5 shrink-0" />
-          <span>{variant === 'modal' ? t('stories.writeStoryShort') : t('stories.writeStory')}</span>
+          <span className="sm:hidden">{t('stories.writeStoryShort')}</span>
+          <span className="hidden sm:inline">
+            {variant === 'modal' ? t('stories.writeStoryShort') : t('stories.writeStory')}
+          </span>
         </button>
       </div>
 

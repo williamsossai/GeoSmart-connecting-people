@@ -94,6 +94,9 @@ function resolveLocalStoryFiles(storagePath: string) {
   };
 }
 
+const BUCKET_READY_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedBucketReady: { cacheKey: string; verifiedAt: number } | null = null;
+
 async function isSupabaseStoryBucketReady(): Promise<{
   ready: boolean;
   reason?: string;
@@ -102,9 +105,19 @@ async function isSupabaseStoryBucketReady(): Promise<{
   if (!config) return { ready: false, reason: 'unconfigured' };
 
   const { baseUrl, secretKey, bucket } = config;
+  const cacheKey = `${baseUrl}::${bucket}`;
+  if (
+    cachedBucketReady &&
+    cachedBucketReady.cacheKey === cacheKey &&
+    Date.now() - cachedBucketReady.verifiedAt < BUCKET_READY_CACHE_TTL_MS
+  ) {
+    return { ready: true };
+  }
+
   try {
     let response = await fetch(`${baseUrl}/storage/v1/bucket/${encodeURIComponent(bucket)}`, {
       headers: storageHeaders(secretKey),
+      signal: AbortSignal.timeout(10000),
     });
 
     let bucketMissing = response.status === 404;
@@ -132,10 +145,12 @@ async function isSupabaseStoryBucketReady(): Promise<{
           file_size_limit: STORY_BUCKET_LIMIT,
           allowed_mime_types: STORY_MIME_TYPES,
         }),
+        signal: AbortSignal.timeout(10000),
       });
       if (response.status === 409 || response.ok) {
         response = await fetch(`${baseUrl}/storage/v1/bucket/${encodeURIComponent(bucket)}`, {
           headers: storageHeaders(secretKey),
+          signal: AbortSignal.timeout(10000),
         });
       }
     }
@@ -143,27 +158,72 @@ async function isSupabaseStoryBucketReady(): Promise<{
     if (!response.ok) {
       return { ready: false, reason: `HTTP ${response.status}` };
     }
-    const details = (await response.json()) as { public?: boolean };
+    const details = (await response.json()) as {
+      public?: boolean;
+      file_size_limit?: number | null;
+      allowed_mime_types?: string[] | null;
+    };
     if (details.public !== false) {
       return { ready: false, reason: 'bucket_not_private' };
     }
+
+    const existingMimes = Array.isArray(details.allowed_mime_types)
+      ? new Set(details.allowed_mime_types.map((m) => String(m).trim().toLowerCase()))
+      : null;
+    const missingMime =
+      existingMimes !== null &&
+      STORY_MIME_TYPES.some((mime) => !existingMimes.has(mime.toLowerCase()));
+    const limitTooSmall =
+      typeof details.file_size_limit === 'number' && details.file_size_limit < STORY_BUCKET_LIMIT;
+
+    if (missingMime || limitTooSmall) {
+      const updateRes = await fetch(`${baseUrl}/storage/v1/bucket/${encodeURIComponent(bucket)}`, {
+        method: 'PUT',
+        headers: storageHeaders(secretKey, 'application/json'),
+        body: JSON.stringify({
+          id: bucket,
+          name: bucket,
+          public: false,
+          file_size_limit: STORY_BUCKET_LIMIT,
+          allowed_mime_types: STORY_MIME_TYPES,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!updateRes.ok) {
+        const updateErr = await updateRes.text().catch(() => '');
+        console.warn(`[GeoSmart] Failed to update Supabase bucket ${bucket} (${updateRes.status}): ${updateErr}`);
+        return { ready: false, reason: `bucket_update_HTTP_${updateRes.status}` };
+      }
+    }
+
+    cachedBucketReady = { cacheKey, verifiedAt: Date.now() };
     return { ready: true };
-  } catch {
+  } catch (err) {
+    console.warn('[GeoSmart] Supabase story bucket check error:', err instanceof Error ? err.message : err);
     return { ready: false, reason: 'unreachable' };
   }
 }
 
 export async function getFamilyStoryStorageStatus() {
-  const supaStatus = await isSupabaseStoryBucketReady();
-  if (supaStatus.ready) {
+  const config = getStorageConfig();
+  if (config) {
+    const supaStatus = await isSupabaseStoryBucketReady();
+    if (supaStatus.ready) {
+      return {
+        configured: true,
+        ready: true,
+        mode: 'cloud' as const,
+        message: null,
+      };
+    }
     return {
       configured: true,
-      ready: true,
+      ready: false,
       mode: 'cloud' as const,
-      message: null,
+      message: `Private cloud media storage is temporarily unavailable (${supaStatus.reason || 'unknown'}).`,
     };
   }
-  // Local persistent storage fallback keeps private family stories, photos & voice notes working smoothly.
+  // Local storage fallback for environments where cloud storage is not configured.
   return {
     configured: true,
     ready: true,
@@ -180,26 +240,22 @@ export async function uploadFamilyStoryObject(
   const config = getStorageConfig();
   if (config) {
     const supaStatus = await isSupabaseStoryBucketReady();
-    if (supaStatus.ready) {
-      try {
-        const response = await fetch(
-          `${config.baseUrl}/storage/v1/object/${encodeURIComponent(config.bucket)}/${encodedPath(storagePath)}`,
-          {
-            method: 'POST',
-            headers: { ...storageHeaders(config.secretKey, contentType), 'x-upsert': 'false' },
-            body: new Uint8Array(bytes),
-          },
-        );
-        if (response.ok) {
-          return;
-        }
-        console.warn(`[GeoSmart] Supabase story upload returned HTTP ${response.status}; using local fallback.`);
-      } catch (err) {
-        console.warn('[GeoSmart] Supabase story upload failed; using local fallback.', err instanceof Error ? err.message : '');
-      }
-    } else {
-      console.warn(`[GeoSmart] Supabase story bucket unavailable (${supaStatus.reason || 'unknown'}); using local fallback.`);
+    if (!supaStatus.ready) {
+      throw new Error(`Private cloud media storage is not ready (${supaStatus.reason || 'unknown'}).`);
     }
+    const response = await fetch(
+      `${config.baseUrl}/storage/v1/object/${encodeURIComponent(config.bucket)}/${encodedPath(storagePath)}`,
+      {
+        method: 'POST',
+        headers: { ...storageHeaders(config.secretKey, contentType), 'x-upsert': 'false' },
+        body: new Uint8Array(bytes),
+      },
+    );
+    if (response.ok) {
+      return;
+    }
+    const errText = await response.text().catch(() => '');
+    throw new Error(`Supabase story upload failed (HTTP ${response.status}): ${errText || 'unknown error'}`);
   }
 
   const { dir, binPath, metaPath } = resolveLocalStoryFiles(storagePath);

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from './AuthContext.tsx';
 import { AlertTriangle, Trash2 } from 'lucide-react';
-import { deleteUserAccountFs, getFamilyStoriesFs } from '../lib/firestore-repo.ts';
+import { collectUserWallMediaPathsFs, deleteUserAccountFs, getFamilyStoriesFs } from '../lib/firestore-repo.ts';
 import { auth } from '../lib/firebase.ts';
 import { clearOfflineUserData } from '../lib/offline-vault.ts';
 import { useTranslation } from '../i18n/LanguageContext.tsx';
@@ -29,10 +29,16 @@ export const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({ isOpen, 
     try {
       setStatusStep('Removing uploaded photos, voice notes, and profile picture…');
       const token = (await auth.currentUser?.getIdToken().catch(() => null)) || idToken;
-      const ownedStories = await getFamilyStoriesFs(currentUser.uid).catch(() => []);
-      const storagePaths = ownedStories
-        .filter((s) => s.isOwner && s.storagePath)
-        .map((s) => s.storagePath!);
+      const [ownedStories, wallStoragePaths] = await Promise.all([
+        getFamilyStoriesFs(currentUser.uid).catch(() => []),
+        collectUserWallMediaPathsFs(currentUser.uid).catch(() => [] as string[]),
+      ]);
+      const storagePaths = Array.from(
+        new Set([
+          ...ownedStories.filter((s) => s.isOwner && s.storagePath).map((s) => s.storagePath!),
+          ...wallStoragePaths,
+        ]),
+      );
 
       if (token && navigator.onLine) {
         await fetch('/api/account/media', {

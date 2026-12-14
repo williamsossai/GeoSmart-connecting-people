@@ -85,7 +85,15 @@ function getTodayIsoYmd(): string {
   return `${y}-${m}-${d}`;
 }
 
-export const FamilyEventsView: React.FC = () => {
+interface FamilyEventsViewProps {
+  headerAction?: React.ReactNode;
+  topSlot?: React.ReactNode;
+}
+
+export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
+  headerAction,
+  topSlot,
+}) => {
   const { currentUser, userOverview } = useAuth();
   const [events, setEvents] = useState<FamilyEventRecord[]>([]);
   const [accessibleBranches, setAccessibleBranches] = useState<AccessibleEventBranch[]>([]);
@@ -354,26 +362,32 @@ export const FamilyEventsView: React.FC = () => {
   return (
     <div className="max-w-5xl mx-auto px-3 sm:px-6 py-4 sm:py-8 space-y-5">
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-1">
+      <div className="flex items-start justify-between gap-3 sm:items-end">
+        <div className="min-w-0 space-y-1">
           <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
             Family events
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 max-w-2xl">
+          <p className="hidden sm:block text-sm text-slate-600 max-w-2xl">
             Private branch events for birthdays, weddings, reunions, and memorials. Only relatives in the selected branch can view or reply.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreateModal}
-          disabled={accessibleBranches.length === 0}
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white transition shadow-xs disabled:opacity-50 shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New event</span>
-        </button>
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {headerAction}
+          <button
+            type="button"
+            onClick={openCreateModal}
+            disabled={accessibleBranches.length === 0}
+            className="inline-flex min-h-11 sm:min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#05224C] hover:bg-[#07306b] px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white transition shadow-xs disabled:opacity-50 shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span className="sm:hidden">New</span>
+            <span className="hidden sm:inline">New event</span>
+          </button>
+        </div>
       </div>
+
+      {topSlot}
 
       {/* Automatic Birthday & Anniversary info strip */}
       <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 flex items-start gap-2.5">
@@ -405,10 +419,25 @@ export const FamilyEventsView: React.FC = () => {
 
       {/* Filter Bar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="sm:hidden">
+          <select
+            aria-label="Filter family events"
+            value={filterTab}
+            onChange={(e) => setFilterTab(e.target.value as EventFilterTab)}
+            className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+          >
+            <option value="all">All events</option>
+            <option value="upcoming">Upcoming</option>
+            <option value="milestones">Birthdays &amp; anniversaries</option>
+            <option value="gatherings">Weddings &amp; reunions</option>
+            <option value="memorial">Memorials</option>
+          </select>
+        </div>
+
         <div
           role="group"
           aria-label="Filter family events"
-          className="flex flex-wrap gap-1.5"
+          className="hidden sm:flex flex-wrap gap-1.5"
         >
           {(
             [

@@ -8,7 +8,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   HelpCircle,
-  LayoutGrid,
   GitFork,
   GitBranch,
   Mail,
@@ -16,16 +15,17 @@ import {
   SlidersHorizontal,
   Maximize2,
   Eye,
-  FolderHeart,
-  Video,
   Compass,
   Shuffle,
   X,
   Pencil,
   Shield,
-  CalendarDays,
+  Lock,
+  Palette,
+  Sparkles,
 } from 'lucide-react';
 import type {
+  ChildProfileRecord,
   FamilyMemberWithPerson,
   FamilyStorySummary,
   FamilyTreeGraph,
@@ -35,10 +35,22 @@ import type {
   RelationshipType,
   SharedBranchMemberRecord,
   SharedBranchSummary,
+  TraitCategory,
 } from '../types.ts';
 import { KinshipDiscoveryBanner } from './KinshipDiscoveryBanner.tsx';
 import { OverflowMenu } from './OverflowMenu.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
+import {
+  CommonTraitsView,
+  TraitCategoryIcon,
+  TreeTraitLegend,
+} from './FamilyTreeTraitsPanel.tsx';
+import {
+  TRAIT_CATEGORY_PALETTE,
+  getDominantTraitCategory,
+  getNodeTraitHighlightState,
+  type CommonTreeTraitGroup,
+} from '../lib/family-tree-traits.ts';
 import { useInvitationNotifications } from './InvitationNotificationsContext.tsx';
 import { useTranslation } from '../i18n/LanguageContext.tsx';
 import { formatFirestoreUiError } from '../lib/firebase.ts';
@@ -50,6 +62,8 @@ import {
   OFFLINE_SYNC_COMPLETE_EVENT,
   saveFormDraft,
 } from '../lib/offline-sync.ts';
+
+import type { FamilySubView } from '../lib/workspace-routes.ts';
 
 const FamilyTreeCanvas = lazy(() =>
   import('./FamilyTreeCanvas.tsx').then((m) => ({ default: m.FamilyTreeCanvas })),
@@ -63,11 +77,17 @@ const FamilyInvitationsModal = lazy(() =>
 const FamilyStoriesView = lazy(() =>
   import('./FamilyStoriesView.tsx').then((m) => ({ default: m.FamilyStoriesView })),
 );
-const FamilyGroupsView = lazy(() =>
-  import('./FamilyGroupsView.tsx').then((m) => ({ default: m.FamilyGroupsView })),
+const FamilyGatherView = lazy(() =>
+  import('./FamilyGatherView.tsx').then((m) => ({ default: m.FamilyGatherView })),
 );
-const FamilyEventsView = lazy(() =>
-  import('./FamilyEventsView.tsx').then((m) => ({ default: m.FamilyEventsView })),
+const FamilyWallView = lazy(() =>
+  import('./FamilyWallView.tsx').then((m) => ({ default: m.FamilyWallView })),
+);
+const ChildProfileModal = lazy(() =>
+  import('./ChildProfileModal.tsx').then((m) => ({ default: m.ChildProfileModal })),
+);
+const ChildHandoverReviewModal = lazy(() =>
+  import('./ChildHandoverReviewModal.tsx').then((m) => ({ default: m.ChildHandoverReviewModal })),
 );
 import {
   familyGenderOptions,
@@ -89,14 +109,22 @@ import {
   getUserFamilyFs,
   getUserFamilyTreeFs,
   getUserPlacesFs,
+  listCloseFamilyChildProfilesFs,
+  listGuardianChildProfilesFs,
+  listMyClaimedChildProfilesFs,
   removeRelationshipFs,
   updateMemberInSharedBranchFs,
 } from '../lib/firestore-repo.ts';
+import {
+  formatEighteenthBirthdayFriendly,
+  isAtLeast18Ymd,
+  isUnder18Ymd,
+} from '../lib/age-utils.ts';
 import { describePermissionLevel, formatPermissionLabel } from '../lib/branch-sharing.ts';
 
 interface FamilyViewProps {
-  activeSubView?: 'overview' | 'tree' | 'groups' | 'invitations' | 'stories' | 'events';
-  onSubViewChange?: (view: 'overview' | 'tree' | 'groups' | 'invitations' | 'stories' | 'events') => void;
+  activeSubView?: FamilySubView;
+  onSubViewChange?: (view: FamilySubView) => void;
   onNavigateToPlaces?: () => void;
 }
 
@@ -149,20 +177,46 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
   const { t } = useTranslation();
   const { pendingCount, hasUnreadActivity, alertsEnabled, markInvitationActivityRead, refreshInvitationNotifications } = useInvitationNotifications();
 
-  // Sub-view: 'overview' (My Family page with Family Overview) vs 'tree' / 'groups' / 'invitations' / 'stories' / 'events'
-  const [internalSubView, setInternalSubView] = useState<'overview' | 'tree' | 'groups' | 'invitations' | 'stories' | 'events'>('overview');
+  // Sub-view: unified People & Tree ('overview' | 'tree' | 'invitations') vs 'wall' / 'stories' / 'groups' / 'events'
+  const [internalSubView, setInternalSubView] = useState<FamilySubView>('overview');
   const subView = activeSubView ?? internalSubView;
-  const setSubView = (view: 'overview' | 'tree' | 'groups' | 'invitations' | 'stories' | 'events') => {
+  const setSubView = (view: FamilySubView) => {
     if (activeSubView === undefined) setInternalSubView(view);
     onSubViewChange?.(view);
   };
 
-  // Keep the three tree presentations together in one page-level selector.
-  const [familyDisplayMode, setFamilyDisplayMode] = useState<'tree' | 'lineage' | 'list'>('tree');
+  // Keep the tree presentations together in one mode selector inside People & Tree.
+  const [familyDisplayMode, setFamilyDisplayMode] = useState<'tree' | 'lineage' | 'common_traits'>('tree');
   const [cardDensity, setCardDensity] = useState<'compact' | 'comfortable'>('compact');
+  const [colorByTrait, setColorByTrait] = useState(false);
+  const [activeTraitCategory, setActiveTraitCategory] = useState<TraitCategory | 'none' | null>(null);
+  const [spotlightTrait, setSpotlightTrait] = useState<{ label: string; personIds: Set<number> } | null>(null);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [fitTrigger, setFitTrigger] = useState(0);
   const [familyOverviewView, setFamilyOverviewView] = useState<FamilyOverviewView>('all');
+
+  const handleToggleColorByTrait = (enabled: boolean) => {
+    setColorByTrait(enabled);
+    if (!enabled) {
+      setActiveTraitCategory(null);
+      setSpotlightTrait(null);
+    }
+  };
+
+  const handleSelectLegendCategory = (cat: TraitCategory | 'none' | null) => {
+    setSpotlightTrait(null);
+    setActiveTraitCategory(cat);
+  };
+
+  const handleHighlightCommonTraitOnTree = (group: CommonTreeTraitGroup) => {
+    setColorByTrait(true);
+    setActiveTraitCategory(null);
+    setSpotlightTrait({
+      label: group.trait.name,
+      personIds: new Set(group.people.map((p) => p.personId)),
+    });
+    setFamilyDisplayMode('tree');
+  };
 
   // Data states
   const [treeData, setTreeData] = useState<FamilyTreeGraph | null>(null);
@@ -170,7 +224,14 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
   const [sharedBranches, setSharedBranches] = useState<SharedBranchSummary[]>([]);
   const [stories, setStories] = useState<FamilyStorySummary[]>([]);
   const [places, setPlaces] = useState<PlaceWithConnection[]>([]);
+  const [guardianChildren, setGuardianChildren] = useState<ChildProfileRecord[]>([]);
+  const [closeFamilyChildren, setCloseFamilyChildren] = useState<ChildProfileRecord[]>([]);
+  const [claimedChildren, setClaimedChildren] = useState<ChildProfileRecord[]>([]);
+  const [showChildModal, setShowChildModal] = useState(false);
+  const [editingChild, setEditingChild] = useState<ChildProfileRecord | null>(null);
+  const [reviewingChild, setReviewingChild] = useState<ChildProfileRecord | null>(null);
   const [loading, setLoading] = useState(true);
+  const isCurrentUserMinor = isUnder18Ymd(userOverview?.profile.birthDate);
 
   // Shared branch add/edit modal state
   const [sharedBranchModal, setSharedBranchModal] = useState<{
@@ -501,18 +562,24 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     if (!currentUser?.uid) return null;
     setLoading(true);
     try {
-      const [tData, lData, sData, pData, sbData] = await Promise.all([
+      const [tData, lData, sData, pData, sbData, gChildren, cfChildren, clChildren] = await Promise.all([
         getUserFamilyTreeFs(currentUser.uid),
         getUserFamilyFs(currentUser.uid),
         getFamilyStoriesFs(currentUser.uid).catch(() => [] as FamilyStorySummary[]),
         getUserPlacesFs(currentUser.uid).catch(() => [] as PlaceWithConnection[]),
         getBranchesSharedWithMeFs(currentUser.uid).catch(() => [] as SharedBranchSummary[]),
+        listGuardianChildProfilesFs(currentUser.uid).catch(() => [] as ChildProfileRecord[]),
+        listCloseFamilyChildProfilesFs(currentUser.uid).catch(() => [] as ChildProfileRecord[]),
+        listMyClaimedChildProfilesFs(currentUser.uid).catch(() => [] as ChildProfileRecord[]),
       ]);
       setTreeData(tData);
       setMembers(lData);
       setStories(sData);
       setPlaces(pData);
       setSharedBranches(sbData);
+      setGuardianChildren(gChildren);
+      setCloseFamilyChildren(cfChildren);
+      setClaimedChildren(clChildren);
       return tData;
     } catch (err) {
       console.error('Failed to load family data:', err);
@@ -1182,12 +1249,15 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
       });
     }
 
-    // 14. Invite Living Placeholders (prioritize adults/elders/peers; never invite young/unmarried children)
+    // 14. Invite Living Placeholders (prioritize adults/elders/peers; never invite under-18 child profiles or young/unmarried children)
     const livingPlaceholder =
       members.find(
         (m) =>
           m.isLiving &&
           !m.hasAccount &&
+          !m.isMinorChild &&
+          !m.childProfileId &&
+          !isUnder18Ymd(m.birthDate) &&
           (getMemberGen(m) >= 0 || isAdultByTreeOrDates(m, 18)) &&
           (getKnownAge(m) === null || getKnownAge(m)! >= 18),
       );
@@ -1466,552 +1536,349 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     );
   };
 
-  if (subView === 'groups') {
-    return (
-      <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">{t('app.loadingView')}</div>}>
-        <FamilyGroupsView />
-      </Suspense>
-    );
-  }
+  const invitesHeaderButton = (
+    <button
+      type="button"
+      onClick={openInvitations}
+      aria-label={
+        pendingCount > 0
+          ? `${t('family.invitations')} (${pendingCount} pending)`
+          : t('family.invitations')
+      }
+      className="relative inline-flex min-h-11 min-w-11 sm:min-h-10 sm:min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-300 bg-white px-2.5 sm:px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
+    >
+      <Mail className="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 text-sky-600" aria-hidden="true" />
+      <span className="hidden sm:inline">{t('subnav.invitationsShort')}</span>
+      {pendingCount > 0 ? (
+        <span className="sm:hidden absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#05224C] px-1 text-[10px] font-bold leading-none text-white tabular-nums">
+          {pendingCount > 9 ? '9+' : pendingCount}
+        </span>
+      ) : alertsEnabled && hasUnreadActivity ? (
+        <span
+          aria-hidden="true"
+          className="sm:hidden absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white"
+        />
+      ) : null}
+      <span className="hidden sm:inline-flex">
+        <InvitationBadge pendingCount={pendingCount} showActivity={alertsEnabled && hasUnreadActivity} />
+      </span>
+    </button>
+  );
 
-  if (subView === 'stories') {
-    return (
-      <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">{t('app.loadingView')}</div>}>
-        <FamilyStoriesView members={members} />
-      </Suspense>
-    );
-  }
+  const activePeopleMode: 'overview' | 'tree' | 'lineage' | 'common_traits' =
+    subView === 'tree' ? familyDisplayMode : 'overview';
 
-  if (subView === 'events') {
-    return (
-      <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">{t('app.loadingView')}</div>}>
-        <FamilyEventsView />
-      </Suspense>
-    );
-  }
+  const selectPeopleMode = (mode: 'overview' | 'tree' | 'lineage' | 'common_traits') => {
+    if (mode === 'overview') {
+      setSubView('overview');
+      return;
+    }
+    setFamilyDisplayMode(mode);
+    setSubView('tree');
+  };
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-3 sm:py-8 space-y-4 sm:space-y-6">
-      {/* Notifications */}
-      {successMsg && (
-        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-          <span>{successMsg}</span>
-        </div>
-      )}
-
-      {errorMsg && (
-        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center space-x-2">
-          <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0" />
-          <span>{errorMsg}</span>
-        </div>
-      )}
-
-      {/* SUBVIEW 1: Family Tree Visualizer (Sub-view under My Family) */}
-      {subView === 'invitations' ? (
-        null
-      ) : subView === 'tree' ? (
-        <div className="space-y-3 sm:space-y-5">
-          {/* Compact Page Header */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div className="flex items-center justify-between gap-3 sm:block">
-              <div className="space-y-0.5 sm:space-y-1 min-w-0">
-                <h1 className="text-xl font-bold tracking-tight text-[#05224C] sm:text-3xl">{t('subnav.familyTree')}</h1>
-                <p className="hidden sm:block text-sm text-slate-500">
-                  {t('subnav.familyTreeHint')}.
-                </p>
-                <p className="text-xs font-medium text-slate-500 tabular-nums">
-                  {connectionsCount} {connectionsCount === 1 ? 'connection' : 'connections'} · {generationsCount} {generationsCount === 1 ? 'generation' : 'generations'}
-                </p>
-              </div>
-
-              {/* Mobile: primary Add action + 3-dotted menu for view modes, search, card size & invitations */}
-              <div className="flex sm:hidden items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => openAddModalFor(0, 'parent')}
-                  className="inline-flex min-h-10 items-center gap-1 px-3 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{t('family.addShort')}</span>
-                </button>
-                <OverflowMenu
-                  label="Family tree options"
-                  hasIndicatorDot={pendingCount > 0 || (alertsEnabled && hasUnreadActivity)}
-                  items={[
-                    {
-                      id: 'view-tree',
-                      label: 'Tree diagram',
-                      icon: <GitFork className="w-4 h-4" />,
-                      active: familyDisplayMode === 'tree',
-                      onClick: () => setFamilyDisplayMode('tree'),
-                    },
-                    {
-                      id: 'view-lineage',
-                      label: 'Lineage cascade',
-                      icon: <GitBranch className="w-4 h-4" />,
-                      active: familyDisplayMode === 'lineage',
-                      onClick: () => setFamilyDisplayMode('lineage'),
-                    },
-                    {
-                      id: 'view-list',
-                      label: 'List view',
-                      icon: <LayoutGrid className="w-4 h-4" />,
-                      active: familyDisplayMode === 'list',
-                      onClick: () => setFamilyDisplayMode('list'),
-                    },
-                    ...(familyDisplayMode === 'tree'
-                      ? [
-                          {
-                            id: 'search-tree',
-                            label: mobileSearchOpen ? 'Hide search' : 'Search relatives',
-                            icon: <Search className="w-4 h-4" />,
-                            dividerBefore: true,
-                            onClick: () => setMobileSearchOpen((open) => !open),
-                          },
-                          {
-                            id: 'toggle-density',
-                            label: cardDensity === 'compact' ? 'Use comfortable cards' : 'Use compact cards',
-                            icon: <SlidersHorizontal className="w-4 h-4" />,
-                            onClick: () =>
-                              setCardDensity((current) => (current === 'compact' ? 'comfortable' : 'compact')),
-                          },
-                          {
-                            id: 'fit-tree',
-                            label: 'Fit tree to screen',
-                            icon: <Maximize2 className="w-4 h-4" />,
-                            onClick: () => setFitTrigger((n) => n + 1),
-                          },
-                        ]
-                      : []),
-                    {
-                      id: 'invitations',
-                      label: 'Invitations',
-                      icon: <Mail className="w-4 h-4" />,
-                      badge: pendingCount > 0 ? pendingCount : null,
-                      dividerBefore: true,
-                      onClick: openInvitations,
-                    },
-                  ]}
-                />
-              </div>
+    <>
+      {subView === 'groups' || subView === 'events' ? (
+        <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">{t('app.loadingView')}</div>}>
+          <FamilyGatherView
+            mode={subView === 'events' ? 'events' : 'groups'}
+            onModeChange={(nextMode) => setSubView(nextMode)}
+            headerAction={invitesHeaderButton}
+          />
+        </Suspense>
+      ) : subView === 'stories' ? (
+        <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">{t('app.loadingView')}</div>}>
+          <FamilyStoriesView members={members} headerAction={invitesHeaderButton} />
+        </Suspense>
+      ) : subView === 'wall' ? (
+        <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">{t('app.loadingView')}</div>}>
+          <FamilyWallView headerAction={invitesHeaderButton} />
+        </Suspense>
+      ) : (
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 py-3 sm:py-8 space-y-3 sm:space-y-6">
+          {/* Notifications */}
+          {successMsg && (
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center space-x-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+              <span>{successMsg}</span>
             </div>
+          )}
 
-            {/* Desktop view selector + actions */}
-            <div className="hidden sm:flex items-center gap-2">
-              <div role="group" aria-label="Family display" className="flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1">
-                <button
-                  type="button"
-                  aria-pressed={familyDisplayMode === 'tree'}
-                  onClick={() => setFamilyDisplayMode('tree')}
-                  className={`flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition ${
-                    familyDisplayMode === 'tree'
-                      ? 'bg-white text-[#05224C] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                  title="Interactive family tree diagram"
-                >
-                  <GitFork className="w-3.5 h-3.5" />
-                  <span>Tree</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={familyDisplayMode === 'lineage'}
-                  onClick={() => setFamilyDisplayMode('lineage')}
-                  className={`flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition ${
-                    familyDisplayMode === 'lineage'
-                      ? 'bg-white text-[#05224C] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                  title="Vertical family lineage"
-                >
-                  <GitBranch className="w-3.5 h-3.5" />
-                  <span>Lineage</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={familyDisplayMode === 'list'}
-                  onClick={() => setFamilyDisplayMode('list')}
-                  className={`flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition ${
-                    familyDisplayMode === 'list'
-                      ? 'bg-white text-[#05224C] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  <span>List</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={openInvitations}
-                className="inline-flex min-h-10 items-center space-x-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition shadow-xs"
-              >
-                <Mail className="w-3.5 h-3.5 text-sky-600" />
-                <span>{t('family.invitations')}</span>
-                <InvitationBadge pendingCount={pendingCount} showActivity={alertsEnabled && hasUnreadActivity} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openAddModalFor(0, 'parent')}
-                className="inline-flex min-h-10 items-center space-x-1.5 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{t('family.addRelative')}</span>
-              </button>
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center space-x-2">
+              <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0" />
+              <span>{errorMsg}</span>
             </div>
-          </div>
+          )}
 
-          {/* Mobile View Switcher (Tree | Lineage | List) with 44px touch targets */}
-          <div
-            role="group"
-            aria-label="Mobile family view mode"
-            className="grid grid-cols-3 gap-1 sm:hidden rounded-xl border border-slate-200 bg-slate-100 p-1"
-          >
-            <button
-              type="button"
-              aria-pressed={familyDisplayMode === 'tree'}
-              onClick={() => setFamilyDisplayMode('tree')}
-              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
-                familyDisplayMode === 'tree'
-                  ? 'bg-white text-[#05224C] shadow-xs'
-                  : 'text-slate-600'
-              }`}
-            >
-              <GitFork className="w-3.5 h-3.5" />
-              <span>Tree</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={familyDisplayMode === 'lineage'}
-              onClick={() => setFamilyDisplayMode('lineage')}
-              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
-                familyDisplayMode === 'lineage'
-                  ? 'bg-white text-[#05224C] shadow-xs'
-                  : 'text-slate-600'
-              }`}
-            >
-              <GitBranch className="w-3.5 h-3.5" />
-              <span>Lineage</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={familyDisplayMode === 'list'}
-              onClick={() => setFamilyDisplayMode('list')}
-              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition ${
-                familyDisplayMode === 'list'
-                  ? 'bg-white text-[#05224C] shadow-xs'
-                  : 'text-slate-600'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span>List</span>
-            </button>
-          </div>
+          {subView === 'invitations' ? null : (
+            <>
+              {/* Unified Family Tree Header */}
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                <div className="flex items-center justify-between gap-2 sm:block">
+                  <div className="space-y-0.5 sm:space-y-1 min-w-0">
+                    <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
+                      {t('family.title')}
+                    </h1>
+                    <p className="hidden sm:block text-sm text-slate-500">
+                      {t('family.subtitle')}
+                    </p>
+                    <p className="text-xs font-medium text-slate-500 tabular-nums">
+                      {connectionsCount} {connectionsCount === 1 ? 'connection' : 'connections'} · {generationsCount} {generationsCount === 1 ? 'generation' : 'generations'}
+                    </p>
+                  </div>
 
-          {/* Tree Primary Canvas */}
-          {loading ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-16 text-center space-y-3 shadow-xs">
-              <div className="w-8 h-8 rounded-full border-2 border-[#05224C] border-t-transparent animate-spin mx-auto"></div>
-              <p className="text-xs font-medium text-slate-500">Generating multi-generational family tree...</p>
-            </div>
-          ) : treeData && familyDisplayMode !== 'list' ? (
-            <Suspense
-              fallback={
-                <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-2 shadow-xs">
-                  <div className="w-7 h-7 rounded-full border-2 border-[#05224C] border-t-transparent animate-spin mx-auto"></div>
-                  <p className="text-xs font-medium text-slate-500">{t('app.loadingView')}</p>
+                  {/* Mobile header actions: compact Invites icon + Add + tree options menu when viewing Tree or Lineage */}
+                  <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+                    {invitesHeaderButton}
+                    <button
+                      type="button"
+                      onClick={() => openAddModalFor(0, 'parent')}
+                      className="inline-flex min-h-11 items-center gap-1 whitespace-nowrap px-3 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{t('family.addShort')}</span>
+                    </button>
+                    {(activePeopleMode === 'tree' || activePeopleMode === 'lineage') && (
+                      <OverflowMenu
+                        label="Family tree options"
+                        items={[
+                          {
+                            id: 'toggle-color-by-trait',
+                            label: colorByTrait ? 'Turn off colour by trait' : 'Colour by trait',
+                            icon: <Palette className="w-4 h-4" />,
+                            active: colorByTrait,
+                            onClick: () => handleToggleColorByTrait(!colorByTrait),
+                          },
+                          ...(activePeopleMode === 'tree'
+                            ? [
+                                {
+                                  id: 'search-tree',
+                                  label: mobileSearchOpen ? 'Hide search' : 'Search relatives',
+                                  icon: <Search className="w-4 h-4" />,
+                                  dividerBefore: true,
+                                  onClick: () => setMobileSearchOpen((open) => !open),
+                                },
+                                {
+                                  id: 'toggle-density',
+                                  label: cardDensity === 'compact' ? 'Use comfortable cards' : 'Use compact cards',
+                                  icon: <SlidersHorizontal className="w-4 h-4" />,
+                                  onClick: () =>
+                                    setCardDensity((current) => (current === 'compact' ? 'comfortable' : 'compact')),
+                                },
+                                {
+                                  id: 'fit-tree',
+                                  label: 'Fit tree to screen',
+                                  icon: <Maximize2 className="w-4 h-4" />,
+                                  onClick: () => setFitTrigger((n) => n + 1),
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
+                    )}
+                  </div>
                 </div>
-              }
-            >
-              <FamilyTreeCanvas
-                tree={treeData}
-                layoutStyle={familyDisplayMode === 'lineage' ? 'hierarchy' : 'canvas'}
-                density={cardDensity}
-                onDensityChange={setCardDensity}
-                mobileSearchOpen={mobileSearchOpen}
-                onMobileSearchOpenChange={setMobileSearchOpen}
-                fitTrigger={fitTrigger}
-                onSelectNode={(node) => setSelectedNode(node)}
-              />
-            </Suspense>
-          ) : (
-            /* List View or Fallback when in Tree Subview */
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-5 sm:space-y-6">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">Family Members by Generation</h2>
-                  <p className="text-xs text-slate-500">
-                    Detailed listing of all recorded parents, partner, children, siblings, and relatives.
-                  </p>
+
+                {/* Desktop header actions */}
+                <div className="hidden sm:flex flex-wrap items-center gap-2.5 shrink-0">
+                  {invitesHeaderButton}
+                  {!isCurrentUserMinor && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingChild(null);
+                        setShowChildModal(true);
+                      }}
+                      className="inline-flex min-h-10 items-center space-x-1.5 whitespace-nowrap px-3 py-2 rounded-xl bg-white border border-sky-300 hover:bg-sky-50 text-[#05224C] text-xs font-semibold transition shadow-xs"
+                    >
+                      <Shield className="w-3.5 h-3.5 text-sky-700" />
+                      <span>Child Profile (&lt;18)</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openAddModalFor(0, 'parent')}
+                    className="inline-flex min-h-10 items-center space-x-1.5 whitespace-nowrap px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{t('family.addRelative')}</span>
+                  </button>
                 </div>
-                {treeData && (
-                  <span className="shrink-0 text-xs font-medium text-slate-500">
-                    {treeData.summary.totalMembers} {treeData.summary.totalMembers === 1 ? 'member' : 'members'}
-                  </span>
+              </div>
+
+              {/* Mobile: calm 1-row underline mode tabs */}
+              <div
+                role="tablist"
+                aria-label="Family tree views"
+                className="flex items-stretch justify-between border-b border-slate-200 sm:hidden"
+              >
+                {(
+                  [
+                    { id: 'overview', label: 'Overview' },
+                    { id: 'tree', label: 'Tree' },
+                    { id: 'lineage', label: 'Lineage' },
+                    { id: 'common_traits', label: 'Traits' },
+                  ] as const
+                ).map((modeTab) => {
+                  const selected = activePeopleMode === modeTab.id;
+                  return (
+                    <button
+                      key={modeTab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => selectPeopleMode(modeTab.id)}
+                      className={`inline-flex min-h-11 flex-1 items-center justify-center whitespace-nowrap border-b-2 px-1 text-xs transition ${
+                        selected
+                          ? 'border-[#05224C] font-semibold text-[#05224C]'
+                          : 'border-transparent font-medium text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {modeTab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Desktop: segmented mode switcher */}
+              <div className="hidden sm:flex sm:items-center sm:justify-between sm:gap-2">
+                <div
+                  role="tablist"
+                  aria-label="Family tree views"
+                  className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activePeopleMode === 'overview'}
+                    onClick={() => selectPeopleMode('overview')}
+                    className={`flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition ${
+                      activePeopleMode === 'overview'
+                        ? 'bg-white text-[#05224C] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5 shrink-0" />
+                    <span>Overview</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activePeopleMode === 'tree'}
+                    onClick={() => selectPeopleMode('tree')}
+                    className={`flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition ${
+                      activePeopleMode === 'tree'
+                        ? 'bg-white text-[#05224C] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <GitFork className="w-3.5 h-3.5 shrink-0" />
+                    <span>Tree</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activePeopleMode === 'lineage'}
+                    onClick={() => selectPeopleMode('lineage')}
+                    className={`flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition ${
+                      activePeopleMode === 'lineage'
+                        ? 'bg-white text-[#05224C] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <GitBranch className="w-3.5 h-3.5 shrink-0" />
+                    <span>Lineage</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activePeopleMode === 'common_traits'}
+                    onClick={() => selectPeopleMode('common_traits')}
+                    className={`flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition ${
+                      activePeopleMode === 'common_traits'
+                        ? 'bg-white text-[#05224C] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>Common traits</span>
+                  </button>
+                </div>
+
+                {activePeopleMode === 'lineage' && (
+                  <button
+                    type="button"
+                    aria-pressed={colorByTrait}
+                    onClick={() => handleToggleColorByTrait(!colorByTrait)}
+                    className={`inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold transition ${
+                      colorByTrait
+                        ? 'border-[#05224C] bg-[#05224C] text-white shadow-xs'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Palette className="w-3.5 h-3.5" />
+                    <span>{colorByTrait ? 'Colour by trait: On' : 'Colour by trait'}</span>
+                  </button>
                 )}
               </div>
 
-              {members.length === 0 ? (
-                <div className="py-12 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
-                    <Users className="w-6 h-6" />
-                  </div>
-                  <p className="text-sm font-medium text-slate-700">{t('family.emptyTitle')}</p>
-                  <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                    {t('family.emptyBody')}
-                  </p>
-                  <button
-                    onClick={() => openAddModalFor(0, 'parent')}
-                    className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-[#05224C] text-white text-xs font-semibold transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{t('family.emptyCta')}</span>
-                  </button>
+              {subView === 'tree' ? (
+                <div className="space-y-3 sm:space-y-5">
+                  {treeData && colorByTrait && familyDisplayMode !== 'common_traits' && (
+                    <TreeTraitLegend
+                      tree={treeData}
+                      activeCategory={activeTraitCategory}
+                      onSelectCategory={handleSelectLegendCategory}
+                      spotlightLabel={spotlightTrait?.label || null}
+                      onClearSpotlight={() => setSpotlightTrait(null)}
+                    />
+                  )}
+
+                  {loading ? (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-16 text-center space-y-3 shadow-xs">
+                      <div className="w-8 h-8 rounded-full border-2 border-[#05224C] border-t-transparent animate-spin mx-auto"></div>
+                      <p className="text-xs font-medium text-slate-500">Generating multi-generational family tree...</p>
+                    </div>
+                  ) : treeData && familyDisplayMode === 'common_traits' ? (
+                    <CommonTraitsView
+                      tree={treeData}
+                      onSelectNode={(node) => setSelectedNode(node)}
+                      onHighlightTraitOnTree={handleHighlightCommonTraitOnTree}
+                      onReturnToTree={() => {
+                        setColorByTrait(true);
+                        setFamilyDisplayMode('tree');
+                      }}
+                    />
+                  ) : treeData ? (
+                    <Suspense
+                      fallback={
+                        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-2 shadow-xs">
+                          <div className="w-7 h-7 rounded-full border-2 border-[#05224C] border-t-transparent animate-spin mx-auto"></div>
+                          <p className="text-xs font-medium text-slate-500">{t('app.loadingView')}</p>
+                        </div>
+                      }
+                    >
+                      <FamilyTreeCanvas
+                        tree={treeData}
+                        layoutStyle={familyDisplayMode === 'lineage' ? 'hierarchy' : 'canvas'}
+                        density={cardDensity}
+                        onDensityChange={setCardDensity}
+                        colorByTrait={colorByTrait}
+                        onColorByTraitChange={handleToggleColorByTrait}
+                        activeTraitCategory={activeTraitCategory}
+                        spotlightPersonIds={spotlightTrait?.personIds || null}
+                        mobileSearchOpen={mobileSearchOpen}
+                        onMobileSearchOpenChange={setMobileSearchOpen}
+                        fitTrigger={fitTrigger}
+                        onSelectNode={(node) => setSelectedNode(node)}
+                      />
+                    </Suspense>
+                  ) : null}
                 </div>
               ) : (
-                <div className="space-y-6">
-                  {/* Dynamic Ancestor Tiers (+N ... +1) */}
-                  {ancestorGenerations.map((gen) => {
-                    const tierMembers = members.filter((m) => !isMemberExtended(m) && getMemberGen(m) === gen);
-                    return (
-                      <div key={`list-anc-${gen}`} className="space-y-2">
-                        <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                          {getDynamicTierHeading(gen, tierMembers)}
-                        </span>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                          {tierMembers.map((m) => (
-                            <MemberCard
-                              key={m.relationshipId}
-                              member={m}
-                              onSelect={() => {
-                                const matched = treeData?.nodes.find((n) => n.personId === m.personId);
-                                if (matched) setSelectedNode(matched);
-                              }}
-                              onRemove={(id, name) => setDisconnectTarget({ id, name })}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {/* You & Spouses & Siblings */}
-                  <div className="space-y-2">
-                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      You, Partner &amp; Peers
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {treeData && (
-                        <div
-                          onClick={() => setSelectedNode(treeData.self)}
-                          className="p-4 rounded-xl bg-gradient-to-r from-[#05224C] to-[#083068] text-white flex items-center justify-between cursor-pointer shadow-xs border border-sky-400/40"
-                        >
-                          <div className="flex items-center space-x-3">
-                            <UserAvatar
-                              firstName={treeData.self.firstName}
-                              lastName={treeData.self.lastName}
-                              avatarUrl={treeData.self.avatarUrl}
-                              avatarStyle={treeData.self.avatarStyle}
-                              size="md"
-                              fallbackClassName="bg-white text-[#05224C]"
-                            />
-                            <div>
-                              <h4 className="text-sm font-bold text-white">
-                                {treeData.self.firstName} {treeData.self.lastName}
-                              </h4>
-                              <p className="text-xs text-sky-200">Self (Center Root)</p>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {spouses.map((m) => (
-                        <MemberCard
-                          key={m.relationshipId}
-                          member={m}
-                          onSelect={() => {
-                            const matched = treeData?.nodes.find((n) => n.personId === m.personId);
-                            if (matched) setSelectedNode(matched);
-                          }}
-                          onRemove={(id, name) => setDisconnectTarget({ id, name })}
-                        />
-                      ))}
-
-                      {siblings.map((m) => (
-                        <MemberCard
-                          key={m.relationshipId}
-                          member={m}
-                          onSelect={() => {
-                            const matched = treeData?.nodes.find((n) => n.personId === m.personId);
-                            if (matched) setSelectedNode(matched);
-                          }}
-                          onRemove={(id, name) => setDisconnectTarget({ id, name })}
-                        />
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Dynamic Descendant Tiers (-1 ... -N) */}
-                  {descendantGenerations.map((gen) => {
-                    const tierMembers = members.filter((m) => !isMemberExtended(m) && getMemberGen(m) === gen);
-                    return (
-                      <div key={`list-desc-${gen}`} className="space-y-2">
-                        <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                          {getDynamicTierHeading(gen, tierMembers)}
-                        </span>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                          {tierMembers.map((m) => (
-                            <MemberCard
-                              key={m.relationshipId}
-                              member={m}
-                              onSelect={() => {
-                                const matched = treeData?.nodes.find((n) => n.personId === m.personId);
-                                if (matched) setSelectedNode(matched);
-                              }}
-                              onRemove={(id, name) => setDisconnectTarget({ id, name })}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {/* Extended Relatives */}
-                  {others.length > 0 && (
-                    <div className="space-y-2">
-                      <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                        Extended Relatives
-                      </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                        {others.map((m) => (
-                          <MemberCard
-                            key={m.relationshipId}
-                            member={m}
-                            onSelect={() => {
-                              const matched = treeData?.nodes.find((n) => n.personId === m.personId);
-                              if (matched) setSelectedNode(matched);
-                            }}
-                            onRemove={(id, name) => setDisconnectTarget({ id, name })}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      ) : (
-        /* SUBVIEW 2: Family Overview */
-        <div className="space-y-4 sm:space-y-6">
-          {/* Page hero */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div className="flex items-start justify-between gap-3 sm:block">
-              <div className="space-y-0.5 sm:space-y-1 min-w-0">
-                <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
-                  {t('family.title')}
-                </h1>
-                <p className="hidden sm:block text-sm text-slate-500">
-                  {t('family.subtitle')}
-                </p>
-                <p className="text-xs font-medium text-slate-500 tabular-nums">
-                  {connectionsCount} {connectionsCount === 1 ? 'connection' : 'connections'} · {generationsCount} {generationsCount === 1 ? 'generation' : 'generations'}
-                </p>
-              </div>
-
-              {/* Mobile: primary Add action + 3-dotted menu for Tree, Invitations, Groups & Stories */}
-              <div className="flex sm:hidden items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => openAddModalFor(0, 'parent')}
-                  className="inline-flex min-h-10 items-center gap-1 px-3 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{t('family.addShort')}</span>
-                </button>
-                <OverflowMenu
-                  label="Family actions"
-                  hasIndicatorDot={pendingCount > 0 || (alertsEnabled && hasUnreadActivity)}
-                  items={[
-                    {
-                      id: 'open-tree',
-                      label: t('family.openTree'),
-                      icon: <GitFork className="w-4 h-4" />,
-                      onClick: () => setSubView('tree'),
-                    },
-                    {
-                      id: 'open-groups',
-                      label: t('subnav.groups'),
-                      icon: <FolderHeart className="w-4 h-4" />,
-                      onClick: () => setSubView('groups'),
-                    },
-                    {
-                      id: 'open-stories',
-                      label: t('subnav.stories'),
-                      icon: <Video className="w-4 h-4" />,
-                      onClick: () => setSubView('stories'),
-                    },
-                    {
-                      id: 'open-events',
-                      label: t('subnav.familyEvents'),
-                      icon: <CalendarDays className="w-4 h-4" />,
-                      onClick: () => setSubView('events'),
-                    },
-                    {
-                      id: 'open-invitations',
-                      label: t('family.invitations'),
-                      icon: <Mail className="w-4 h-4" />,
-                      badge: pendingCount > 0 ? pendingCount : null,
-                      dividerBefore: true,
-                      onClick: openInvitations,
-                    },
-                  ]}
-                />
-              </div>
-            </div>
-
-            {/* Desktop hero actions */}
-            <div className="hidden sm:flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setSubView('tree')}
-                className="inline-flex min-h-10 items-center space-x-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
-              >
-                <GitFork className="h-3.5 w-3.5 text-sky-700" />
-                <span>{t('family.viewTree')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubView('events')}
-                className="inline-flex min-h-10 items-center space-x-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50"
-              >
-                <CalendarDays className="h-3.5 w-3.5 text-sky-700" />
-                <span>{t('subnav.familyEventsShort')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={openInvitations}
-                className="inline-flex min-h-10 items-center space-x-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition shadow-xs"
-              >
-                <Mail className="w-3.5 h-3.5 text-sky-600" />
-                <span>{t('family.invitations')}</span>
-                <InvitationBadge pendingCount={pendingCount} showActivity={alertsEnabled && hasUnreadActivity} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openAddModalFor(0, 'parent')}
-                className="inline-flex min-h-10 items-center space-x-1.5 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition shadow-xs"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{t('family.addRelative')}</span>
-              </button>
-            </div>
-          </div>
+                <div className="space-y-4 sm:space-y-6">
 
           {/* Kinship Discovery Banner */}
           <KinshipDiscoveryBanner idToken={idToken} onClaimed={async () => {
@@ -2027,12 +1894,21 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
             >
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-start gap-3 min-w-0">
-                  <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#05224C] text-white shadow-xs">
-                    <Compass className="h-5 w-5" />
+                  <div className="mt-0.5 flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-[#05224C] text-white shadow-xs">
+                    <Compass className="h-4 w-4 sm:h-5 sm:w-5" />
                   </div>
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2 text-[11px] font-semibold text-sky-800">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-sky-800">
                       <span>{activePrompt.kicker}</span>
+                      <button
+                        type="button"
+                        onClick={handleSkipPrompt}
+                        aria-label="Skip this prompt"
+                        title="Skip for now"
+                        className="sm:hidden inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
                     </div>
                     <h2 className="text-sm sm:text-base font-bold text-[#05224C] leading-snug">
                       {activePrompt.question}
@@ -2043,7 +1919,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:pl-4">
+                <div className="flex items-center justify-between sm:justify-end gap-3 sm:shrink-0 sm:pl-4">
                   <button
                     type="button"
                     onClick={activePrompt.onTrigger}
@@ -2057,11 +1933,11 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                     <button
                       type="button"
                       onClick={handleShufflePrompt}
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 whitespace-nowrap"
+                      className="inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold text-[#05224C] hover:underline whitespace-nowrap px-1"
                       title="Show a different question"
                     >
                       <Shuffle className="h-3.5 w-3.5 shrink-0 text-sky-700" />
-                      <span>Another question</span>
+                      <span>Another</span>
                     </button>
                   )}
 
@@ -2070,7 +1946,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                     onClick={handleSkipPrompt}
                     aria-label="Skip this prompt"
                     title="Skip for now"
-                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                    className="hidden sm:inline-flex min-h-10 min-w-10 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -2372,6 +2248,193 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
               </div>
             </section>
           )}
+
+          {/* Under-18 Child Profiles & 18+ Handover Section */}
+          {(!isCurrentUserMinor || guardianChildren.length > 0 || closeFamilyChildren.length > 0 || claimedChildren.length > 0) && (
+            <section aria-label="Protected child profiles" className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <h2 className="text-base font-bold text-[#05224C] flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-sky-700" />
+                    <span>Protected Child Profiles (Under 18)</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Managed by a parent or guardian with limited fields, no messaging, no kin suggestions, and visible only to chosen close family until age 18 handover.
+                  </p>
+                </div>
+                {!isCurrentUserMinor && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingChild(null);
+                      setShowChildModal(true);
+                    }}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-[#05224C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#07306b] shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add Child Profile</span>
+                  </button>
+                )}
+              </div>
+
+              {claimedChildren.some((c) => !c.reviewCompletedAt) && (
+                <div className="space-y-2.5">
+                  {claimedChildren
+                    .filter((c) => !c.reviewCompletedAt)
+                    .map((child) => (
+                      <div
+                        key={child.id}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 p-4"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <UserAvatar
+                            firstName={child.firstName}
+                            lastName={child.lastName}
+                            avatarStyle={child.avatarStyle}
+                            size="md"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-[#05224C]">
+                              Your childhood record ({child.firstName} {child.lastName}) was handed over to you
+                            </p>
+                            <p className="text-xs text-emerald-900">
+                              Review every detail, update who can view it, or delete it permanently.
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setReviewingChild(child)}
+                          className="min-h-11 shrink-0 rounded-xl bg-[#05224C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#07306b]"
+                        >
+                          Review Everything
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
+
+              {guardianChildren.length === 0 && closeFamilyChildren.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-600">
+                  No protected child profiles yet. Guardians can create an under-18 profile with limited fields and pick which close family members may view it.
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {guardianChildren.length > 0 && (
+                    <div className="space-y-2">
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Managed by You ({guardianChildren.length})
+                      </h3>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {guardianChildren.map((child) => {
+                          const canHandover = isAtLeast18Ymd(child.birthDate);
+                          return (
+                            <div
+                              key={child.id}
+                              className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4"
+                            >
+                              <div className="flex items-start gap-3">
+                                <UserAvatar
+                                  firstName={child.firstName}
+                                  lastName={child.lastName}
+                                  avatarStyle={child.avatarStyle}
+                                  size="md"
+                                />
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <p className="text-sm font-bold text-slate-900 truncate">
+                                      {child.firstName} {child.lastName}
+                                    </p>
+                                    <span className="rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900">
+                                      Under-18 Record
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-slate-600 capitalize">
+                                    {child.relationshipToGuardian} · Born {child.birthDate}
+                                  </p>
+                                  {(child.originPlaceName || child.originPlaceCountry) && (
+                                    <p className="text-[11px] text-slate-500 truncate">
+                                      Roots: {[child.originPlaceName, child.originPlaceCountry].filter(Boolean).join(', ')}
+                                    </p>
+                                  )}
+                                  <p className="text-[11px] text-slate-600">
+                                    Close family viewers: <span className="font-semibold">{child.approvedCloseFamilyUids.length}</span>
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 flex items-center gap-1">
+                                    <Lock className="h-3 w-3 shrink-0" />
+                                    <span>
+                                      {canHandover
+                                        ? 'Age 18 reached · Handover unlocked'
+                                        : `18+ handover on ${formatEighteenthBirthdayFriendly(child.birthDate)}`}
+                                    </span>
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingChild(child);
+                                  setShowChildModal(true);
+                                }}
+                                className="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#05224C] hover:bg-slate-50"
+                              >
+                                {canHandover ? 'Manage / Prepare 18+ Handover' : 'Edit & Choose Viewers'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {closeFamilyChildren.length > 0 && (
+                    <div className="space-y-2">
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Shared With You as Close Family ({closeFamilyChildren.length})
+                      </h3>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {closeFamilyChildren.map((child) => (
+                          <div
+                            key={child.id}
+                            className="rounded-xl border border-slate-200 bg-white p-4 space-y-2"
+                          >
+                            <div className="flex items-start gap-3">
+                              <UserAvatar
+                                firstName={child.firstName}
+                                lastName={child.lastName}
+                                avatarStyle={child.avatarStyle}
+                                size="md"
+                              />
+                              <div className="min-w-0 space-y-1">
+                                <p className="text-sm font-bold text-slate-900 truncate">
+                                  {child.firstName} {child.lastName}
+                                </p>
+                                <p className="text-xs text-slate-600">
+                                  Managed by {child.guardianName} ({child.guardianRole})
+                                </p>
+                                {(child.originPlaceName || child.originPlaceCountry) && (
+                                  <p className="text-[11px] text-slate-500 truncate">
+                                    Roots: {[child.originPlaceName, child.originPlaceCountry].filter(Boolean).join(', ')}
+                                  </p>
+                                )}
+                                <p className="text-[11px] text-sky-800 font-medium">
+                                  Close-family read-only · No messaging or kin suggestions
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
 
@@ -2413,6 +2476,11 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
             embedded={subView === 'invitations'}
             existingMembers={members}
             onOpened={markInvitationActivityRead}
+            onHandoverClaimed={(claimed) => {
+              setShowInvitationsModal(false);
+              if (subView === 'invitations') setSubView('overview');
+              setReviewingChild(claimed);
+            }}
             onClose={() => {
               setShowInvitationsModal(false);
               if (subView === 'invitations') setSubView('overview');
@@ -2422,6 +2490,48 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
               await loadFamilyData();
               await refreshOverview();
               await refreshInvitationNotifications();
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Guardian Child Profile Modal (Under 18) */}
+      {showChildModal && currentUser?.uid && (
+        <Suspense fallback={null}>
+          <ChildProfileModal
+            isOpen={showChildModal}
+            onClose={() => {
+              setShowChildModal(false);
+              setEditingChild(null);
+            }}
+            guardianUid={currentUser.uid}
+            editingChild={editingChild}
+            connectedMembers={members}
+            onSaved={async () => {
+              await loadFamilyData();
+              await refreshOverview();
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Young Adult 18+ Review Modal */}
+      {reviewingChild && currentUser?.uid && (
+        <Suspense fallback={null}>
+          <ChildHandoverReviewModal
+            isOpen={Boolean(reviewingChild)}
+            profile={reviewingChild}
+            uid={currentUser.uid}
+            viewerNameLookup={Object.fromEntries(
+              members
+                .filter((m) => Boolean(m.linkedUid))
+                .map((m) => [m.linkedUid!, `${m.firstName} ${m.lastName}`.trim()]),
+            )}
+            onClose={() => setReviewingChild(null)}
+            onCompleted={async () => {
+              setReviewingChild(null);
+              await loadFamilyData();
+              await refreshOverview();
             }}
           />
         </Suspense>
@@ -3110,7 +3220,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 };
 
@@ -3133,17 +3243,75 @@ const InvitationBadge: React.FC<{ pendingCount: number; showActivity: boolean }>
 
 const MemberCard: React.FC<{
   member: FamilyMemberWithPerson;
+  node?: FamilyTreeNode;
+  colorByTrait?: boolean;
+  activeTraitCategory?: TraitCategory | 'none' | null;
+  spotlightPersonIds?: Set<number> | null;
   onSelect: () => void;
   onRemove: (id: number, name: string) => void;
-}> = ({ member, onSelect, onRemove }) => {
+}> = ({
+  member,
+  node,
+  colorByTrait = false,
+  activeTraitCategory = null,
+  spotlightPersonIds = null,
+  onSelect,
+  onRemove,
+}) => {
   const firstName = member.firstName || (member as any).relative?.firstName || 'Family';
   const lastName = member.lastName || (member as any).relative?.lastName || 'Member';
   const fullName = `${firstName} ${lastName}`.trim();
 
+  const effectiveNode: FamilyTreeNode | null =
+    colorByTrait
+      ? node || {
+          personId: member.personId,
+          relationshipId: member.relationshipId,
+          firstName,
+          lastName,
+          otherNames: member.otherNames,
+          gender: member.gender,
+          relationshipType: member.relationshipType,
+          generation: member.generation || 0,
+          generationLabel: '',
+          isExtended: member.isExtended,
+          isSelf: false,
+          isLiving: member.isLiving,
+          birthDate: member.birthDate,
+          hasAccount: Boolean(member.hasAccount),
+          traits: member.traits,
+          fieldVisibility: member.fieldVisibility,
+          isMinorChild: member.isMinorChild,
+          isBlockedByViewer: member.isBlockedByViewer,
+          visibility: member.visibility,
+        }
+      : null;
+
+  const dominantTrait = effectiveNode ? getDominantTraitCategory(effectiveNode) : null;
+  const traitPalette = dominantTrait?.category
+    ? TRAIT_CATEGORY_PALETTE[dominantTrait.category]
+    : null;
+  const hl = effectiveNode
+    ? getNodeTraitHighlightState(effectiveNode, {
+        activeCategory: activeTraitCategory,
+        spotlightPersonIds,
+      })
+    : { highlighted: false, dimmed: false };
+
   return (
     <div
       onClick={onSelect}
-      className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-2xs flex items-center justify-between hover:border-slate-300 cursor-pointer transition group"
+      className={`p-4 rounded-xl border shadow-2xs flex items-center justify-between cursor-pointer transition group ${
+        colorByTrait
+          ? traitPalette
+            ? `${traitPalette.cardBgClass} ${traitPalette.cardBorderClass} ${traitPalette.cardHoverBorderClass} ${
+                hl.highlighted ? `ring-2 ring-offset-1 ${traitPalette.ringClass}` : ''
+              }`
+            : `bg-slate-50/90 border-slate-200 hover:border-slate-300 ${
+                hl.highlighted ? 'ring-2 ring-offset-1 ring-slate-400' : ''
+              }`
+          : 'bg-white border-slate-200/90 hover:border-slate-300'
+      } ${hl.dimmed ? 'opacity-45' : ''}`}
     >
       <div className="flex items-center space-x-3 min-w-0">
         <UserAvatar
@@ -3204,6 +3372,21 @@ const MemberCard: React.FC<{
               </>
             )}
           </div>
+          {colorByTrait && (
+            <div className="mt-1 flex items-center gap-1.5 text-[11px]">
+              {traitPalette && dominantTrait?.category ? (
+                <span className={`inline-flex items-center gap-1 font-semibold ${traitPalette.textClass}`}>
+                  <TraitCategoryIcon category={dominantTrait.category} className="w-3 h-3 shrink-0" />
+                  <span>{traitPalette.label}</span>
+                  <span className={`tabular-nums font-medium ${traitPalette.mutedTextClass}`}>
+                    · {dominantTrait.totalTraits} {dominantTrait.totalTraits === 1 ? 'trait' : 'traits'}
+                  </span>
+                </span>
+              ) : (
+                <span className="text-slate-500">No shared traits</span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FolderHeart, MessageSquare, Pencil, Plus, Trash2, UserPlus, X } from 'lucide-react';
+import { FolderHeart, MessageSquare, Pencil, Plus, Shield, Trash2, UserPlus, X } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
+import { isUnder18Ymd } from '../lib/age-utils.ts';
 import { getRelationshipLabel } from '../lib/family-relationships.ts';
 import { OverflowMenu } from './OverflowMenu.tsx';
 import { notifyInvitationNotificationsChanged } from './InvitationNotificationsContext.tsx';
@@ -28,9 +29,18 @@ import type {
   RelationshipType,
 } from '../types.ts';
 
-export const FamilyGroupsView: React.FC = () => {
-  const { currentUser } = useAuth();
+interface FamilyGroupsViewProps {
+  headerAction?: React.ReactNode;
+  topSlot?: React.ReactNode;
+}
+
+export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
+  headerAction,
+  topSlot,
+}) => {
+  const { currentUser, userOverview } = useAuth();
   const { t } = useTranslation();
+  const isCurrentUserMinor = isUnder18Ymd(userOverview?.profile.birthDate);
   const [groups, setGroups] = useState<FamilyGroup[]>([]);
   const [invitations, setInvitations] = useState<FamilyGroupInvitationSummary[]>([]);
   const [familyMembers, setFamilyMembers] = useState<FamilyMemberWithPerson[]>([]);
@@ -162,7 +172,13 @@ export const FamilyGroupsView: React.FC = () => {
 
   const groupedByRelationship = useMemo(() => {
     const sections = new Map<string, FamilyMemberWithPerson[]>();
-    for (const person of familyMembers.filter((member) => Boolean(member.userId))) {
+    for (const person of familyMembers.filter(
+      (member) =>
+        Boolean(member.userId) &&
+        !member.isMinorChild &&
+        !member.childProfileId &&
+        !isUnder18Ymd(member.birthDate),
+    )) {
       const label = getRelationshipLabel(person.relationshipType as RelationshipType, person.gender);
       sections.set(label, [...(sections.get(label) || []), person]);
     }
@@ -372,23 +388,42 @@ export const FamilyGroupsView: React.FC = () => {
             {t('subnav.groupsHint')}.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setShowForm(true);
-            setFormError(null);
-          }}
-          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#05224C] px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#07306b]"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          <span className="sm:hidden">New group</span>
-          <span className="hidden sm:inline">Create a group</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          {headerAction}
+          <button
+            type="button"
+            disabled={isCurrentUserMinor}
+            onClick={() => {
+              if (isCurrentUserMinor) return;
+              setShowForm(true);
+              setFormError(null);
+            }}
+            className="inline-flex min-h-11 sm:min-h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#05224C] px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#07306b] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span className="sm:hidden">New group</span>
+            <span className="hidden sm:inline">Create a group</span>
+          </button>
+        </div>
       </header>
 
-      <p className="hidden sm:block rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs leading-relaxed text-sky-950">
-        Groups are invite-only spaces. Relatives can view posts and replies only after accepting an invitation; anyone who declines or has not responded cannot see the discussion.
-      </p>
+      {topSlot}
+
+      {isCurrentUserMinor ? (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-950">
+          <Shield className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
+          <div>
+            <p className="font-bold">Under-18 protection: messaging disabled</p>
+            <p className="mt-0.5 text-amber-900">
+              Group messaging, group invitations, and kin suggestions stay turned off for anyone under 18.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <p className="hidden sm:block rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs leading-relaxed text-sky-950">
+          Groups are invite-only spaces for adult GeoSmart accounts. Child profiles (under 18) cannot join messaging groups or receive group invitations.
+        </p>
+      )}
 
       {(notice || loadError) && (
         <div
@@ -739,7 +774,11 @@ export const FamilyGroupsView: React.FC = () => {
 
       {inviteModalGroup && (() => {
         const candidates = familyMembers.filter(
-          (person) => !inviteModalGroup.members.some((member) => member.personId === person.personId),
+          (person) =>
+            !person.isMinorChild &&
+            !person.childProfileId &&
+            !isUnder18Ymd(person.birthDate) &&
+            !inviteModalGroup.members.some((member) => member.personId === person.personId),
         );
         const inviteableCandidates = candidates.filter((person) => Boolean(person.userId));
         return (

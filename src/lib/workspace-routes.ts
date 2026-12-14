@@ -1,5 +1,5 @@
 export type WorkspaceSection = 'overview' | 'profile' | 'family' | 'community' | 'place';
-export type FamilySubView = 'overview' | 'tree' | 'groups' | 'invitations' | 'stories' | 'events';
+export type FamilySubView = 'overview' | 'tree' | 'wall' | 'groups' | 'invitations' | 'stories' | 'events';
 
 export interface WorkspaceRoute {
   section: WorkspaceSection;
@@ -20,6 +20,7 @@ export const workspaceSections: Array<{
 export const getWorkspacePath = (section: WorkspaceSection, familyView: FamilySubView = 'overview') => {
   if (section === 'overview') return '/';
   if (section === 'family' && familyView === 'tree') return '/family/tree';
+  if (section === 'family' && familyView === 'wall') return '/family/wall';
   if (section === 'family' && familyView === 'groups') return '/family/groups';
   if (section === 'family' && familyView === 'invitations') return '/family/invitations';
   if (section === 'family' && familyView === 'stories') return '/family/stories';
@@ -36,15 +37,17 @@ export const getWorkspaceRoute = (pathname: string): WorkspaceRoute => {
       section,
       familyView: section === 'family' && parts[1] === 'tree'
         ? 'tree'
-        : section === 'family' && parts[1] === 'groups'
-          ? 'groups'
-          : section === 'family' && parts[1] === 'invitations'
-            ? 'invitations'
-            : section === 'family' && parts[1] === 'stories'
-              ? 'stories'
-              : section === 'family' && parts[1] === 'events'
-                ? 'events'
-                : 'overview',
+        : section === 'family' && parts[1] === 'wall'
+          ? 'wall'
+          : section === 'family' && parts[1] === 'groups'
+            ? 'groups'
+            : section === 'family' && parts[1] === 'invitations'
+              ? 'invitations'
+              : section === 'family' && parts[1] === 'stories'
+                ? 'stories'
+                : section === 'family' && parts[1] === 'events'
+                  ? 'events'
+                  : 'overview',
     };
   }
 

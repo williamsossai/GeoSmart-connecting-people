@@ -56,3 +56,55 @@ funding, payments, DNA or genetic data, public profiles, advertising.
   rules.
 - The interface must work on low-end phones and slow connections, with
   simple language and large touch targets.
+
+## Release 2 scope: Community
+- Communities (village, clan, association) that families can link to
+- Steward tools to approve members and records and to resolve disputes
+- Verification tiers: self-reported, community-confirmed, verified
+- Community activation threshold
+- Community directory and member register (opt-in)
+- Heritage map at community level
+- Community profile page and notice board
+- Dispute and correction tools
+
+## Out of scope for Release 2
+Statistics or dashboards for planners, GIS or potential mapping, project
+pipeline, funding, payments, institutional accounts, DNA or genetic data.
+
+## Added data model
+- Community: id, name, country, region, district, description, status
+  (forming or active), activation threshold (configurable), rules text
+- Membership: person, community, member type (resident or extended),
+  status (pending, confirmed, left), vouchers, consent record
+- Steward: person, community, role, appointed by, date. A community has
+  several stewards, and sensitive actions need two to agree.
+- Verification: record, tier (self-reported, community-confirmed,
+  verified), who confirmed, evidence note, date
+- Directory entry: person or organisation, listing fields, listed (yes or
+  no, opt-in), verification tier
+- Notice: community, author, text, status, moderation state
+- Dispute: target record, reason, status, steward decision, outcome,
+  audit trail. Alternative accounts may be recorded side by side.
+
+## Added privacy rules
+10. Linking a family to a community is voluntary and revocable. Personal
+    and family records remain owned by the person.
+11. Community data is visible only to confirmed members of that
+    community, never to other communities or the public, unless the
+    community's stewards and the person both choose otherwise.
+12. Directory listing is opt-in, field by field. Nothing is listed by
+    default.
+13. Residents and extended members are always labelled and counted
+    separately, and never merged into one population figure.
+14. Before a community reaches its activation threshold, the directory,
+    notice board and any member counts stay locked. Members keep their
+    personal and family tools.
+15. Any count shown to members is hidden when it is below the minimum
+    group size. The activation threshold must never be lower than that
+    minimum.
+16. Leaving a community removes the person from its register, directory
+    and counts, without deleting their personal or family records.
+17. Stewards act under published rules, and every steward action is
+    logged and visible to the other stewards.
+18. Disputed lineage, clan or land claims are shown as contested, with
+    alternative accounts allowed, never silently overwritten.

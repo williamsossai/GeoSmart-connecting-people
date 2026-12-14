@@ -207,9 +207,15 @@ export function normalizeAvatarStyle(raw?: Partial<AvatarStyle> | null): AvatarS
 
 export function isValidAvatarUrlString(url: string | null | undefined): boolean {
   if (!url) return true;
-  if (url.length > 500) return false;
-  if (url.startsWith('https://')) return !/[\r\n]/.test(url);
-  return /^\/api\/profile\/avatar\/[a-zA-Z0-9_-]{1,128}(\?v=[0-9]+)?$/.test(url);
+  if (/[\r\n]/.test(url)) return false;
+  if (url.length <= 500) {
+    if (url.startsWith('https://')) return true;
+    if (/^\/api\/profile\/avatar\/[a-zA-Z0-9_-]{1,128}(\?v=[0-9]+)?$/.test(url)) return true;
+  }
+  if (url.length <= 160000) {
+    return /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(url);
+  }
+  return false;
 }
 
 export function getBackdropOption(id?: AvatarBackdropId): AvatarBackdropOption {

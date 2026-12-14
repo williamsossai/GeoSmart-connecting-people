@@ -116,15 +116,18 @@ export type StoryItemKind = 'story' | 'photo' | 'voice_note' | 'video';
 export type StoryNarratorMode = 'self' | 'elder_dictation';
 export type ElderConsentMethod = 'verbal_in_person' | 'verbal_phone_video' | 'written_note';
 
+export type ConsentScope = 'elder_story_dictation' | 'community_membership';
+export type ConsentMethod = ElderConsentMethod | 'in_app_opt_in';
+
 export interface ConsentRecord {
   id: string;
   numericId: number;
   ownerUid: string;
   subjectName: string;
   personNumericId: number;
-  scope: 'elder_story_dictation';
+  scope: ConsentScope;
   purpose: string;
-  method: ElderConsentMethod;
+  method: ConsentMethod;
   storyId: string;
   status: 'active' | 'revoked';
   note: string;
@@ -171,6 +174,7 @@ export interface UserSummary {
   role: string;
   status: string;
   onboardingCompleted: boolean;
+  primaryHomePlaceId?: string | null;
   createdAt: string;
 }
 
@@ -248,6 +252,9 @@ export interface FamilyMemberWithPerson {
   memberDocId?: string;
   linkedUid?: string | null;
   pendingInviteId?: string | null;
+  isMinorChild?: boolean;
+  isBlockedByViewer?: boolean;
+  childProfileId?: string | null;
   placeOfOrigin?: { name: string; country: string } | null;
   originSummary?: string | null;
   currentResidenceSummary?: string | null;
@@ -293,6 +300,9 @@ export interface FamilyTreeNode {
   memberDocId?: string;
   linkedUid?: string | null;
   pendingInviteId?: string | null;
+  isMinorChild?: boolean;
+  isBlockedByViewer?: boolean;
+  childProfileId?: string | null;
   placeOfOrigin?: string | null;
   placesCount?: number;
   visibility?: VisibilitySetting;
@@ -421,7 +431,7 @@ export interface BranchAuditLogEntry {
   createdAt: string;
 }
 
-export type SharingAuditCategory = 'branches' | 'memories' | 'profile_places';
+export type SharingAuditCategory = 'branches' | 'memories' | 'profile_places' | 'communities';
 
 export interface SharingAuditEntry {
   id: string;
@@ -464,6 +474,7 @@ export interface KinshipDiscoveryMatch {
   inviteCode?: string;
   personId: number;
   discoveredByUserId: number;
+  inviterUid?: string;
   discoveredByName: string;
   suggestedRelationship: string;
   suggestedGender?: string | null;
@@ -480,6 +491,7 @@ export interface KinshipDiscoveryMatch {
 
 export interface PlaceWithConnection {
   id: number;
+  docId?: string;
   connectionId: number;
   name: string;
   country: string;
@@ -626,6 +638,13 @@ export interface InternalMetricSummaryRecord {
   returningUsersCount: number;
   invitationsSentCount: number;
   invitationsAcceptedCount: number;
+  communitiesFormingCount: number;
+  communitiesActiveCount: number;
+  stewardsAppointedCount: number;
+  joinRequestsApprovedCount: number;
+  directoryListingsCount: number;
+  disputesOpenedCount: number;
+  disputesClosedCount: number;
   updatedAt: string;
 }
 
@@ -639,6 +658,11 @@ export interface InternalWeeklyMetricRecord {
   invitationsSentCount: number;
   invitationsAcceptedCount: number;
   relativesInvitedPerActiveFamily: number;
+  stewardsAppointedCount: number;
+  joinRequestsApprovedCount: number;
+  directoryListingsCount: number;
+  disputesOpenedCount: number;
+  disputesClosedCount: number;
   updatedAt: string;
 }
 
@@ -647,6 +671,28 @@ export interface InternalMetricsOverview {
   currentWeek: InternalWeeklyMetricRecord;
   weeklyHistory: InternalWeeklyMetricRecord[];
   homePlaceSharePercent: number;
+}
+
+export type AdminCommunitySkewLevel =
+  | 'hidden_below_minimum'
+  | 'balanced'
+  | 'moderate_skew'
+  | 'high_skew';
+
+export interface AdminCommunityRatioRow {
+  communityCode: string;
+  communityKind: Release2CommunityKind;
+  status: Release2CommunityStatus;
+  minGroupSize: number;
+  activationThreshold: number;
+  aboveMinGroupSize: boolean;
+  residentCount: number | null;
+  extendedCount: number | null;
+  residentSharePercent: number | null;
+  extendedSharePercent: number | null;
+  ratioText: string;
+  skewLevel: AdminCommunitySkewLevel;
+  skewLabel: string;
 }
 
 export type KinSuggestionKind = 'trait' | 'fact';
@@ -698,9 +744,60 @@ export interface BlockedRelativeRecord {
   numericId: number;
   ownerUid: string;
   blockedUid: string;
+  blockedMemberId?: string | null;
+  blockedEmailLower?: string | null;
   blockedName: string;
   reason: string;
   createdAt: string;
+}
+
+export type ChildGuardianRole = 'parent' | 'guardian';
+export type ChildHandoverStatus = 'guardian_managed' | 'ready_at_18' | 'claimed';
+export type ChildRelationshipToGuardian = 'child' | 'grandchild' | 'sibling' | 'relative' | 'other';
+
+export interface ChildProfileRecord {
+  id: string;
+  numericId: number;
+  guardianUid: string;
+  guardianName: string;
+  guardianRole: ChildGuardianRole;
+  firstName: string;
+  lastName: string;
+  birthDate: string;
+  becomesAdultAt: string;
+  gender: string;
+  relationshipToGuardian: ChildRelationshipToGuardian;
+  originPlaceName: string;
+  originPlaceCountry: string;
+  avatarStyle?: AvatarStyle | null;
+  approvedCloseFamilyUids: string[];
+  sourceMemberId: string;
+  handoverStatus: ChildHandoverStatus;
+  handoverTargetEmail: string;
+  handoverInviteId: string;
+  claimedByUid: string;
+  claimedAt: string | null;
+  reviewCompletedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChildHandoverSummary {
+  id: string;
+  numericId: number;
+  childId: string;
+  guardianUid: string;
+  guardianName: string;
+  childFirstName: string;
+  targetEmail: string;
+  shareMode: 'email' | 'link';
+  status: 'pending' | 'claimed' | 'revoked';
+  claimedByUid: string;
+  becomesAdultAt: string;
+  expiresAt: string;
+  claimedAt: string | null;
+  createdAt: string;
+  handoverCode?: string;
 }
 
 export type FamilyEventType = 'birthday' | 'wedding' | 'reunion' | 'memorial' | 'other';
@@ -767,4 +864,558 @@ export interface FamilyEventRecord {
   updatedAt: string;
 }
 
+export type SingleBranchScope = Exclude<BranchScope, 'all'>;
+export type BranchWallPostType = 'text' | 'photo' | 'voice_note';
+export type BranchWallMediaType = 'none' | 'photo' | 'audio';
+export type BranchWallReactionType = 'heart' | 'celebrate' | 'warmth' | 'amen';
+export type BranchWallReportReason =
+  | 'inappropriate'
+  | 'harassment'
+  | 'privacy_concern'
+  | 'inaccurate'
+  | 'spam';
+export type BranchWallFilterTab = 'all' | 'posts' | 'photos' | 'voice_notes' | 'events';
 
+export interface BranchWallTaggedPerson {
+  label: string;
+  isLiving: boolean;
+  linkedUid: string;
+  personNumericId: number;
+  memberId: string;
+}
+
+export interface BranchWallTaggableCandidate {
+  key: string;
+  label: string;
+  relationshipLabel: string;
+  isLiving: boolean;
+  linkedUid: string;
+  personNumericId: number;
+  memberId: string;
+  canTag: boolean;
+  disabledReason?: string;
+}
+
+export interface BranchWallComment {
+  id: string;
+  numericId: number;
+  branchKey: string;
+  postId: string;
+  authorUid: string;
+  authorName: string;
+  body: string;
+  canDelete: boolean;
+  createdAt: string;
+}
+
+export interface BranchWallReaction {
+  uid: string;
+  numericId: number;
+  branchKey: string;
+  postId: string;
+  responderName: string;
+  reactionType: BranchWallReactionType;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BranchWallReport {
+  id: string;
+  numericId: number;
+  branchKey: string;
+  postId: string;
+  reporterUid: string;
+  reporterName: string;
+  reason: BranchWallReportReason;
+  details: string;
+  status: 'open';
+  createdAt: string;
+}
+
+export interface BranchWallPost {
+  id: string;
+  numericId: number;
+  branchKey: string;
+  branchOwnerUid: string;
+  branchOwnerName: string;
+  branchId: string;
+  branchScope: SingleBranchScope;
+  branchRootPersonId: number;
+  branchLabel: string;
+  authorUid: string;
+  authorName: string;
+  postType: BranchWallPostType;
+  mediaType: BranchWallMediaType;
+  contentType: string;
+  fileSize: number;
+  storagePath: string;
+  body: string;
+  taggedPeople: BranchWallTaggedPerson[];
+  comments: BranchWallComment[];
+  reactions: BranchWallReaction[];
+  myReaction: BranchWallReactionType | null;
+  reactionCounts: Record<BranchWallReactionType, number>;
+  totalReactions: number;
+  reports: BranchWallReport[];
+  myReport: BranchWallReport | null;
+  canDelete: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AccessibleWallBranch {
+  branchKey: string;
+  branchOwnerUid: string;
+  branchOwnerName: string;
+  branchId: string;
+  branchScope: SingleBranchScope;
+  branchRootPersonId: number;
+  branchLabel: string;
+  accessRole: 'owner' | BranchPermissionLevel;
+  description: string;
+  memberCount: number;
+  taggableCandidates: BranchWallTaggableCandidate[];
+}
+
+// ============================================================================
+// Release 2 Data Model: Community Governance, Verification, Directory, Notice & Dispute
+// ============================================================================
+
+export type Release2CommunityKind = 'village' | 'clan' | 'association';
+export type Release2CommunityStatus = 'forming' | 'active';
+export type CommunityMemberType = 'resident' | 'extended';
+export type CommunityMembershipStatus = 'pending' | 'confirmed' | 'left';
+export type CommunityStewardRole = 'founding_steward' | 'steward' | 'elder_advisor' | 'field_agent';
+export type CommunityStewardGroup = 'elders' | 'women' | 'youth' | 'general';
+export type CommunityStewardStatus = 'active' | 'stepped_down' | 'removed';
+export type CommunityStewardActionType =
+  | 'activate_community'
+  | 'confirm_member'
+  | 'remove_member'
+  | 'appoint_steward'
+  | 'remove_steward'
+  | 'approve_verification'
+  | 'moderate_notice'
+  | 'resolve_dispute'
+  | 'update_rules'
+  | 'cross_community_share';
+export type CommunityStewardActionStatus = 'proposed' | 'approved' | 'rejected' | 'executed';
+export type CommunityVerificationTier = 'self-reported' | 'community-confirmed' | 'verified';
+export type CommunityVerificationRecordType =
+  | 'membership'
+  | 'lineage'
+  | 'place_heritage'
+  | 'directory_entry'
+  | 'organisation'
+  | 'custom_claim';
+export type CommunityDirectoryEntryKind = 'person' | 'organisation' | 'enterprise';
+export type CommunityNoticeCategory = 'announcement' | 'event' | 'request';
+export type CommunityNoticeStatus = 'draft' | 'published' | 'archived';
+export type CommunityNoticeModerationState = 'pending' | 'approved' | 'flagged' | 'removed';
+export type CommunityNoticeReportReason = BranchWallReportReason;
+export type CommunityDisputeTargetType =
+  | 'lineage'
+  | 'clan'
+  | 'land'
+  | 'membership'
+  | 'directory_entry'
+  | 'verification'
+  | 'notice'
+  | 'other';
+export type CommunityDisputeStatus =
+  | 'open'
+  | 'contested'
+  | 'under_review'
+  | 'resolved'
+  | 'dismissed';
+export type CommunityDisputeOutcome =
+  | 'pending'
+  | 'remains_contested'
+  | 'dual_accounts_published'
+  | 'record_amended'
+  | 'dismissed';
+
+export interface Release2Community {
+  id: string;
+  numericId: number;
+  name: string;
+  communityKind: Release2CommunityKind;
+  country: string;
+  region: string;
+  district: string;
+  village: string;
+  description: string;
+  status: Release2CommunityStatus;
+  minGroupSize: number;
+  activationThreshold: number;
+  activationProgressPercent: number;
+  residentDisplayCount: number | null;
+  extendedDisplayCount: number | null;
+  stewardCount: number;
+  rulesText: string;
+  creatorUid: string;
+  lastGovernanceActionId: string;
+  publicProfileSettings?: CommunityPublicVisibilitySettings;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityDiscovery {
+  id: string;
+  numericId: number;
+  communityId: string;
+  name: string;
+  communityKind: Release2CommunityKind;
+  country: string;
+  region: string;
+  district: string;
+  village: string;
+  status: Release2CommunityStatus;
+  searchTerms: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityMembershipSummary {
+  communityId: string;
+  discovery: CommunityDiscovery;
+  community: Release2Community | null;
+  membership: CommunityMembership;
+  isSteward: boolean;
+  stewardRole: CommunityStewardRole | null;
+  mySteward?: CommunitySteward | null;
+  myDirectoryEntry?: CommunityDirectoryEntry | null;
+  publicProfile?: CommunityPublicProfile | null;
+}
+
+export interface CommunityCounterLedger {
+  id: 'summary';
+  communityId: string;
+  residentConfirmedCount: number;
+  extendedConfirmedCount: number;
+  updatedAt: string;
+}
+
+export interface CommunityVouchSignal {
+  uid: string;
+  vouchedAtIso: string;
+  isNewAccount: boolean;
+  accountAgeDays: number;
+}
+
+export type CommunityVouchAnomalyKind =
+  | 'new_account_vouches'
+  | 'rapid_vouch_burst'
+  | 'high_volume_voucher'
+  | 'mutual_vouch_pair';
+
+export interface CommunityVouchAnomaly {
+  id: string;
+  targetCollection: 'memberships' | 'verifications';
+  targetId: string;
+  targetLabel: string;
+  kind: CommunityVouchAnomalyKind;
+  severity: 'notice' | 'warning';
+  message: string;
+}
+
+export interface CommunityMembership {
+  id: string;
+  numericId: number;
+  communityId: string;
+  personUid: string;
+  personDisplayName: string;
+  memberType: CommunityMemberType;
+  status: CommunityMembershipStatus;
+  vouchers: string[];
+  vouchSignals: CommunityVouchSignal[];
+  verificationTier: CommunityVerificationTier;
+  verificationEvidenceNote: string;
+  verifiedByUid: string;
+  verifiedByRole: '' | CommunityStewardRole;
+  verifiedAtIso: string;
+  consentRecordId: string;
+  consentGranted: boolean;
+  consentedAtIso: string;
+  revokedAtIso: string;
+  approvedByStewardUids: string[];
+  stewardActionId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunitySteward {
+  id: string;
+  numericId: number;
+  communityId: string;
+  personUid: string;
+  personDisplayName: string;
+  role: CommunityStewardRole;
+  stewardGroup?: CommunityStewardGroup;
+  showNameOnProfile?: boolean;
+  status: CommunityStewardStatus;
+  appointedByUid: string;
+  coApprovedByUid: string;
+  stewardActionId: string;
+  appointedAtIso: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityStewardActionProposedData {
+  rulesText?: string;
+  description?: string;
+  role?: 'steward' | 'elder_advisor' | 'field_agent';
+  stewardGroup?: CommunityStewardGroup;
+  targetName?: string;
+  reason?: string;
+  evidenceNote?: string;
+  moderationState?: CommunityNoticeModerationState;
+  moderationNote?: string;
+  publicProfileSettings?: CommunityPublicVisibilitySettings;
+  disputeStatus?: CommunityDisputeStatus;
+  disputeOutcome?: CommunityDisputeOutcome;
+  stewardDecision?: string;
+}
+
+export interface CommunityStewardAction {
+  id: string;
+  numericId: number;
+  communityId: string;
+  actionType: CommunityStewardActionType;
+  initiatorStewardUid: string;
+  approverStewardUids: string[];
+  targetCollection: string;
+  targetId: string;
+  summary: string;
+  rulesClause: string;
+  status: CommunityStewardActionStatus;
+  rejectedByUid: string;
+  proposedData?: CommunityStewardActionProposedData;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityVerification {
+  id: string;
+  numericId: number;
+  communityId: string;
+  recordType: CommunityVerificationRecordType;
+  recordId: string;
+  subjectUid: string;
+  tier: CommunityVerificationTier;
+  confirmedByUids: string[];
+  vouchSignals: CommunityVouchSignal[];
+  stewardActionId: string;
+  evidenceNote: string;
+  verifiedByUid: string;
+  verifiedByRole: '' | CommunityStewardRole;
+  verifiedAtIso: string;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityDirectoryListingFields {
+  showDisplayName: boolean;
+  showSkills: boolean;
+  showMemberType: boolean;
+  showRoleOrCraft: boolean;
+  showLocality: boolean;
+  showHeritageOrigin: boolean;
+  showBio: boolean;
+  showLanguages: boolean;
+  showContactNote: boolean;
+}
+
+export interface CommunityDirectoryEntry {
+  id: string;
+  numericId: number;
+  communityId: string;
+  ownerUid: string;
+  entryKind: CommunityDirectoryEntryKind;
+  listed: boolean;
+  listingFields: CommunityDirectoryListingFields;
+  displayName: string;
+  skills: string;
+  memberTypeLabel: '' | CommunityMemberType;
+  roleOrCraft: string;
+  locality: string;
+  heritageOrigin: string;
+  bio: string;
+  languages: string[];
+  contactNote: string;
+  verificationTier: CommunityVerificationTier;
+  verificationId: string;
+  consentGrantedAtIso: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityNoticeReport {
+  id: string;
+  numericId: number;
+  communityId: string;
+  noticeId: string;
+  reporterUid: string;
+  reporterName: string;
+  reporterMemberType: CommunityMemberType;
+  reason: CommunityNoticeReportReason;
+  details: string;
+  status: 'open';
+  createdAt: string;
+}
+
+export interface CommunityNotice {
+  id: string;
+  numericId: number;
+  communityId: string;
+  authorUid: string;
+  authorName: string;
+  authorMemberType: CommunityMemberType;
+  category: CommunityNoticeCategory;
+  eventDate: string;
+  eventLocation: string;
+  title: string;
+  text: string;
+  status: CommunityNoticeStatus;
+  moderationState: CommunityNoticeModerationState;
+  moderatedByStewardUids: string[];
+  moderationActionId: string;
+  moderationNote: string;
+  rulesClause: string;
+  reportCount: number;
+  reports?: CommunityNoticeReport[];
+  myReport?: CommunityNoticeReport | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityDisputeAlternativeAccount {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  accountText: string;
+  recordedAtIso: string;
+}
+
+export interface CommunityDisputeAuditEntry {
+  id: string;
+  actorUid: string;
+  action: string;
+  note: string;
+  recordedAtIso: string;
+}
+
+export interface CommunityDispute {
+  id: string;
+  numericId: number;
+  communityId: string;
+  raisedByUid: string;
+  raisedByName: string;
+  targetRecordType: CommunityDisputeTargetType;
+  targetRecordId: string;
+  reason: string;
+  status: CommunityDisputeStatus;
+  stewardDecision: string;
+  outcome: CommunityDisputeOutcome;
+  stewardActionId: string;
+  stewardApproverUids: string[];
+  alternativeAccounts: CommunityDisputeAlternativeAccount[];
+  auditTrail: CommunityDisputeAuditEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityPublicVisibilitySettings {
+  visibleToNonMembers: boolean;
+  showName: boolean;
+  showLocation: boolean;
+  showDescription: boolean;
+  showRules: boolean;
+  showNamedStewards: boolean;
+  showMemberCounts: boolean;
+  showHeritageMap: boolean;
+}
+
+export interface CommunityNamedStewardCard {
+  uid: string;
+  displayName: string;
+  role: CommunityStewardRole;
+  stewardGroup: CommunityStewardGroup;
+}
+
+export type HeritageLinkLevel = 'ward' | 'community';
+export type HeritageLinkKind =
+  | 'ancestral_origin'
+  | 'sister_community'
+  | 'diaspora_branch'
+  | 'historical_route';
+
+export interface CommunityHeritageLink {
+  id: string;
+  numericId: number;
+  communityId: string;
+  originLevel: HeritageLinkLevel;
+  originPlaceName: string;
+  originWardOrArea: string;
+  originDistrict: string;
+  originRegion: string;
+  originCountry: string;
+  communityWard: string;
+  linkKind: HeritageLinkKind;
+  eraOrPeriod: string;
+  storyNote: string;
+  originLat: number;
+  originLng: number;
+  destinationLat: number;
+  destinationLng: number;
+  tier: CommunityVerificationTier;
+  verificationId: string;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityPublicHeritageLink {
+  id: string;
+  originLevel: HeritageLinkLevel;
+  originPlaceName: string;
+  originWardOrArea: string;
+  originDistrict: string;
+  originRegion: string;
+  originCountry: string;
+  communityWard: string;
+  linkKind: HeritageLinkKind;
+  eraOrPeriod: string;
+  storyNote: string;
+  originLat: number;
+  originLng: number;
+  destinationLat: number;
+  destinationLng: number;
+  tier: CommunityVerificationTier;
+}
+
+export interface CommunityPublicProfile {
+  id: string;
+  numericId: number;
+  communityId: string;
+  enabled: boolean;
+  visibility: CommunityPublicVisibilitySettings;
+  name: string;
+  communityKind: '' | Release2CommunityKind;
+  country: string;
+  region: string;
+  district: string;
+  village: string;
+  description: string;
+  rulesText: string;
+  communityStatus: Release2CommunityStatus;
+  minGroupSize: number;
+  residentDisplayCount: number | null;
+  extendedDisplayCount: number | null;
+  namedStewards: CommunityNamedStewardCard[];
+  heritageLinks: CommunityPublicHeritageLink[];
+  stewardActionId: string;
+  updatedAt: string;
+}

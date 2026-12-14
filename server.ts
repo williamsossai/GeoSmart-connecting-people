@@ -46,6 +46,7 @@ import { CountryStateCity } from '@tansuasici/country-state-city';
 import firebaseConfig from './firebase-applet-config.json';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import {
+  ALLOWED_STORY_AUDIO_MIME_TYPES,
   ALLOWED_STORY_PHOTO_MIME_TYPES,
   deleteAllUserStoryObjects,
   deleteFamilyStoryObject,
@@ -62,8 +63,20 @@ import {
   saveProfileAvatar,
 } from './src/lib/avatar-storage.ts';
 
+function resolveListenPort(): number {
+  const portArgIndex = process.argv.indexOf('--port');
+  if (portArgIndex >= 0 && process.argv[portArgIndex + 1]) {
+    const cliPort = Number(process.argv[portArgIndex + 1]);
+    if (Number.isInteger(cliPort) && cliPort > 0 && cliPort < 65536) {
+      return cliPort;
+    }
+  }
+  const envPort = Number(process.env.DEFAULT_APP_PORT || process.env.PORT || 3000);
+  return Number.isInteger(envPort) && envPort > 0 && envPort < 65536 ? envPort : 3000;
+}
+
 const app = express();
-const PORT = Number(process.env.PORT || 3000);
+const PORT = resolveListenPort();
 const startTime = Date.now();
 
 app.use(express.json({ limit: '32kb' }));
@@ -263,6 +276,87 @@ app.get('/api/locations/places', (req, res) => {
   }
 });
 
+// Coarse community/ward-level centroid lookup (strictly rounded to 1 decimal place).
+app.get('/api/locations/centroid', (req, res) => {
+  const countryQuery = String(req.query.country || '').trim().toLowerCase();
+  const regionQuery = String(req.query.region || '').trim().toLowerCase();
+  const districtQuery = String(req.query.district || '').trim().toLowerCase();
+  const placeQuery = String(req.query.place || '').trim().toLowerCase();
+  if (!countryQuery) {
+    return res.status(400).json({ error: 'Country is required for coarse centroid lookup' });
+  }
+  const round1 = (raw: unknown, min: number, max: number): number | null => {
+    const num = typeof raw === 'number' ? raw : Number.parseFloat(String(raw ?? ''));
+    if (!Number.isFinite(num)) return null;
+    const clamped = Math.max(min, Math.min(max, num));
+    return Math.round(clamped * 10) / 10;
+  };
+  try {
+    const countries = CountryStateCity.getAllCountries() as any[];
+    const country = countries.find(
+      (c) =>
+        String(c?.name || '').toLowerCase() === countryQuery ||
+        String(c?.iso2 || '').toLowerCase() === countryQuery,
+    );
+    if (!country) {
+      return res.status(404).json({ error: 'Country centroid not found' });
+    }
+    let lat = round1(country.latitude, -85, 85);
+    let lng = round1(country.longitude, -180, 180);
+    let matchedLevel: 'country' | 'region' | 'place' = 'country';
+
+    const states = (CountryStateCity.getStatesByCountryCode(country.iso2) || []) as any[];
+    const matchedState = regionQuery
+      ? states.find(
+          (s) =>
+            String(s?.name || '').toLowerCase() === regionQuery ||
+            String(s?.name || '').toLowerCase().includes(regionQuery) ||
+            regionQuery.includes(String(s?.name || '').toLowerCase()),
+        )
+      : undefined;
+
+    if (matchedState) {
+      const sLat = round1(matchedState.latitude, -85, 85);
+      const sLng = round1(matchedState.longitude, -180, 180);
+      if (sLat !== null && sLng !== null) {
+        lat = sLat;
+        lng = sLng;
+        matchedLevel = 'region';
+      }
+    }
+
+    const cities = (matchedState
+      ? CountryStateCity.getCitiesByStateId(matchedState.id)
+      : CountryStateCity.getCitiesByCountryId(country.id)) as any[];
+    const needle = placeQuery || districtQuery;
+    if (needle && Array.isArray(cities)) {
+      const matchedCity =
+        cities.find((c) => String(c?.name || '').toLowerCase() === needle) ||
+        cities.find((c) => String(c?.name || '').toLowerCase().includes(needle)) ||
+        (districtQuery && districtQuery !== needle
+          ? cities.find((c) => String(c?.name || '').toLowerCase().includes(districtQuery))
+          : undefined);
+      if (matchedCity) {
+        const cLat = round1(matchedCity.latitude, -85, 85);
+        const cLng = round1(matchedCity.longitude, -180, 180);
+        if (cLat !== null && cLng !== null) {
+          lat = cLat;
+          lng = cLng;
+          matchedLevel = 'place';
+        }
+      }
+    }
+
+    if (lat === null || lng === null) {
+      return res.status(404).json({ error: 'Centroid coordinates unavailable' });
+    }
+    res.json({ lat, lng, precision: 'coarse_area', matchedLevel });
+  } catch (error) {
+    console.error('Error in GET /api/locations/centroid:', error);
+    res.status(500).json({ error: 'Failed to resolve coarse centroid' });
+  }
+});
+
 // 1. Overview & Identity
 app.get('/api/user/overview', requireAuth, async (req: AuthRequest, res) => {
   try {
@@ -457,6 +551,19 @@ interface FirebaseAuthRequest extends express.Request {
   firebaseEmail?: string;
 }
 
+function drainAndRespondJson(
+  req: express.Request,
+  res: express.Response,
+  status: number,
+  body: Record<string, unknown>,
+) {
+  if (!req.readableEnded) {
+    req.on('error', () => {});
+    req.resume();
+  }
+  return res.status(status).json(body);
+}
+
 async function requireFirebaseVerifiedAuth(
   req: FirebaseAuthRequest,
   res: express.Response,
@@ -464,16 +571,16 @@ async function requireFirebaseVerifiedAuth(
 ) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Authentication required.' });
+    return drainAndRespondJson(req, res, 401, { error: 'Authentication required.' });
   }
   const token = authHeader.slice('Bearer '.length).trim();
   if (!token) {
-    return res.status(401).json({ error: 'Authentication token is missing.' });
+    return drainAndRespondJson(req, res, 401, { error: 'Authentication token is missing.' });
   }
   try {
     const decoded = await adminAuth.verifyIdToken(token);
     if (!decoded.email || decoded.email_verified !== true || !SAFE_DOC_ID_RE.test(decoded.uid)) {
-      return res.status(403).json({ error: 'A verified email address is required for family stories.' });
+      return drainAndRespondJson(req, res, 403, { error: 'A verified email address is required for family stories.' });
     }
     req.firebaseUid = decoded.uid;
     req.firebaseToken = token;
@@ -481,13 +588,17 @@ async function requireFirebaseVerifiedAuth(
     return next();
   } catch (error) {
     console.error('Firebase token verification error for story media:', error);
-    return res.status(401).json({ error: 'Your session expired. Sign in again and retry.' });
+    return drainAndRespondJson(req, res, 401, { error: 'Your session expired. Sign in again and retry.' });
   }
 }
 
 type FirestoreRestDoc = {
   fields?: {
     ownerUid?: { stringValue?: string };
+    authorUid?: { stringValue?: string };
+    branchOwnerUid?: { stringValue?: string };
+    mediaType?: { stringValue?: string };
+    postType?: { stringValue?: string };
     storagePath?: { stringValue?: string };
     visibility?: { stringValue?: string };
     contentType?: { stringValue?: string };
@@ -523,7 +634,7 @@ async function fetchFirestoreDocAsCaller(
 app.post(
   '/api/profile/avatar',
   requireFirebaseVerifiedAuth,
-  express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '1mb' }),
+  express.raw({ type: ['image/*', 'application/octet-stream'], limit: '1mb' }),
   async (req: FirebaseAuthRequest, res) => {
     try {
       if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
@@ -534,7 +645,11 @@ app.post(
       }
       const detectedMime = detectImageMimeFromMagic(req.body);
       const headerMime = String(req.header('content-type') || '').split(';')[0].trim().toLowerCase();
-      if (!detectedMime || !ALLOWED_AVATAR_MIME_TYPES.has(headerMime) || detectedMime !== headerMime) {
+      if (
+        !detectedMime ||
+        (!ALLOWED_AVATAR_MIME_TYPES.has(headerMime) && headerMime !== '' && headerMime !== 'application/octet-stream') ||
+        (ALLOWED_AVATAR_MIME_TYPES.has(headerMime) && detectedMime !== headerMime)
+      ) {
         return res.status(400).json({ error: 'Please upload a valid JPEG, PNG, or WebP image.' });
       }
 
@@ -615,7 +730,7 @@ app.get('/api/family/stories/storage-status', requireFirebaseVerifiedAuth, async
 app.post(
   '/api/family/stories/media',
   requireFirebaseVerifiedAuth,
-  express.raw({ type: ['audio/*', 'video/*', 'image/*'], limit: '50mb' }),
+  express.raw({ type: ['audio/*', 'video/*', 'image/*', 'application/octet-stream'], limit: '50mb' }),
   async (req: FirebaseAuthRequest, res) => {
     let storagePath: string | null = null;
     try {
@@ -629,7 +744,12 @@ app.post(
       if (req.body.length > 50 * 1024 * 1024) {
         return res.status(400).json({ error: 'Choose a file smaller than 50 MB.' });
       }
-      const contentType = String(req.header('content-type') || '').split(';')[0].trim().toLowerCase();
+      const rawContentType = String(req.header('content-type') || '').split(';')[0].trim().toLowerCase();
+      const detectedPhotoMime = detectImageMimeFromMagic(req.body);
+      const contentType =
+        (!rawContentType || rawContentType === 'application/octet-stream') && detectedPhotoMime
+          ? detectedPhotoMime
+          : rawContentType;
       if (!ALLOWED_STORY_MIME_TYPES.has(contentType)) {
         return res.status(400).json({
           error: 'Use a supported JPEG/PNG/WebP photo, MP4/WebM/MP3/OGG/M4A/AAC/WAV voice note, or video file.',
@@ -641,7 +761,6 @@ app.post(
         if (req.body.length > 15 * 1024 * 1024) {
           return res.status(400).json({ error: 'Photos must be 15 MB or smaller.' });
         }
-        const detectedPhotoMime = detectImageMimeFromMagic(req.body);
         if (!detectedPhotoMime || detectedPhotoMime !== contentType) {
           return res.status(400).json({ error: 'Please upload a valid JPEG, PNG, or WebP photo.' });
         }
@@ -768,6 +887,203 @@ app.get('/api/family/stories/:storyDocId/media', requireFirebaseVerifiedAuth, as
   } catch (error) {
     console.error('Error in GET /api/family/stories/:storyDocId/media:', error);
     res.status(500).json({ error: 'Story media could not be loaded.' });
+  }
+});
+
+const ALLOWED_WALL_MIME_TYPES = new Set([
+  ...ALLOWED_STORY_PHOTO_MIME_TYPES,
+  ...ALLOWED_STORY_AUDIO_MIME_TYPES,
+]);
+
+app.post(
+  '/api/branch-wall/media',
+  requireFirebaseVerifiedAuth,
+  express.raw({ type: ['audio/*', 'video/*', 'image/*', 'application/octet-stream'], limit: '50mb' }),
+  async (req: FirebaseAuthRequest, res) => {
+    let storagePath: string | null = null;
+    try {
+      const storage = await getFamilyStoryStorageStatus();
+      if (!storage.ready) {
+        return res.status(503).json({ error: storage.message || 'Private media storage is unavailable.' });
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return res.status(400).json({ error: 'Choose a photo or voice note file to upload.' });
+      }
+      const rawContentType = String(req.header('content-type') || '').split(';')[0].trim().toLowerCase();
+      const detectedPhotoMime = detectImageMimeFromMagic(req.body);
+      const contentType =
+        (!rawContentType || rawContentType === 'application/octet-stream') && detectedPhotoMime
+          ? detectedPhotoMime
+          : rawContentType;
+      if (contentType.startsWith('video/')) {
+        return res.status(400).json({ error: 'Videos are not supported on the Family Wall yet.' });
+      }
+      if (!ALLOWED_WALL_MIME_TYPES.has(contentType)) {
+        return res.status(400).json({
+          error: 'Use a supported JPEG/PNG/WebP photo or MP3/M4A/OGG/AAC/WAV/WebM voice note.',
+        });
+      }
+
+      let mediaType: 'audio' | 'photo' = 'audio';
+      if (ALLOWED_STORY_PHOTO_MIME_TYPES.has(contentType)) {
+        if (req.body.length > 15 * 1024 * 1024) {
+          return res.status(400).json({ error: 'Photos must be 15 MB or smaller.' });
+        }
+        if (!detectedPhotoMime || detectedPhotoMime !== contentType) {
+          return res.status(400).json({ error: 'Please upload a valid JPEG, PNG, or WebP photo.' });
+        }
+        mediaType = 'photo';
+      } else {
+        if (req.body.length > 50 * 1024 * 1024) {
+          return res.status(400).json({ error: 'Voice notes must be 50 MB or smaller.' });
+        }
+        mediaType = 'audio';
+      }
+
+      const uid = req.firebaseUid!;
+      storagePath = `${uid}/${randomUUID()}`;
+      if (!SAFE_STORAGE_PATH_RE.test(storagePath)) {
+        return res.status(400).json({ error: 'Invalid storage path.' });
+      }
+
+      await uploadFamilyStoryObject(storagePath, contentType, req.body);
+      res.status(201).json({
+        storagePath,
+        contentType,
+        mediaType,
+        fileSize: req.body.length,
+      });
+    } catch (error) {
+      if (storagePath) {
+        await deleteFamilyStoryObject(storagePath).catch(() => {});
+      }
+      console.error('Error in POST /api/branch-wall/media:', error);
+      res.status(500).json({ error: 'Could not upload this media file. Please try again.' });
+    }
+  },
+);
+
+app.delete('/api/branch-wall/media', requireFirebaseVerifiedAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const rawPath =
+      typeof req.body?.storagePath === 'string'
+        ? req.body.storagePath
+        : typeof req.query?.storagePath === 'string'
+          ? req.query.storagePath
+          : '';
+    const storagePath = rawPath.trim();
+    if (!SAFE_STORAGE_PATH_RE.test(storagePath)) {
+      return res.status(400).json({ error: 'A valid storage path is required.' });
+    }
+    if (!storagePath.startsWith(`${req.firebaseUid}/`)) {
+      return res.status(403).json({ error: 'You can only remove your own draft media.' });
+    }
+    await deleteFamilyStoryObject(storagePath);
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Error in DELETE /api/branch-wall/media:', error);
+    res.status(500).json({ error: 'Could not remove stored media object.' });
+  }
+});
+
+app.get('/api/branch-wall/:branchKey/posts/:postId/media', requireFirebaseVerifiedAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const branchKey = String(req.params.branchKey || '').trim();
+    const postId = String(req.params.postId || '').trim();
+    if (!SAFE_DOC_ID_RE.test(branchKey) || !SAFE_DOC_ID_RE.test(postId)) {
+      return res.status(400).json({ error: 'Invalid family wall post reference.' });
+    }
+
+    const callerToken = req.firebaseToken!;
+    const docPath = `sharedBranches/${branchKey}/wallPosts/${postId}`;
+    const firestoreResult = await fetchFirestoreDocAsCaller(docPath, callerToken);
+    if (!firestoreResult.doc) {
+      const status = firestoreResult.status === 403 ? 403 : 404;
+      return res.status(status).json({ error: 'Post not found or you do not have access.' });
+    }
+
+    const fields = firestoreResult.doc.fields;
+    const authorUid = fields?.authorUid?.stringValue?.trim() || '';
+    const mediaType = fields?.mediaType?.stringValue?.trim() || '';
+    const storagePath = fields?.storagePath?.stringValue?.trim() || '';
+    const firestoreContentType = fields?.contentType?.stringValue?.trim() || '';
+
+    if (
+      (mediaType !== 'photo' && mediaType !== 'audio') ||
+      firestoreContentType.startsWith('video/') ||
+      !SAFE_DOC_ID_RE.test(authorUid) ||
+      !SAFE_STORAGE_PATH_RE.test(storagePath) ||
+      !storagePath.startsWith(`${authorUid}/`)
+    ) {
+      return res.status(404).json({ error: 'This wall post does not have playable photo or voice media.' });
+    }
+
+    const media = await fetchFamilyStoryObject(storagePath, req.header('range') || undefined);
+    if (!media.ok && media.status !== 206) {
+      const status = media.status === 404 ? 404 : 502;
+      return res.status(status).json({
+        error: status === 404 ? 'Media file not found.' : 'Media file could not be loaded.',
+      });
+    }
+
+    const responseContentType = ALLOWED_WALL_MIME_TYPES.has(firestoreContentType)
+      ? firestoreContentType
+      : ALLOWED_WALL_MIME_TYPES.has(media.contentType || '')
+        ? media.contentType!
+        : 'application/octet-stream';
+
+    res.setHeader('Content-Type', responseContentType);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (media.contentLength) res.setHeader('content-length', media.contentLength);
+    if (media.contentRange) res.setHeader('content-range', media.contentRange);
+    if (media.acceptRanges) res.setHeader('accept-ranges', media.acceptRanges);
+    res.status(media.status);
+    if (media.stream) {
+      media.stream.pipe(res);
+    } else if (media.webBody) {
+      Readable.fromWeb(media.webBody as any).pipe(res);
+    } else {
+      res.end();
+    }
+  } catch (error) {
+    console.error('Error in GET /api/branch-wall/:branchKey/posts/:postId/media:', error);
+    res.status(500).json({ error: 'Wall post media could not be loaded.' });
+  }
+});
+
+app.delete('/api/branch-wall/posts/:branchKey/:postId/media', requireFirebaseVerifiedAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const branchKey = String(req.params.branchKey || '').trim();
+    const postId = String(req.params.postId || '').trim();
+    if (!SAFE_DOC_ID_RE.test(branchKey) || !SAFE_DOC_ID_RE.test(postId)) {
+      return res.status(400).json({ error: 'Invalid family wall post reference.' });
+    }
+
+    const callerUid = req.firebaseUid!;
+    const callerToken = req.firebaseToken!;
+    const docPath = `sharedBranches/${branchKey}/wallPosts/${postId}`;
+    const firestoreResult = await fetchFirestoreDocAsCaller(docPath, callerToken);
+    if (!firestoreResult.doc) {
+      const status = firestoreResult.status === 403 ? 403 : 404;
+      return res.status(status).json({ error: 'Post not found or already deleted.' });
+    }
+
+    const fields = firestoreResult.doc.fields;
+    const authorUid = fields?.authorUid?.stringValue?.trim() || '';
+    const branchOwnerUid = fields?.branchOwnerUid?.stringValue?.trim() || '';
+    if (callerUid !== authorUid && callerUid !== branchOwnerUid) {
+      return res.status(403).json({ error: 'Only the branch owner or post author can delete this post media.' });
+    }
+
+    const storagePath = fields?.storagePath?.stringValue?.trim() || '';
+    if (SAFE_STORAGE_PATH_RE.test(storagePath) && storagePath.startsWith(`${authorUid}/`)) {
+      await deleteFamilyStoryObject(storagePath);
+    }
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Error in DELETE /api/branch-wall/posts/:branchKey/:postId/media:', error);
+    res.status(500).json({ error: 'Could not delete post media.' });
   }
 });
 

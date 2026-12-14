@@ -7,19 +7,33 @@ import {
 } from 'lucide-react';
 import { FamilyTreeNodeCard } from './FamilyTreeNodeCard.tsx';
 import { getDisplayRelationshipLabel, getGenerationTitle } from '../lib/family-relationships.ts';
-import type { FamilyTreeGraph, FamilyTreeNode } from '../types.ts';
+import { getNodeTraitHighlightState } from '../lib/family-tree-traits.ts';
+import type { FamilyTreeGraph, FamilyTreeNode, TraitCategory } from '../types.ts';
 
 interface FamilyLineageHierarchyProps {
   tree: FamilyTreeGraph;
   onSelectNode: (node: FamilyTreeNode) => void;
+  colorByTrait?: boolean;
+  activeTraitCategory?: TraitCategory | 'none' | null;
+  spotlightPersonIds?: Set<number> | null;
 }
 
 export const FamilyLineageHierarchy: React.FC<FamilyLineageHierarchyProps> = ({
   tree,
   onSelectNode,
+  colorByTrait = false,
+  activeTraitCategory = null,
+  spotlightPersonIds = null,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedTiers, setExpandedTiers] = useState<Record<string, boolean>>({});
+  const getHighlight = (node: FamilyTreeNode) =>
+    colorByTrait
+      ? getNodeTraitHighlightState(node, {
+          activeCategory: activeTraitCategory,
+          spotlightPersonIds,
+        })
+      : { highlighted: false, dimmed: false };
 
   const isExpanded = (key: string) => expandedTiers[key] !== false;
   const toggleTier = (key: string) => {
@@ -128,14 +142,20 @@ export const FamilyLineageHierarchy: React.FC<FamilyLineageHierarchyProps> = ({
 
               {expanded && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-                  {tierNodes.map((node) => (
-                    <FamilyTreeNodeCard
-                      key={node.personId}
-                      node={node}
-                      onClick={onSelectNode}
-                      className="w-full"
-                    />
-                  ))}
+                  {tierNodes.map((node) => {
+                    const hl = getHighlight(node);
+                    return (
+                      <FamilyTreeNodeCard
+                        key={node.personId}
+                        node={node}
+                        onClick={onSelectNode}
+                        colorByTrait={colorByTrait}
+                        highlighted={hl.highlighted}
+                        dimmed={hl.dimmed}
+                        className="w-full"
+                      />
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -155,23 +175,35 @@ export const FamilyLineageHierarchy: React.FC<FamilyLineageHierarchyProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-            {matchesSearch(selfNode) && (
-              <FamilyTreeNodeCard
-                node={selfNode}
-                onClick={onSelectNode}
-                isFocused
-                className="w-full"
-              />
-            )}
+            {matchesSearch(selfNode) && (() => {
+              const hl = getHighlight(selfNode);
+              return (
+                <FamilyTreeNodeCard
+                  node={selfNode}
+                  onClick={onSelectNode}
+                  isFocused
+                  colorByTrait={colorByTrait}
+                  highlighted={hl.highlighted}
+                  dimmed={hl.dimmed}
+                  className="w-full"
+                />
+              );
+            })()}
 
-            {spouses.filter(matchesSearch).map((node) => (
-              <FamilyTreeNodeCard
-                key={node.personId}
-                node={node}
-                onClick={onSelectNode}
-                className="w-full"
-              />
-            ))}
+            {spouses.filter(matchesSearch).map((node) => {
+              const hl = getHighlight(node);
+              return (
+                <FamilyTreeNodeCard
+                  key={node.personId}
+                  node={node}
+                  onClick={onSelectNode}
+                  colorByTrait={colorByTrait}
+                  highlighted={hl.highlighted}
+                  dimmed={hl.dimmed}
+                  className="w-full"
+                />
+              );
+            })}
           </div>
         </div>
 
@@ -199,14 +231,20 @@ export const FamilyLineageHierarchy: React.FC<FamilyLineageHierarchyProps> = ({
 
             {isExpanded('siblings') && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-                {siblings.filter(matchesSearch).map((node) => (
-                  <FamilyTreeNodeCard
-                    key={node.personId}
-                    node={node}
-                    onClick={onSelectNode}
-                    className="w-full"
-                  />
-                ))}
+                {siblings.filter(matchesSearch).map((node) => {
+                  const hl = getHighlight(node);
+                  return (
+                    <FamilyTreeNodeCard
+                      key={node.personId}
+                      node={node}
+                      onClick={onSelectNode}
+                      colorByTrait={colorByTrait}
+                      highlighted={hl.highlighted}
+                      dimmed={hl.dimmed}
+                      className="w-full"
+                    />
+                  );
+                })}
               </div>
             )}
           </div>
@@ -257,14 +295,20 @@ export const FamilyLineageHierarchy: React.FC<FamilyLineageHierarchyProps> = ({
 
               {expanded && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-                  {tierNodes.map((node) => (
-                    <FamilyTreeNodeCard
-                      key={node.personId}
-                      node={node}
-                      onClick={onSelectNode}
-                      className="w-full"
-                    />
-                  ))}
+                  {tierNodes.map((node) => {
+                    const hl = getHighlight(node);
+                    return (
+                      <FamilyTreeNodeCard
+                        key={node.personId}
+                        node={node}
+                        onClick={onSelectNode}
+                        colorByTrait={colorByTrait}
+                        highlighted={hl.highlighted}
+                        dimmed={hl.dimmed}
+                        className="w-full"
+                      />
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -295,14 +339,20 @@ export const FamilyLineageHierarchy: React.FC<FamilyLineageHierarchyProps> = ({
 
             {isExpanded('extended') && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-                {extended.filter(matchesSearch).map((node) => (
-                  <FamilyTreeNodeCard
-                    key={node.personId}
-                    node={node}
-                    onClick={onSelectNode}
-                    className="w-full"
-                  />
-                ))}
+                {extended.filter(matchesSearch).map((node) => {
+                  const hl = getHighlight(node);
+                  return (
+                    <FamilyTreeNodeCard
+                      key={node.personId}
+                      node={node}
+                      onClick={onSelectNode}
+                      colorByTrait={colorByTrait}
+                      highlighted={hl.highlighted}
+                      dimmed={hl.dimmed}
+                      className="w-full"
+                    />
+                  );
+                })}
               </div>
             )}
           </div>

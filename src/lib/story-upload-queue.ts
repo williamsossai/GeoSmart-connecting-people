@@ -1,4 +1,14 @@
-import { createFamilyStoryFs } from './firestore-repo.ts';
+import { formatFirestoreUiError } from './firebase.ts';
+import {
+  createFamilyStoryFs,
+  deleteStoryPhotoFallbackFs,
+  saveStoryPhotoFallbackFs,
+} from './firestore-repo.ts';
+import {
+  compressPhotoForFirestore,
+  isLikelyFetchNetworkOrRedirectError,
+  materializeBlobForUpload,
+} from './story-media-utils.ts';
 import type {
   ElderConsentMethod,
   StoryItemKind,
@@ -9,7 +19,7 @@ import type {
 const DB_NAME = 'geosmart-story-upload-queue';
 const DB_VERSION = 1;
 const STORE_NAME = 'pending-uploads';
-const UPLOAD_TIMEOUT_MS = 35000;
+const UPLOAD_TIMEOUT_MS = 90000;
 
 export type PendingUploadStatus = 'queued' | 'uploading' | 'failed';
 
@@ -87,19 +97,25 @@ export function formatUploadErrorForUser(error: unknown): string {
   const raw =
     typeof error === 'string'
       ? error
-      : (error as { message?: string } | null)?.message || 'Upload failed.';
+      : formatFirestoreUiError(error, 'Upload failed.');
   const lower = raw.toLowerCase();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return 'You appear to be offline. Saved safely on this device — tap Retry upload when connected.';
+  }
+  if (lower.includes('you appear to be offline')) {
+    return 'You appear to be offline. Saved safely on this device — tap Retry upload when connected.';
+  }
+  if (lower.includes('timed out') || lower.includes('abort')) {
+    return 'Upload timed out. Saved safely on this device — tap Retry upload.';
+  }
   if (
-    !navigator.onLine ||
     lower.includes('failed to fetch') ||
     lower.includes('networkerror') ||
-    lower.includes('network') ||
-    lower.includes('timed out') ||
-    lower.includes('abort') ||
-    lower.includes('offline') ||
-    lower.includes('unavailable')
+    lower.includes('network request failed') ||
+    lower.includes('load failed') ||
+    isLikelyFetchNetworkOrRedirectError(error)
   ) {
-    return 'Weak or offline connection. Saved safely on this device — tap Retry upload when connected.';
+    return 'Could not reach the upload server. Saved safely on this device — tap Retry upload.';
   }
   return raw;
 }
@@ -215,19 +231,23 @@ export async function deletePendingStoryUpload(
   getToken?: () => Promise<string>,
 ): Promise<void> {
   const existing = await getPendingStoryUpload(id);
-  if (existing?.uploadedStoragePath && getToken) {
-    try {
-      const token = await getToken();
-      await fetch('/api/family/stories/media', {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ storagePath: existing.uploadedStoragePath }),
-      }).catch(() => {});
-    } catch {
-      // Ignore cleanup errors if offline
+  if (existing?.uploadedStoragePath) {
+    await deleteStoryPhotoFallbackFs(existing.userId, existing.uploadedStoragePath);
+    if (getToken) {
+      try {
+        const token = await getToken();
+        await fetch('/api/family/stories/media', {
+          method: 'DELETE',
+          redirect: 'manual',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ storagePath: existing.uploadedStoragePath }),
+        }).catch(() => {});
+      } catch {
+        // Ignore cleanup errors if offline
+      }
     }
   }
   try {
@@ -275,46 +295,76 @@ export async function processPendingStoryUpload(
           throw new Error('Recorded or selected file is no longer available on this device.');
         }
 
+        const uploadBody = await materializeBlobForUpload(current.fileBlob, resolvedContentType);
         const token = await getToken();
         const controller = new AbortController();
         const timeoutId = window.setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
 
-        let uploadRes: Response;
+        let uploadRes: Response | null = null;
+        let fetchError: unknown = null;
         try {
           uploadRes = await fetch('/api/family/stories/media', {
             method: 'POST',
+            redirect: 'manual',
             headers: {
               Authorization: `Bearer ${token}`,
               'Content-Type': resolvedContentType,
             },
-            body: current.fileBlob,
+            body: uploadBody,
             signal: controller.signal,
           });
-        } catch (fetchErr: any) {
-          if (fetchErr?.name === 'AbortError') {
-            throw new Error('Upload timed out on a slow connection.');
-          }
-          throw fetchErr;
+        } catch (err: any) {
+          fetchError = err;
         } finally {
           window.clearTimeout(timeoutId);
         }
 
-        const uploadPayload = (await uploadRes.json().catch(() => ({}))) as {
+        let usedFallback = false;
+        let uploadPayload: {
           storagePath?: string;
           contentType?: string;
           mediaType?: StoryMediaType;
           fileSize?: number;
           error?: string;
-        };
+        } = {};
 
-        if (!uploadRes.ok || !uploadPayload.storagePath) {
+        if (uploadRes && uploadRes.type !== 'opaqueredirect') {
+          uploadPayload = (await uploadRes.json().catch(() => ({}))) as typeof uploadPayload;
+        }
+
+        const shouldTryFirestorePhotoFallback =
+          current.mediaType === 'photo' &&
+          (!uploadRes ||
+            isLikelyFetchNetworkOrRedirectError(fetchError, uploadRes) ||
+            (!uploadRes.ok && !uploadPayload.error));
+
+        if (uploadRes && uploadRes.ok && uploadPayload.storagePath) {
+          storagePath = uploadPayload.storagePath;
+          resolvedContentType = uploadPayload.contentType || resolvedContentType;
+          resolvedMediaType = uploadPayload.mediaType || resolvedMediaType;
+          resolvedFileSize = uploadPayload.fileSize || uploadBody.size;
+        } else if (shouldTryFirestorePhotoFallback) {
+          const compressed = await compressPhotoForFirestore(uploadBody);
+          const fallbackSaved = await saveStoryPhotoFallbackFs(userId, compressed);
+          storagePath = fallbackSaved.storagePath;
+          resolvedContentType = fallbackSaved.contentType;
+          resolvedMediaType = 'photo';
+          resolvedFileSize = fallbackSaved.fileSize;
+          usedFallback = true;
+        } else if (fetchError) {
+          if ((fetchError as any)?.name === 'AbortError') {
+            throw new Error('Upload timed out on a slow connection.');
+          }
+          throw fetchError;
+        } else if (!uploadRes || isLikelyFetchNetworkOrRedirectError(null, uploadRes)) {
+          throw new Error('Could not reach the upload server.');
+        } else {
           throw new Error(uploadPayload.error || `Upload failed (${uploadRes.status}).`);
         }
 
-        storagePath = uploadPayload.storagePath;
-        resolvedContentType = uploadPayload.contentType || resolvedContentType;
-        resolvedMediaType = uploadPayload.mediaType || resolvedMediaType;
-        resolvedFileSize = uploadPayload.fileSize || current.fileBlob.size;
+        if (!storagePath && !usedFallback) {
+          throw new Error(uploadPayload.error || 'Upload did not complete.');
+        }
 
         // Checkpoint uploadedStoragePath immediately so retries after a dropped Firestore call skip re-uploading bytes
         current = {

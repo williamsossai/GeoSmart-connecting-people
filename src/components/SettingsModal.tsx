@@ -14,11 +14,23 @@ import {
   User,
   RotateCcw,
   UserCheck,
+  EyeOff,
+  UserX,
+  LogOut,
+  MapPin,
+  ShieldCheck,
+  Pencil,
+  Eye,
+  AlertTriangle,
 } from 'lucide-react';
 import type {
   BlockedRelativeRecord,
   BranchPermissionLevel,
   BranchPermissionRecord,
+  CommunityDirectoryEntry,
+  CommunityDirectoryListingFields,
+  CommunityMembershipSummary,
+  CommunityVerificationTier,
   CommunityWithConnection,
   ConsentRecord,
   FamilyGroup,
@@ -33,6 +45,7 @@ import type {
   VisibilitySetting,
 } from '../types.ts';
 import {
+  blockRelativeFs,
   exportUserDataFs,
   getFamilyStoriesFs,
   getOwnerBranchPermissionsFs,
@@ -42,17 +55,23 @@ import {
   getUserFamilyFs,
   getUserFamilyGroupsFs,
   getUserPlacesFs,
+  hideMyCommunityDirectoryListingFs,
   listBlockedRelativesFs,
   listConsentRecordsFs,
+  listMyCommunityMembershipsFs,
   revokeBranchPermissionFs,
   revokeConsentRecordFs,
   revokeFamilyInvitationFs,
+  saveMyCommunityDirectoryEntryFs,
   unblockRelativeFs,
   updateBranchPermissionLevelFs,
   updateFamilyStorySharingFs,
+  updateMyStewardProfileNameOptInFs,
   updatePlaceConnectionFs,
   updateProfileFieldVisibilityFs,
   updateUserProfileFs,
+  withdrawMyCommunityDirectoryListingFs,
+  withdrawOrLeaveCommunityFs,
 } from '../lib/firestore-repo.ts';
 import { formatFirestoreUiError } from '../lib/firebase.ts';
 import {
@@ -95,9 +114,43 @@ function formatAuditCategoryLabel(category: SharingAuditCategory): string {
       return 'Branches';
     case 'memories':
       return 'Memories';
+    case 'communities':
+      return 'Communities';
     default:
       return 'Profile & places';
   }
+}
+
+const DEFAULT_DIR_LISTING_FIELDS: CommunityDirectoryListingFields = {
+  showDisplayName: false,
+  showMemberType: false,
+  showRoleOrCraft: false,
+  showSkills: false,
+  showLocality: false,
+  showHeritageOrigin: false,
+  showBio: false,
+  showLanguages: false,
+  showContactNote: false,
+};
+
+function formatVerificationTierLabel(tier: CommunityVerificationTier): string {
+  if (tier === 'verified') return 'Verified';
+  if (tier === 'community-confirmed') return 'Community-confirmed';
+  return 'Self-reported';
+}
+
+function formatCommunityLocation(summary: CommunityMembershipSummary): string {
+  const src = summary.community || summary.discovery;
+  return [src.village, src.district, src.region, src.country]
+    .map((part) => (part || '').trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
+function formatCommunityKindLabel(kind: 'village' | 'clan' | 'association'): string {
+  if (kind === 'clan') return 'Clan';
+  if (kind === 'association') return 'Association';
+  return 'Village';
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -118,6 +171,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [placeConnections, setPlaceConnections] = useState<PlaceWithConnection[]>([]);
   const [communityConnections, setCommunityConnections] = useState<CommunityWithConnection[]>([]);
+  const [communityMemberships, setCommunityMemberships] = useState<CommunityMembershipSummary[]>([]);
   const [branchPermissions, setBranchPermissions] = useState<BranchPermissionRecord[]>([]);
   const [sentInvitations, setSentInvitations] = useState<FamilyInvitationRecord[]>([]);
   const [stories, setStories] = useState<FamilyStorySummary[]>([]);
@@ -128,7 +182,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [auditEntries, setAuditEntries] = useState<SharingAuditEntry[]>([]);
   const [auditFilter, setAuditFilter] = useState<'all' | SharingAuditCategory>('all');
 
+  // Inline community directory editor & leave-effect confirmation state
+  const [editingDirCommunityId, setEditingDirCommunityId] = useState<string | null>(null);
+  const [dirDraftListed, setDirDraftListed] = useState(false);
+  const [dirDraftFields, setDirDraftFields] = useState<CommunityDirectoryListingFields>({
+    ...DEFAULT_DIR_LISTING_FIELDS,
+  });
+  const [dirDraftDisplayName, setDirDraftDisplayName] = useState('');
+  const [dirDraftRoleOrCraft, setDirDraftRoleOrCraft] = useState('');
+  const [dirDraftSkills, setDirDraftSkills] = useState('');
+  const [dirDraftLocality, setDirDraftLocality] = useState('');
+  const [dirDraftHeritageOrigin, setDirDraftHeritageOrigin] = useState('');
+  const [dirDraftBio, setDirDraftBio] = useState('');
+  const [dirDraftLanguagesText, setDirDraftLanguagesText] = useState('');
+  const [dirDraftContactNote, setDirDraftContactNote] = useState('');
+  const [leaveConfirmTarget, setLeaveConfirmTarget] = useState<CommunityMembershipSummary | null>(null);
+
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
+  const [blockMode, setBlockMode] = useState<'tree' | 'email'>('tree');
+  const [selectedBlockMemberKey, setSelectedBlockMemberKey] = useState('');
+  const [blockEmailInput, setBlockEmailInput] = useState('');
+  const [blockEmailName, setBlockEmailName] = useState('');
+  const [blockSubmitBusy, setBlockSubmitBusy] = useState(false);
+  const [blockSubmitError, setBlockSubmitError] = useState<string | null>(null);
 
   // Preference toggles
   const [discoveryNotifications, setDiscoveryNotifications] = useState(true);
@@ -147,6 +223,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const [
         places,
         communities,
+        r2Memberships,
         permissions,
         invitations,
         allStories,
@@ -158,6 +235,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ] = await Promise.all([
         getUserPlacesFs(uid),
         getUserCommunitiesFs(uid),
+        listMyCommunityMembershipsFs(uid).catch(() => [] as CommunityMembershipSummary[]),
         getOwnerBranchPermissionsFs(uid).catch(() => [] as BranchPermissionRecord[]),
         getSentFamilyInvitationsFs(uid).catch(() => [] as FamilyInvitationRecord[]),
         getFamilyStoriesFs(uid).catch(() => [] as FamilyStorySummary[]),
@@ -169,6 +247,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ]);
       setPlaceConnections(places);
       setCommunityConnections(communities);
+      setCommunityMemberships(r2Memberships);
       setBranchPermissions(permissions);
       setSentInvitations(invitations);
       setStories(allStories);
@@ -217,14 +296,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     [familyMembers],
   );
 
+  const joinedCommunities = useMemo(
+    () => communityMemberships.filter((m) => m.membership.status === 'confirmed'),
+    [communityMemberships],
+  );
+
+  const pendingCommunityRequests = useMemo(
+    () => communityMemberships.filter((m) => m.membership.status === 'pending'),
+    [communityMemberships],
+  );
+
+  const listedDirectoryCount = useMemo(
+    () =>
+      joinedCommunities.filter(
+        (m) => m.community?.status === 'active' && m.myDirectoryEntry?.listed === true,
+      ).length,
+    [joinedCommunities],
+  );
+
+  const communitySharedProfileFields = useMemo(
+    () => PROFILE_FIELD_KEYS.filter((k) => fieldVisibility[k] === 'community'),
+    [fieldVisibility],
+  );
+
   const audienceContext: AudienceContext = useMemo(
     () => ({
       connectedKinNames: connectedRelatives
         .map((m) => `${m.firstName} ${m.lastName}`.trim())
         .filter(Boolean),
-      linkedCommunityNames: communityConnections.map((c) => c.name.trim()).filter(Boolean),
+      linkedCommunityNames: Array.from(
+        new Set([
+          ...joinedCommunities
+            .map((m) => (m.community?.name || m.discovery.name).trim())
+            .filter(Boolean),
+          ...communityConnections.map((c) => c.name.trim()).filter(Boolean),
+        ]),
+      ),
     }),
-    [connectedRelatives, communityConnections],
+    [connectedRelatives, joinedCommunities, communityConnections],
   );
 
   const connectedAudienceSummary = useMemo(() => {
@@ -472,16 +581,336 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleUnblockRelative = async (rel: BlockedRelativeRecord) => {
     if (!currentUser?.uid) return;
-    const key = `unblock:${rel.blockedUid}`;
+    const key = `unblock:${rel.id}`;
     setBusyActionKey(key);
     setPrivacyRecordsError(null);
     try {
-      await unblockRelativeFs(currentUser.uid, rel.blockedUid);
-      setBlockedRelatives((curr) => curr.filter((b) => b.blockedUid !== rel.blockedUid));
+      await unblockRelativeFs(currentUser.uid, rel.id || rel.blockedUid);
+      setBlockedRelatives((curr) => curr.filter((b) => b.id !== rel.id));
       await refreshAuditOnly(currentUser.uid);
-      showTemporarySuccess(`Unblocked ${rel.blockedName}.`);
+      showTemporarySuccess(`Removed hide & block for ${rel.blockedName}.`);
     } catch (error: unknown) {
-      setPrivacyRecordsError(formatFirestoreUiError(error, 'Could not unblock this relative.'));
+      setPrivacyRecordsError(formatFirestoreUiError(error, 'Could not remove hide & block.'));
+    } finally {
+      setBusyActionKey(null);
+    }
+  };
+
+  const handleAddBlockedRelative = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser?.uid) return;
+    setBlockSubmitError(null);
+    setBlockSubmitBusy(true);
+    try {
+      let created: BlockedRelativeRecord;
+      if (blockMode === 'tree') {
+        const picked = familyMembers.find((m) => m.memberDocId === selectedBlockMemberKey);
+        if (!picked) {
+          throw new Error('Choose a relative from your family tree.');
+        }
+        const name = `${picked.firstName} ${picked.lastName}`.trim() || 'Relative';
+        created = await blockRelativeFs(currentUser.uid, {
+          blockedUid: picked.linkedUid || undefined,
+          blockedMemberId: picked.memberDocId,
+          blockedName: name,
+          reason: 'Hidden silently from Privacy Dashboard',
+        });
+        setSelectedBlockMemberKey('');
+      } else {
+        const cleanEmail = blockEmailInput.trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+          throw new Error('Enter a valid email address.');
+        }
+        const name = blockEmailName.trim() || cleanEmail.split('@')[0] || 'Relative';
+        created = await blockRelativeFs(currentUser.uid, {
+          blockedEmail: cleanEmail,
+          blockedName: name,
+          reason: 'Hidden silently by email from Privacy Dashboard',
+        });
+        setBlockEmailInput('');
+        setBlockEmailName('');
+      }
+      await loadPrivacyDashboardData(currentUser.uid);
+      showTemporarySuccess(
+        `You are now silently hidden from ${created.blockedName}. No notification was sent.`,
+      );
+    } catch (error: unknown) {
+      setBlockSubmitError(formatFirestoreUiError(error, 'Could not hide from this relative.'));
+    } finally {
+      setBlockSubmitBusy(false);
+    }
+  };
+
+  const notifyCommunityViewsChanged = () => {
+    window.dispatchEvent(new CustomEvent('geosmart:community-privacy-changed'));
+  };
+
+  const openDirectoryQuickEditor = (summary: CommunityMembershipSummary) => {
+    const entry = summary.myDirectoryEntry;
+    const isCommActive = (summary.community?.status || summary.discovery.status) === 'active';
+    setEditingDirCommunityId(summary.communityId);
+    setDirDraftListed(entry ? entry.listed : isCommActive);
+    setDirDraftFields(
+      entry
+        ? { ...entry.listingFields }
+        : {
+            ...DEFAULT_DIR_LISTING_FIELDS,
+            showDisplayName: true,
+            showMemberType: true,
+          },
+    );
+    setDirDraftDisplayName(
+      entry?.displayName ||
+        summary.membership.personDisplayName ||
+        `${userOverview?.person?.firstName || ''} ${userOverview?.person?.lastName || ''}`.trim() ||
+        'Member',
+    );
+    setDirDraftRoleOrCraft(entry?.roleOrCraft || '');
+    setDirDraftSkills(entry?.skills || '');
+    setDirDraftLocality(entry?.locality || '');
+    setDirDraftHeritageOrigin(entry?.heritageOrigin || '');
+    setDirDraftBio(entry?.bio || '');
+    setDirDraftLanguagesText((entry?.languages || []).join(', '));
+    setDirDraftContactNote(entry?.contactNote || '');
+  };
+
+  const handleOneTapTurnOffDirectoryField = async (
+    summary: CommunityMembershipSummary,
+    fieldKey: keyof CommunityDirectoryListingFields,
+    fieldLabel: string,
+  ) => {
+    if (!currentUser?.uid || !summary.myDirectoryEntry) return;
+    const entry = summary.myDirectoryEntry;
+    const key = `dir-field:${summary.communityId}:${fieldKey}`;
+    setBusyActionKey(key);
+    setPrivacyRecordsError(null);
+    try {
+      const nextFields: CommunityDirectoryListingFields = {
+        ...entry.listingFields,
+        [fieldKey]: false,
+      };
+      const updated = await saveMyCommunityDirectoryEntryFs(currentUser.uid, summary.communityId, {
+        listed: entry.listed,
+        listingFields: nextFields,
+        displayName: entry.displayName,
+        skills: entry.skills,
+        roleOrCraft: entry.roleOrCraft,
+        locality: entry.locality,
+        heritageOrigin: entry.heritageOrigin,
+        bio: entry.bio,
+        languages: entry.languages,
+        contactNote: entry.contactNote,
+      });
+      setCommunityMemberships((curr) =>
+        curr.map((item) =>
+          item.communityId === summary.communityId ? { ...item, myDirectoryEntry: updated } : item,
+        ),
+      );
+      await refreshAuditOnly(currentUser.uid);
+      notifyCommunityViewsChanged();
+      showTemporarySuccess(
+        `Removed "${fieldLabel}" from your listing in ${summary.community?.name || summary.discovery.name}.`,
+      );
+    } catch (error: unknown) {
+      setPrivacyRecordsError(formatFirestoreUiError(error, 'Could not update your directory field.'));
+    } finally {
+      setBusyActionKey(null);
+    }
+  };
+
+  const handleSaveDirectoryQuickEditor = async (
+    e: React.FormEvent,
+    summary: CommunityMembershipSummary,
+  ) => {
+    e.preventDefault();
+    if (!currentUser?.uid) return;
+    const key = `dir-save:${summary.communityId}`;
+    setBusyActionKey(key);
+    setPrivacyRecordsError(null);
+    try {
+      const isCommActive = (summary.community?.status || summary.discovery.status) === 'active';
+      const parsedLanguages = dirDraftLanguagesText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const updated = await saveMyCommunityDirectoryEntryFs(currentUser.uid, summary.communityId, {
+        listed: isCommActive && dirDraftListed,
+        listingFields: dirDraftFields,
+        displayName: dirDraftDisplayName,
+        skills: dirDraftSkills,
+        roleOrCraft: dirDraftRoleOrCraft,
+        locality: dirDraftLocality,
+        heritageOrigin: dirDraftHeritageOrigin,
+        bio: dirDraftBio,
+        languages: parsedLanguages,
+        contactNote: dirDraftContactNote,
+      });
+      setCommunityMemberships((curr) =>
+        curr.map((item) =>
+          item.communityId === summary.communityId ? { ...item, myDirectoryEntry: updated } : item,
+        ),
+      );
+      setEditingDirCommunityId(null);
+      await refreshAuditOnly(currentUser.uid);
+      notifyCommunityViewsChanged();
+      showTemporarySuccess(
+        updated.listed
+          ? `Updated what is listed about you in ${summary.community?.name || summary.discovery.name}.`
+          : `Saved hidden directory preferences for ${summary.community?.name || summary.discovery.name}.`,
+      );
+    } catch (error: unknown) {
+      setPrivacyRecordsError(
+        formatFirestoreUiError(error, 'Could not save your community directory preferences.'),
+      );
+    } finally {
+      setBusyActionKey(null);
+    }
+  };
+
+  const handleToggleDirectoryListed = async (
+    summary: CommunityMembershipSummary,
+    nextListed: boolean,
+  ) => {
+    if (!currentUser?.uid) return;
+    const key = `dir-toggle:${summary.communityId}`;
+    setBusyActionKey(key);
+    setPrivacyRecordsError(null);
+    try {
+      const commName = summary.community?.name || summary.discovery.name;
+      if (!nextListed) {
+        await hideMyCommunityDirectoryListingFs(currentUser.uid, summary.communityId);
+        setCommunityMemberships((curr) =>
+          curr.map((item) =>
+            item.communityId === summary.communityId && item.myDirectoryEntry
+              ? { ...item, myDirectoryEntry: { ...item.myDirectoryEntry, listed: false } }
+              : item,
+          ),
+        );
+        showTemporarySuccess(
+          `Hid your directory listing in ${commName}. Confirmed members can no longer see you in the directory.`,
+        );
+      } else {
+        const entry = summary.myDirectoryEntry;
+        const fields = entry?.listingFields || {
+          ...DEFAULT_DIR_LISTING_FIELDS,
+          showDisplayName: true,
+          showMemberType: true,
+        };
+        const updated = await saveMyCommunityDirectoryEntryFs(currentUser.uid, summary.communityId, {
+          listed: true,
+          listingFields: fields,
+          displayName: entry?.displayName || summary.membership.personDisplayName,
+          skills: entry?.skills || '',
+          roleOrCraft: entry?.roleOrCraft || '',
+          locality: entry?.locality || '',
+          heritageOrigin: entry?.heritageOrigin || '',
+          bio: entry?.bio || '',
+          languages: entry?.languages || [],
+          contactNote: entry?.contactNote || '',
+        });
+        setCommunityMemberships((curr) =>
+          curr.map((item) =>
+            item.communityId === summary.communityId ? { ...item, myDirectoryEntry: updated } : item,
+          ),
+        );
+        showTemporarySuccess(`Your chosen fields are now listed in ${commName}'s directory.`);
+      }
+      await refreshAuditOnly(currentUser.uid);
+      notifyCommunityViewsChanged();
+    } catch (error: unknown) {
+      setPrivacyRecordsError(
+        formatFirestoreUiError(error, 'Could not change your community directory visibility.'),
+      );
+    } finally {
+      setBusyActionKey(null);
+    }
+  };
+
+  const handleWithdrawDirectoryListing = async (summary: CommunityMembershipSummary) => {
+    if (!currentUser?.uid) return;
+    const key = `dir-withdraw:${summary.communityId}`;
+    setBusyActionKey(key);
+    setPrivacyRecordsError(null);
+    try {
+      await withdrawMyCommunityDirectoryListingFs(currentUser.uid, summary.communityId);
+      setCommunityMemberships((curr) =>
+        curr.map((item) =>
+          item.communityId === summary.communityId ? { ...item, myDirectoryEntry: null } : item,
+        ),
+      );
+      if (editingDirCommunityId === summary.communityId) {
+        setEditingDirCommunityId(null);
+      }
+      await refreshAuditOnly(currentUser.uid);
+      notifyCommunityViewsChanged();
+      showTemporarySuccess(
+        `Withdrew and removed your directory listing from ${summary.community?.name || summary.discovery.name}.`,
+      );
+    } catch (error: unknown) {
+      setPrivacyRecordsError(
+        formatFirestoreUiError(error, 'Could not withdraw your community directory listing.'),
+      );
+    } finally {
+      setBusyActionKey(null);
+    }
+  };
+
+  const handleToggleStewardNameOptIn = async (
+    summary: CommunityMembershipSummary,
+    showNameOnProfile: boolean,
+  ) => {
+    if (!currentUser?.uid) return;
+    const key = `steward-name:${summary.communityId}`;
+    setBusyActionKey(key);
+    setPrivacyRecordsError(null);
+    try {
+      await updateMyStewardProfileNameOptInFs(
+        currentUser.uid,
+        summary.communityId,
+        showNameOnProfile,
+      );
+      await Promise.all([
+        loadPrivacyDashboardData(currentUser.uid),
+      ]);
+      notifyCommunityViewsChanged();
+      showTemporarySuccess(
+        showNameOnProfile
+          ? `Your steward name is now shown on ${summary.community?.name || summary.discovery.name}'s profile.`
+          : `Hid your steward name from ${summary.community?.name || summary.discovery.name}'s profile.`,
+      );
+    } catch (error: unknown) {
+      setPrivacyRecordsError(
+        formatFirestoreUiError(error, 'Could not update your steward profile name preference.'),
+      );
+    } finally {
+      setBusyActionKey(null);
+    }
+  };
+
+  const handleConfirmLeaveCommunity = async (summary: CommunityMembershipSummary) => {
+    if (!currentUser?.uid) return;
+    const key = `leave-comm:${summary.communityId}`;
+    setBusyActionKey(key);
+    setPrivacyRecordsError(null);
+    try {
+      const wasPending = summary.membership.status === 'pending';
+      const commName = summary.community?.name || summary.discovery.name;
+      await withdrawOrLeaveCommunityFs(currentUser.uid, summary.communityId);
+      setLeaveConfirmTarget(null);
+      if (editingDirCommunityId === summary.communityId) {
+        setEditingDirCommunityId(null);
+      }
+      await Promise.all([loadPrivacyDashboardData(currentUser.uid), refreshOverview()]);
+      notifyCommunityViewsChanged();
+      showTemporarySuccess(
+        wasPending
+          ? `Withdrew your request to join ${commName}.`
+          : `You left ${commName}. You were removed from its register, directory, and counts while your personal and family records stayed intact.`,
+      );
+    } catch (error: unknown) {
+      setPrivacyRecordsError(
+        formatFirestoreUiError(error, 'Could not leave this community right now.'),
+      );
     } finally {
       setBusyActionKey(null);
     }
@@ -489,6 +918,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleRevokeConsentRecord = async (consent: ConsentRecord) => {
     if (!currentUser?.uid || consent.status === 'revoked') return;
+    if (consent.scope === 'community_membership') {
+      const matched = communityMemberships.find(
+        (m) => m.communityId === consent.storyId && m.membership.status !== 'left',
+      );
+      if (matched) {
+        setLeaveConfirmTarget(matched);
+        return;
+      }
+    }
     const key = `consent:${consent.id}`;
     setBusyActionKey(key);
     setPrivacyRecordsError(null);
@@ -505,13 +943,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             : s,
         ),
       );
-      await refreshAuditOnly(currentUser.uid);
+      await Promise.all([refreshAuditOnly(currentUser.uid), loadPrivacyDashboardData(currentUser.uid)]);
+      notifyCommunityViewsChanged();
       showTemporarySuccess(
-        `Revoked elder dictation permission from ${consent.subjectName}. Any linked story is now private.`,
+        consent.scope === 'community_membership'
+          ? 'Withdrew consent and left the community. Your personal and family records remain untouched.'
+          : `Revoked elder dictation permission from ${consent.subjectName}. Any linked story is now private.`,
       );
     } catch (error: unknown) {
       setPrivacyRecordsError(
-        formatFirestoreUiError(error, 'Could not revoke this elder permission record.'),
+        formatFirestoreUiError(error, 'Could not revoke this consent record.'),
       );
     } finally {
       setBusyActionKey(null);
@@ -668,7 +1109,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
 
               {/* Summary Overview */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200 bg-slate-50/50">
+              <div className="grid grid-cols-2 sm:grid-cols-5 border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200 bg-slate-50/50">
                 <div className="p-3.5">
                   <p className="text-[11px] font-medium text-slate-500">Your Profile</p>
                   <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
@@ -707,6 +1148,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
                     {profileVisibility === 'private' && sharedPlaces.length > 0 ? 'Paused by private profile' : 'Places you added'}
+                  </p>
+                </div>
+                <div className="p-3.5 col-span-2 sm:col-span-1">
+                  <p className="text-[11px] font-medium text-slate-500">Communities</p>
+                  <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
+                    {joinedCommunities.length} joined
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                    {listedDirectoryCount} in directory
+                    {pendingCommunityRequests.length > 0 ? ` · ${pendingCommunityRequests.length} pending` : ''}
                   </p>
                 </div>
               </div>
@@ -1014,11 +1465,581 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 )}
               </section>
 
-              {/* E. Family Groups & Communities Summary */}
-              {(familyGroups.length > 0 || communityConnections.length > 0) && (
-                <section className="space-y-3 border-t border-slate-200 pt-5">
-                  <h4 className="text-sm font-bold text-slate-900">Family Groups &amp; Communities</h4>
-                  {familyGroups.length > 0 && (
+              {/* E. Communities Joined, Directory Listings & Visibility Controls */}
+              <section className="space-y-3 border-t border-slate-200 pt-5">
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Communities Joined &amp; Directory Listings
+                  </h4>
+                  <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                    See every community you joined, what is listed about you, who can see it, and change or withdraw any listing in one tap. Leaving a community removes you from its register, directory, and counts while keeping your personal and family records safe.
+                  </p>
+                </div>
+
+                {privacyRecordsLoading ? (
+                  <p className="text-xs text-slate-500 py-2">Loading your communities and listings…</p>
+                ) : joinedCommunities.length === 0 && pendingCommunityRequests.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
+                    You have not joined any community yet. Your personal profile, family tree, and stories remain strictly private to you and the relatives you choose.
+                  </div>
+                ) : (
+                  <div className="space-y-3.5">
+                    {joinedCommunities.map((summary) => {
+                      const comm = summary.community;
+                      const commName = comm?.name || summary.discovery.name;
+                      const commKind = formatCommunityKindLabel(
+                        comm?.communityKind || summary.discovery.communityKind,
+                      );
+                      const commStatus = comm?.status || summary.discovery.status;
+                      const minGroupSize = comm?.minGroupSize ?? 5;
+                      const threshold = comm?.activationThreshold ?? 20;
+                      const locationLine = formatCommunityLocation(summary);
+                      const memberTypeLabel =
+                        summary.membership.memberType === 'extended' ? 'Extended member' : 'Resident';
+                      const entry: CommunityDirectoryEntry | null = summary.myDirectoryEntry || null;
+                      const isEditingThisDir = editingDirCommunityId === summary.communityId;
+                      const isActiveSteward = summary.mySteward?.status === 'active';
+                      const stewardNameVisible =
+                        isActiveSteward && summary.mySteward?.showNameOnProfile === true;
+                      const stewardNameShownToPublic =
+                        stewardNameVisible &&
+                        summary.mySteward?.role !== 'field_agent' &&
+                        Boolean(
+                          summary.publicProfile?.enabled &&
+                            summary.publicProfile?.visibility?.visibleToNonMembers &&
+                            summary.publicProfile?.visibility?.showNamedStewards,
+                        );
+
+                      const listedFieldRows: Array<{
+                        key: keyof CommunityDirectoryListingFields;
+                        label: string;
+                        value: string;
+                      }> = [];
+                      if (entry) {
+                        const lf = entry.listingFields;
+                        if (lf.showDisplayName && entry.displayName) {
+                          listedFieldRows.push({
+                            key: 'showDisplayName',
+                            label: 'Display name',
+                            value: entry.displayName,
+                          });
+                        }
+                        if (lf.showMemberType && entry.memberTypeLabel) {
+                          listedFieldRows.push({
+                            key: 'showMemberType',
+                            label: 'Connection type',
+                            value:
+                              entry.memberTypeLabel === 'extended' ? 'Extended member' : 'Resident',
+                          });
+                        }
+                        if (lf.showRoleOrCraft && entry.roleOrCraft) {
+                          listedFieldRows.push({
+                            key: 'showRoleOrCraft',
+                            label: 'Role in community',
+                            value: entry.roleOrCraft,
+                          });
+                        }
+                        if (lf.showSkills && entry.skills) {
+                          listedFieldRows.push({
+                            key: 'showSkills',
+                            label: 'Skills',
+                            value: entry.skills,
+                          });
+                        }
+                        if (lf.showContactNote && entry.contactNote) {
+                          listedFieldRows.push({
+                            key: 'showContactNote',
+                            label: 'Contact preference',
+                            value: entry.contactNote,
+                          });
+                        }
+                        if (lf.showLocality && entry.locality) {
+                          listedFieldRows.push({
+                            key: 'showLocality',
+                            label: 'Area / Locality',
+                            value: entry.locality,
+                          });
+                        }
+                        if (lf.showHeritageOrigin && entry.heritageOrigin) {
+                          listedFieldRows.push({
+                            key: 'showHeritageOrigin',
+                            label: 'Compound / Kindred',
+                            value: entry.heritageOrigin,
+                          });
+                        }
+                        if (lf.showBio && entry.bio) {
+                          listedFieldRows.push({
+                            key: 'showBio',
+                            label: 'Short bio',
+                            value: entry.bio,
+                          });
+                        }
+                        if (lf.showLanguages && entry.languages.length > 0) {
+                          listedFieldRows.push({
+                            key: 'showLanguages',
+                            label: 'Languages',
+                            value: entry.languages.join(', '),
+                          });
+                        }
+                      }
+
+                      return (
+                        <div
+                          key={summary.communityId}
+                          className="rounded-xl border border-slate-200 bg-white p-4 space-y-3.5"
+                        >
+                          {/* Community Identity Header */}
+                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <h5 className="text-sm font-bold text-slate-900">{commName}</h5>
+                                <span className="text-xs font-medium text-slate-500">
+                                  · {commKind} · {commStatus === 'active' ? 'Active' : 'Forming'}
+                                </span>
+                              </div>
+                              {locationLine && (
+                                <p className="text-xs text-slate-600 flex items-center gap-1.5">
+                                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  <span>{locationLine}</span>
+                                </p>
+                              )}
+                              <p className="text-xs text-slate-700">
+                                <span className="font-semibold">Your membership:</span> {memberTypeLabel}{' '}
+                                · Tier:{' '}
+                                <span className="font-semibold text-[#05224C]">
+                                  {formatVerificationTierLabel(summary.membership.verificationTier)}
+                                </span>
+                                {isActiveSteward && (
+                                  <span className="text-slate-600">
+                                    {' '}
+                                    ·{' '}
+                                    {summary.stewardRole === 'field_agent'
+                                      ? 'Approved field agent'
+                                      : summary.stewardRole === 'founding_steward'
+                                        ? 'Founding steward'
+                                        : summary.stewardRole === 'elder_advisor'
+                                          ? 'Elder advisor'
+                                          : 'Steward'}
+                                  </span>
+                                )}
+                              </p>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={busyActionKey === `leave-comm:${summary.communityId}`}
+                              onClick={() => setLeaveConfirmTarget(summary)}
+                              className="min-h-11 px-3.5 py-2 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-xs font-semibold text-red-700 inline-flex items-center justify-center gap-1.5 shrink-0 self-start disabled:opacity-50 transition"
+                            >
+                              <LogOut className="w-3.5 h-3.5" />
+                              <span>Leave community</span>
+                            </button>
+                          </div>
+
+                          {/* 1. Member Register & Counts Visibility */}
+                          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1 text-xs">
+                            <p className="font-semibold text-slate-900 flex items-center gap-1.5">
+                              <ShieldCheck className="w-3.5 h-3.5 text-[#05224C] shrink-0" />
+                              <span>Member Register &amp; Anonymized Counts</span>
+                            </p>
+                            <p className="text-slate-700 leading-relaxed">
+                              <span className="font-medium">Who can see it:</span> Only confirmed stewards of{' '}
+                              <span className="font-semibold">{commName}</span> can view your register entry (name, {memberTypeLabel.toLowerCase()} status, and verification tier). Your membership is never visible to other communities or the public, and group counts stay hidden below {minGroupSize} members.
+                            </p>
+                          </div>
+
+                          {/* 2. Directory Listing: What is listed, Who can see it, & One-Tap Controls */}
+                          <div className="rounded-xl border border-slate-200 p-3.5 space-y-3">
+                            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                              <div className="space-y-1 min-w-0">
+                                <p className="text-xs font-bold text-slate-900">
+                                  Directory Listing:{' '}
+                                  {commStatus !== 'active'
+                                    ? 'Locked while community is forming'
+                                    : entry?.listed
+                                      ? 'Listed (opt-in)'
+                                      : entry
+                                        ? 'Hidden draft (not shown)'
+                                        : 'Not listed'}
+                                </p>
+                                <p className="text-[11px] text-slate-600 leading-relaxed">
+                                  <span className="font-semibold text-slate-800">Who can see it:</span>{' '}
+                                  {commStatus !== 'active'
+                                    ? `Nobody — the directory stays locked until ${commName} reaches ${threshold} confirmed members.`
+                                    : entry?.listed
+                                      ? `Visible only to confirmed members of ${commName}. Never visible to non-members, other communities, or public search engines.`
+                                      : `Nobody — you are hidden from ${commName}'s directory right now.`}
+                                </p>
+                              </div>
+                            </div>
+
+                            {entry && listedFieldRows.length > 0 ? (
+                              <div className="space-y-2">
+                                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                                  Fields {entry.listed && commStatus === 'active' ? 'currently visible to confirmed members' : 'saved in your hidden draft'}
+                                </p>
+                                <ul className="divide-y divide-slate-200 border border-slate-200 rounded-lg bg-slate-50/50">
+                                  {listedFieldRows.map((row) => {
+                                    const fieldBusyKey = `dir-field:${summary.communityId}:${row.key}`;
+                                    const isBusy = busyActionKey === fieldBusyKey;
+                                    return (
+                                      <li
+                                        key={row.key}
+                                        className="p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                                      >
+                                        <div className="min-w-0">
+                                          <span className="font-semibold text-slate-900">{row.label}: </span>
+                                          <span className="text-slate-700 break-words">{row.value}</span>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() =>
+                                            void handleOneTapTurnOffDirectoryField(
+                                              summary,
+                                              row.key,
+                                              row.label,
+                                            )
+                                          }
+                                          className="min-h-10 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 shrink-0 self-start sm:self-auto disabled:opacity-50"
+                                        >
+                                          {isBusy ? 'Removing…' : 'Remove field'}
+                                        </button>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              </div>
+                            ) : (
+                              <p className="text-xs text-slate-600">
+                                Nothing about you is listed in {commName}&rsquo;s directory.
+                              </p>
+                            )}
+
+                            {/* One-tap controls to change, hide, show, or withdraw listing */}
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              {commStatus === 'active' && (
+                                <button
+                                  type="button"
+                                  disabled={busyActionKey === `dir-toggle:${summary.communityId}`}
+                                  onClick={() =>
+                                    void handleToggleDirectoryListed(summary, !(entry?.listed === true))
+                                  }
+                                  className={`min-h-11 px-3.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 transition ${
+                                    entry?.listed
+                                      ? 'border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950'
+                                      : 'border-[#05224C] bg-white hover:bg-sky-50 text-[#05224C]'
+                                  }`}
+                                >
+                                  {entry?.listed ? (
+                                    <>
+                                      <EyeOff className="w-3.5 h-3.5" />
+                                      <span>Hide from directory</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Eye className="w-3.5 h-3.5" />
+                                      <span>Show in directory</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isEditingThisDir
+                                    ? setEditingDirCommunityId(null)
+                                    : openDirectoryQuickEditor(summary)
+                                }
+                                className="min-h-11 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>{isEditingThisDir ? 'Close editor' : 'Change listed fields'}</span>
+                              </button>
+
+                              {entry && (
+                                <button
+                                  type="button"
+                                  disabled={busyActionKey === `dir-withdraw:${summary.communityId}`}
+                                  onClick={() => void handleWithdrawDirectoryListing(summary)}
+                                  className="min-h-11 px-3.5 py-2 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-xs font-semibold text-red-700 inline-flex items-center gap-1.5 disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Withdraw listing</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {/* Inline Directory Listing Quick-Editor */}
+                            {isEditingThisDir && (
+                              <form
+                                onSubmit={(e) => void handleSaveDirectoryQuickEditor(e, summary)}
+                                className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-xs font-bold text-slate-900">
+                                    Choose exactly what is listed in {commName}
+                                  </p>
+                                  <span className="text-[11px] text-slate-500">Opt-in per field</span>
+                                </div>
+
+                                {commStatus === 'active' ? (
+                                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-white cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={dirDraftListed}
+                                      onChange={(e) => setDirDraftListed(e.target.checked)}
+                                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[#05224C]"
+                                    />
+                                    <span className="text-xs text-slate-800">
+                                      <span className="font-semibold">List me in the community directory</span>
+                                      <span className="block text-[11px] text-slate-500">
+                                        Visible only to confirmed members of {commName}.
+                                      </span>
+                                    </span>
+                                  </label>
+                                ) : (
+                                  <p className="text-[11px] text-slate-600 bg-white border border-slate-200 rounded-lg p-2.5">
+                                    This community is still forming. Your choices stay hidden until {threshold} confirmed members join and you choose to list.
+                                  </p>
+                                )}
+
+                                <div className="space-y-2">
+                                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-white">
+                                    <input
+                                      type="checkbox"
+                                      checked={dirDraftFields.showDisplayName}
+                                      onChange={(e) =>
+                                        setDirDraftFields((f) => ({ ...f, showDisplayName: e.target.checked }))
+                                      }
+                                      className="mt-1 w-4 h-4 rounded border-slate-300 text-[#05224C]"
+                                    />
+                                    <div className="flex-1 space-y-1.5">
+                                      <span className="text-xs font-semibold text-slate-900 block">
+                                        Display name
+                                      </span>
+                                      {dirDraftFields.showDisplayName && (
+                                        <input
+                                          type="text"
+                                          required
+                                          maxLength={120}
+                                          value={dirDraftDisplayName}
+                                          onChange={(e) => setDirDraftDisplayName(e.target.value)}
+                                          className="w-full min-h-10 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                                        />
+                                      )}
+                                    </div>
+                                  </label>
+
+                                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-white">
+                                    <input
+                                      type="checkbox"
+                                      checked={dirDraftFields.showMemberType}
+                                      onChange={(e) =>
+                                        setDirDraftFields((f) => ({ ...f, showMemberType: e.target.checked }))
+                                      }
+                                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[#05224C]"
+                                    />
+                                    <span className="text-xs text-slate-900">
+                                      <span className="font-semibold">Resident / Extended member label</span>
+                                      <span className="block text-[11px] text-slate-500">
+                                        Shows as {memberTypeLabel}
+                                      </span>
+                                    </span>
+                                  </label>
+
+                                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-white">
+                                    <input
+                                      type="checkbox"
+                                      checked={dirDraftFields.showRoleOrCraft}
+                                      onChange={(e) =>
+                                        setDirDraftFields((f) => ({ ...f, showRoleOrCraft: e.target.checked }))
+                                      }
+                                      className="mt-1 w-4 h-4 rounded border-slate-300 text-[#05224C]"
+                                    />
+                                    <div className="flex-1 space-y-1.5">
+                                      <span className="text-xs font-semibold text-slate-900 block">
+                                        Role in the community
+                                      </span>
+                                      {dirDraftFields.showRoleOrCraft && (
+                                        <input
+                                          type="text"
+                                          maxLength={120}
+                                          value={dirDraftRoleOrCraft}
+                                          onChange={(e) => setDirDraftRoleOrCraft(e.target.value)}
+                                          placeholder="e.g. Women's coordinator, Choir member"
+                                          className="w-full min-h-10 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                                        />
+                                      )}
+                                    </div>
+                                  </label>
+
+                                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-white">
+                                    <input
+                                      type="checkbox"
+                                      checked={dirDraftFields.showSkills}
+                                      onChange={(e) =>
+                                        setDirDraftFields((f) => ({ ...f, showSkills: e.target.checked }))
+                                      }
+                                      className="mt-1 w-4 h-4 rounded border-slate-300 text-[#05224C]"
+                                    />
+                                    <div className="flex-1 space-y-1.5">
+                                      <span className="text-xs font-semibold text-slate-900 block">
+                                        Skills
+                                      </span>
+                                      {dirDraftFields.showSkills && (
+                                        <input
+                                          type="text"
+                                          maxLength={240}
+                                          value={dirDraftSkills}
+                                          onChange={(e) => setDirDraftSkills(e.target.value)}
+                                          placeholder="e.g. Tailoring, first aid, farming"
+                                          className="w-full min-h-10 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                                        />
+                                      )}
+                                    </div>
+                                  </label>
+
+                                  <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 bg-white">
+                                    <input
+                                      type="checkbox"
+                                      checked={dirDraftFields.showContactNote}
+                                      onChange={(e) =>
+                                        setDirDraftFields((f) => ({ ...f, showContactNote: e.target.checked }))
+                                      }
+                                      className="mt-1 w-4 h-4 rounded border-slate-300 text-[#05224C]"
+                                    />
+                                    <div className="flex-1 space-y-1.5">
+                                      <span className="text-xs font-semibold text-slate-900 block">
+                                        Contact preference
+                                      </span>
+                                      {dirDraftFields.showContactNote && (
+                                        <input
+                                          type="text"
+                                          maxLength={200}
+                                          value={dirDraftContactNote}
+                                          onChange={(e) => setDirDraftContactNote(e.target.value)}
+                                          placeholder="e.g. Message via community steward or email"
+                                          className="w-full min-h-10 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                                        />
+                                      )}
+                                    </div>
+                                  </label>
+                                </div>
+
+                                <div className="flex flex-col-reverse sm:flex-row gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingDirCommunityId(null)}
+                                    className="min-h-11 px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="submit"
+                                    disabled={busyActionKey === `dir-save:${summary.communityId}`}
+                                    className="flex-1 min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold disabled:opacity-50"
+                                  >
+                                    {busyActionKey === `dir-save:${summary.communityId}`
+                                      ? 'Saving…'
+                                      : 'Save listing choices'}
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+                          </div>
+
+                          {/* 3. Steward Name on Community Profile (if active steward) */}
+                          {isActiveSteward && (
+                            <div className="rounded-xl border border-slate-200 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                              <div className="min-w-0 space-y-0.5">
+                                <p className="font-semibold text-slate-900">
+                                  Steward Name on Community Profile:{' '}
+                                  {stewardNameVisible ? 'Shown' : 'Hidden'}
+                                </p>
+                                <p className="text-[11px] text-slate-600 leading-relaxed">
+                                  {stewardNameShownToPublic
+                                    ? `Visible to confirmed members of ${commName} and non-members viewing the public community profile.`
+                                    : stewardNameVisible
+                                      ? `Visible to confirmed members of ${commName} only.`
+                                      : 'Your steward name is hidden from the community profile.'}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={busyActionKey === `steward-name:${summary.communityId}`}
+                                onClick={() =>
+                                  void handleToggleStewardNameOptIn(summary, !stewardNameVisible)
+                                }
+                                className="min-h-10 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 shrink-0 self-start sm:self-auto disabled:opacity-50"
+                              >
+                                {busyActionKey === `steward-name:${summary.communityId}`
+                                  ? 'Updating…'
+                                  : stewardNameVisible
+                                    ? 'Hide steward name'
+                                    : 'Show steward name'}
+                              </button>
+                            </div>
+                          )}
+
+                          {/* 4. Reminder of Personal Profile Fields set to Community audience */}
+                          {communitySharedProfileFields.length > 0 && (
+                            <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                              <span className="font-semibold text-slate-800">
+                                Profile fields shared with {commName}:
+                              </span>{' '}
+                              {communitySharedProfileFields
+                                .map((k) => PROFILE_FIELD_LABELS[k])
+                                .join(', ')}
+                              . You can switch any of these to Kin or Private in Section A above.
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {/* Pending Join Requests */}
+                    {pendingCommunityRequests.map((summary) => {
+                      const commName = summary.discovery.name;
+                      const locationLine = formatCommunityLocation(summary);
+                      const memberTypeLabel =
+                        summary.membership.memberType === 'extended' ? 'Extended member' : 'Resident';
+                      return (
+                        <div
+                          key={summary.communityId}
+                          className="rounded-xl border border-amber-200 bg-amber-50/40 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-0.5 text-xs">
+                            <p className="font-bold text-slate-900">
+                              {commName} · Pending join request ({memberTypeLabel})
+                            </p>
+                            {locationLine && <p className="text-slate-600">{locationLine}</p>}
+                            <p className="text-[11px] text-slate-700">
+                              <span className="font-semibold">Who can see it:</span> Only stewards of{' '}
+                              {commName} can see your request while it awaits approval. Nothing is listed in the directory.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busyActionKey === `leave-comm:${summary.communityId}`}
+                            onClick={() => setLeaveConfirmTarget(summary)}
+                            className="min-h-11 px-3.5 py-2 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-xs font-semibold text-red-700 shrink-0 self-start sm:self-auto disabled:opacity-50"
+                          >
+                            Withdraw request
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Family Discussion Groups + Legacy private notes (if present) */}
+                {familyGroups.length > 0 && (
+                  <div className="pt-2 space-y-2">
+                    <h5 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                      Family Discussion Circles
+                    </h5>
                     <ul className="divide-y divide-slate-200 border border-slate-200 rounded-xl bg-white">
                       {familyGroups.map((group) => (
                         <li key={group.groupId} className="p-3.5 flex items-center justify-between gap-3">
@@ -1034,75 +2055,201 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </li>
                       ))}
                     </ul>
-                  )}
-                  {communityConnections.length > 0 && (
-                    <p className="text-xs text-slate-600 tabular-nums">
-                      Your {communityConnections.length} community{' '}
-                      {communityConnections.length === 1 ? 'connection' : 'connections'} remain completely private to your account.
-                    </p>
-                  )}
-                </section>
-              )}
+                  </div>
+                )}
+                {communityConnections.length > 0 && (
+                  <p className="text-xs text-slate-600 tabular-nums">
+                    Your {communityConnections.length} private community{' '}
+                    {communityConnections.length === 1 ? 'note' : 'notes'} remain visible only to you.
+                  </p>
+                )}
+              </section>
 
-              {/* E2. Blocked Relatives (Profile Suggestions) */}
-              {blockedRelatives.length > 0 && (
-                <section className="space-y-3 border-t border-slate-200 pt-5">
+              {/* E2. Hidden & Blocked Relatives (Silent Privacy Protection) */}
+              <section className="space-y-3 border-t border-slate-200 pt-5">
+                <div className="flex items-start gap-2.5">
+                  <EyeOff className="w-4 h-4 text-[#05224C] shrink-0 mt-0.5" />
                   <div>
-                    <h4 className="text-sm font-bold text-slate-900">Blocked Relatives</h4>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Blocked relatives cannot suggest traits or facts on your profile.
+                    <h4 className="text-sm font-bold text-slate-900">
+                      Hide From &amp; Block Any Relative (Silent)
+                    </h4>
+                    <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                      Hiding from a relative ensures they cannot see your profile, stories, events, or branches, cannot search for you, cannot invite you, and cannot send suggestions about you. <strong>They are never notified.</strong>
                     </p>
                   </div>
+                </div>
+
+                <form
+                  onSubmit={handleAddBlockedRelative}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3"
+                >
+                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 bg-white p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBlockMode('tree');
+                        setBlockSubmitError(null);
+                      }}
+                      className={`min-h-10 rounded-md px-2 text-xs font-semibold transition ${
+                        blockMode === 'tree'
+                          ? 'bg-[#05224C] text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      From Family Tree
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBlockMode('email');
+                        setBlockSubmitError(null);
+                      }}
+                      className={`min-h-10 rounded-md px-2 text-xs font-semibold transition ${
+                        blockMode === 'email'
+                          ? 'bg-[#05224C] text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      By Relative Email
+                    </button>
+                  </div>
+
+                  {blockMode === 'tree' ? (
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <select
+                        value={selectedBlockMemberKey}
+                        onChange={(e) => setSelectedBlockMemberKey(e.target.value)}
+                        aria-label="Choose a relative to hide from silently"
+                        className="flex-1 min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                      >
+                        <option value="">Choose any relative in your tree…</option>
+                        {familyMembers
+                          .filter((m) => {
+                            const uidHit =
+                              m.linkedUid && blockedRelatives.some((b) => b.blockedUid === m.linkedUid);
+                            const memHit =
+                              m.memberDocId &&
+                              blockedRelatives.some((b) => b.blockedMemberId === m.memberDocId);
+                            return !uidHit && !memHit;
+                          })
+                          .map((m) => (
+                            <option key={m.memberDocId || m.personId} value={m.memberDocId || ''}>
+                              {m.firstName} {m.lastName} ({m.hasAccount ? 'Connected account' : 'Unjoined relative'})
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="submit"
+                        disabled={blockSubmitBusy || !selectedBlockMemberKey}
+                        className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#05224C] hover:bg-[#07306b] px-4 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-50 transition"
+                      >
+                        <UserX className="w-3.5 h-3.5" />
+                        <span>{blockSubmitBusy ? 'Hiding…' : 'Hide silently'}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="email"
+                        required
+                        maxLength={254}
+                        value={blockEmailInput}
+                        onChange={(e) => setBlockEmailInput(e.target.value)}
+                        placeholder="Relative's email address"
+                        className="sm:col-span-2 min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                      />
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={blockEmailName}
+                        onChange={(e) => setBlockEmailName(e.target.value)}
+                        placeholder="Label / name (optional)"
+                        className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                      />
+                      <button
+                        type="submit"
+                        disabled={blockSubmitBusy || !blockEmailInput.trim()}
+                        className="sm:col-span-3 min-h-11 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#05224C] hover:bg-[#07306b] px-4 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-50 transition"
+                      >
+                        <UserX className="w-3.5 h-3.5" />
+                        <span>{blockSubmitBusy ? 'Hiding…' : 'Hide from this email silently'}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {blockSubmitError && (
+                    <p className="text-xs font-medium text-red-700">{blockSubmitError}</p>
+                  )}
+                </form>
+
+                {blockedRelatives.length > 0 && (
                   <ul className="divide-y divide-slate-200 border border-slate-200 rounded-xl bg-white">
                     {blockedRelatives.map((rel) => {
-                      const isUnblocking = busyActionKey === `unblock:${rel.blockedUid}`;
+                      const isUnblocking = busyActionKey === `unblock:${rel.id}`;
+                      const targetKindLabel = rel.blockedUid
+                        ? 'Account & Tree'
+                        : rel.blockedMemberId
+                          ? 'Tree Placeholder'
+                          : 'Email';
                       return (
                         <li
-                          key={rel.blockedUid}
+                          key={rel.id}
                           className="p-3.5 flex items-center justify-between gap-3"
                         >
-                          <div className="min-w-0 space-y-0.5">
-                            <p className="text-xs font-semibold text-slate-900 truncate">
-                              {rel.blockedName}
-                            </p>
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-xs font-semibold text-slate-900 truncate">
+                                {rel.blockedName}
+                              </p>
+                              <span className="text-[11px] font-medium text-slate-600 border border-slate-200 bg-slate-50 rounded-md px-1.5 py-0.5">
+                                {targetKindLabel}
+                              </span>
+                            </div>
                             <p className="text-[11px] text-slate-500 tabular-nums">
-                              Blocked on {new Date(rel.createdAt).toLocaleDateString()}
+                              Hidden silently on {new Date(rel.createdAt).toLocaleDateString()}
+                              {rel.blockedEmailLower ? ` · ${rel.blockedEmailLower}` : ''}
                             </p>
                           </div>
                           <button
                             type="button"
                             disabled={isUnblocking}
                             onClick={() => void handleUnblockRelative(rel)}
-                            className="min-h-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 disabled:opacity-50 transition"
+                            className="min-h-11 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 disabled:opacity-50 transition"
                           >
                             <UserCheck className="w-3.5 h-3.5" />
-                            <span>{isUnblocking ? 'Unblocking…' : 'Unblock'}</span>
+                            <span>{isUnblocking ? 'Removing…' : 'Remove hide'}</span>
                           </button>
                         </li>
                       );
                     })}
                   </ul>
-                </section>
-              )}
+                )}
+              </section>
 
-              {/* E3. Recorded Elder Dictation Permissions */}
+              {/* E3. Recorded Consents & Permissions */}
               {consentRecords.length > 0 && (
                 <section className="space-y-3 border-t border-slate-200 pt-5">
                   <div>
-                    <h4 className="text-sm font-bold text-slate-900">Elder Dictation Permissions</h4>
+                    <h4 className="text-sm font-bold text-slate-900">Recorded Consents &amp; Permissions</h4>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Permissions recorded when capturing an answer dictated by an elder. Revoking permission automatically sets the story back to private.
+                      Consents recorded for community links or elder story dictation. Revoking consent immediately stops sharing or removes you from the community register while keeping your personal and family records intact.
                     </p>
                   </div>
                   <ul className="divide-y divide-slate-200 border border-slate-200 rounded-xl bg-white">
                     {consentRecords.map((consent) => {
                       const isRevoking = busyActionKey === `consent:${consent.id}`;
                       const methodLabel =
-                        consent.method === 'verbal_phone_video'
-                          ? 'Verbal permission (phone or video)'
-                          : consent.method === 'written_note'
-                            ? 'Written permission note'
-                            : 'Verbal permission (in person)';
+                        consent.method === 'in_app_opt_in'
+                          ? 'In-app voluntary opt-in'
+                          : consent.method === 'verbal_phone_video'
+                            ? 'Verbal permission (phone or video)'
+                            : consent.method === 'written_note'
+                              ? 'Written permission note'
+                              : 'Verbal permission (in person)';
+                      const scopeLabel =
+                        consent.scope === 'community_membership'
+                          ? 'Community membership'
+                          : 'Elder dictation';
                       return (
                         <li
                           key={consent.id}
@@ -1110,7 +2257,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         >
                           <div className="min-w-0 space-y-0.5">
                             <p className="text-xs font-semibold text-slate-900">
-                              {consent.subjectName} ·{' '}
+                              {consent.subjectName} · {scopeLabel} ·{' '}
                               {consent.status === 'revoked' ? 'Revoked' : 'Active permission'}
                             </p>
                             <p className="text-[11px] text-slate-600">{consent.purpose}</p>
@@ -1165,6 +2312,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       { key: 'all', label: 'All changes' },
                       { key: 'branches', label: 'Branches & invites' },
                       { key: 'memories', label: 'Stories & media' },
+                      { key: 'communities', label: 'Communities' },
                       { key: 'profile_places', label: 'Profile & places' },
                     ] as const
                   ).map((tab) => (
@@ -1445,6 +2593,116 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Confirm Leave / Withdraw Community With Clear Effect Preview */}
+      {leaveConfirmTarget && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="leave-community-effect-title"
+        >
+          <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="bg-red-700 px-5 py-4 text-white flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 id="leave-community-effect-title" className="font-bold text-base truncate">
+                  {leaveConfirmTarget.membership.status === 'pending'
+                    ? `Withdraw request for ${leaveConfirmTarget.discovery.name}?`
+                    : `Leave ${leaveConfirmTarget.community?.name || leaveConfirmTarget.discovery.name}?`}
+                </h3>
+                <p className="text-xs text-red-100 mt-0.5">
+                  Review the exact effect before you confirm
+                </p>
+              </div>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs text-slate-700">
+              {leaveConfirmTarget.membership.status === 'pending' ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 space-y-1.5">
+                  <p className="font-bold text-amber-950">What happens when you withdraw:</p>
+                  <ul className="list-disc pl-4 space-y-1 text-amber-950">
+                    <li>Your pending join request is cancelled immediately.</li>
+                    <li>Your community membership consent record is revoked and logged.</li>
+                    <li>Nothing about you is added to any register, directory, or count.</li>
+                  </ul>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-red-200 bg-red-50/70 p-3.5 space-y-1.5">
+                  <p className="font-bold text-red-950">
+                    What leaving {leaveConfirmTarget.community?.name || leaveConfirmTarget.discovery.name} removes:
+                  </p>
+                  <ul className="list-disc pl-4 space-y-1 text-red-950">
+                    <li>
+                      Removes you from the community&rsquo;s <strong>member register</strong> (your community access ends immediately).
+                    </li>
+                    <li>
+                      Removes your <strong>directory listing</strong> (and all listed fields) from the community directory.
+                    </li>
+                    <li>
+                      Subtracts 1 from the community&rsquo;s{' '}
+                      <strong>
+                        {leaveConfirmTarget.membership.memberType === 'extended'
+                          ? 'extended member'
+                          : 'resident'}{' '}
+                        count
+                      </strong>
+                      .
+                    </li>
+                    {leaveConfirmTarget.mySteward?.status === 'active' && (
+                      <li>
+                        Removes your steward name from the community profile
+                        {(leaveConfirmTarget.stewardRole === 'field_agent' ||
+                          (leaveConfirmTarget.community &&
+                            (leaveConfirmTarget.community.status === 'active'
+                              ? leaveConfirmTarget.community.stewardCount >= 3
+                              : leaveConfirmTarget.community.stewardCount >= 2))) &&
+                          ' and steps you down from your steward role'}
+                        .
+                      </li>
+                    )}
+                    <li>
+                      Revokes your community membership consent and logs the change in your sharing audit trail.
+                    </li>
+                  </ul>
+                </div>
+              )}
+
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-1">
+                <p className="font-bold text-emerald-950">What stays safe and untouched:</p>
+                <p className="text-emerald-950 leading-relaxed">
+                  Your personal profile, primary home place, residence, family tree, relatives, and all stories, photos, and voice notes are <strong>not deleted</strong> and stay owned by you.
+                </p>
+              </div>
+
+              <div className="flex flex-col-reverse sm:flex-row gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={busyActionKey === `leave-comm:${leaveConfirmTarget.communityId}`}
+                  onClick={() => setLeaveConfirmTarget(null)}
+                  className="flex-1 min-h-11 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={busyActionKey === `leave-comm:${leaveConfirmTarget.communityId}`}
+                  onClick={() => void handleConfirmLeaveCommunity(leaveConfirmTarget)}
+                  className="flex-1 min-h-11 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold disabled:opacity-50 transition"
+                >
+                  {busyActionKey === `leave-comm:${leaveConfirmTarget.communityId}`
+                    ? 'Updating…'
+                    : leaveConfirmTarget.membership.status === 'pending'
+                      ? 'Confirm & Withdraw'
+                      : 'Confirm & Leave Community'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

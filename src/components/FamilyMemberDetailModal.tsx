@@ -20,7 +20,10 @@ import {
   Sparkles,
   UserCheck,
   UserX,
+  EyeOff,
+  ShieldCheck,
 } from 'lucide-react';
+import { isUnder18Ymd } from '../lib/age-utils.ts';
 import { TRAIT_CATEGORY_LABELS } from '../lib/trait-catalog.ts';
 import type {
   BranchPermissionLevel,
@@ -172,6 +175,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   // Suggest trait/fact & relative blocking states
   const [suggestModalOpen, setSuggestModalOpen] = useState(false);
   const [isBlockedRelative, setIsBlockedRelative] = useState(false);
+  const [blockedRecordId, setBlockedRecordId] = useState<string | null>(null);
   const [confirmBlockRelative, setConfirmBlockRelative] = useState(false);
   const [blockingRelative, setBlockingRelative] = useState(false);
   const [blockRelativeError, setBlockRelativeError] = useState<string | null>(null);
@@ -179,25 +183,55 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   const notesTextareaRef = useRef<HTMLTextAreaElement>(null);
   const firstDateInputRef = useRef<HTMLInputElement>(null);
 
+  const matchedMember = useMemo(
+    () =>
+      existingMembers.find(
+        (m) =>
+          m.personId === node.personId ||
+          (node.memberDocId && m.memberDocId === node.memberDocId),
+      ),
+    [existingMembers, node.personId, node.memberDocId],
+  );
+  const targetMemberId = node.memberDocId || matchedMember?.memberDocId || '';
+  const isMinorNode = Boolean(
+    !isSelf &&
+      (node.isMinorChild ||
+        node.childProfileId ||
+        matchedMember?.isMinorChild ||
+        matchedMember?.childProfileId ||
+        isUnder18Ymd(node.birthDate || matchedMember?.birthDate)),
+  );
+  const canSilentBlock = Boolean(!isSelf && (node.linkedUid || targetMemberId));
+
   React.useEffect(() => {
-    if (!currentUser?.uid || isSelf || !node.linkedUid) {
+    if (!currentUser?.uid || isSelf || (!node.linkedUid && !targetMemberId)) {
       setIsBlockedRelative(false);
+      setBlockedRecordId(null);
       return;
     }
     let cancelled = false;
     void listBlockedRelativesFs(currentUser.uid)
       .then((list) => {
         if (!cancelled) {
-          setIsBlockedRelative(list.some((b) => b.blockedUid === node.linkedUid));
+          const hit = list.find(
+            (b) =>
+              (node.linkedUid && b.blockedUid === node.linkedUid) ||
+              (targetMemberId && b.blockedMemberId === targetMemberId),
+          );
+          setIsBlockedRelative(Boolean(hit));
+          setBlockedRecordId(hit ? hit.id : null);
         }
       })
       .catch(() => {
-        if (!cancelled) setIsBlockedRelative(false);
+        if (!cancelled) {
+          setIsBlockedRelative(false);
+          setBlockedRecordId(null);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [currentUser?.uid, isSelf, node.linkedUid]);
+  }, [currentUser?.uid, isSelf, node.linkedUid, targetMemberId]);
 
   const normalizedEditAnchorId =
     editRelType === 'child' && editCoAnchorPersonId === -1 && editAnchorPersonId > 0
@@ -510,7 +544,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       },
     });
   }
-  if (!isSelf && !node.hasAccount && node.isLiving) {
+  if (!isSelf && !node.hasAccount && node.isLiving && !isMinorNode && !isBlockedRelative) {
     overflowItems.push({
       id: 'invite-member',
       label: `Invite ${node.firstName} to GeoSmart`,
@@ -523,7 +557,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       },
     });
   }
-  if (!isSelf && node.isLiving && node.relationshipConfidence === 'confirmed' && !isBlockedRelative) {
+  if (!isSelf && node.isLiving && !isMinorNode && node.relationshipConfidence === 'confirmed' && !isBlockedRelative) {
     overflowItems.push({
       id: 'suggest-trait-fact',
       label: `Suggest trait or fact for ${node.firstName}`,
@@ -537,24 +571,27 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       },
     });
   }
-  if (!isSelf && node.hasAccount && node.linkedUid) {
+  if (canSilentBlock) {
     overflowItems.push(
       isBlockedRelative
         ? {
             id: 'unblock-relative',
-            label: blockingRelative ? 'Unblocking…' : `Unblock ${node.firstName}`,
+            label: blockingRelative ? 'Removing hide…' : `Remove hide & block for ${node.firstName}`,
             icon: <UserCheck className="w-4 h-4" />,
             disabled: blockingRelative,
             onClick: async () => {
-              if (!currentUser?.uid || !node.linkedUid) return;
+              if (!currentUser?.uid) return;
+              const targetKey = blockedRecordId || node.linkedUid || targetMemberId;
+              if (!targetKey) return;
               setBlockingRelative(true);
               setBlockRelativeError(null);
               try {
-                await unblockRelativeFs(currentUser.uid, node.linkedUid);
+                await unblockRelativeFs(currentUser.uid, targetKey);
                 setIsBlockedRelative(false);
+                setBlockedRecordId(null);
                 onUpdated();
               } catch (err) {
-                setBlockRelativeError(formatFirestoreUiError(err, 'Could not unblock relative.'));
+                setBlockRelativeError(formatFirestoreUiError(err, 'Could not remove hide & block.'));
               } finally {
                 setBlockingRelative(false);
               }
@@ -562,8 +599,8 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
           }
         : {
             id: 'block-relative',
-            label: `Block ${node.firstName} from suggesting`,
-            icon: <UserX className="w-4 h-4" />,
+            label: `Hide from & block ${node.firstName} (silent)`,
+            icon: <EyeOff className="w-4 h-4" />,
             destructive: true,
             onClick: () => {
               setEditPopupMode(null);
@@ -657,6 +694,50 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 flex items-center gap-2 text-xs font-medium text-amber-900">
               <HelpCircle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>Relationship marked as unconfirmed — confirm from the menu when verified.</span>
+            </div>
+          )}
+
+          {isBlockedRelative && (
+            <div className="rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-800">
+              <div className="flex items-start gap-2">
+                <EyeOff className="w-4 h-4 text-slate-700 shrink-0 mt-0.5" />
+                <span>
+                  You are silently hidden from <strong>{fullName}</strong>. They cannot see, search for, invite, or suggest anything about you (and were not notified).
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={blockingRelative}
+                onClick={async () => {
+                  if (!currentUser?.uid) return;
+                  const targetKey = blockedRecordId || node.linkedUid || targetMemberId;
+                  if (!targetKey) return;
+                  setBlockingRelative(true);
+                  try {
+                    await unblockRelativeFs(currentUser.uid, targetKey);
+                    setIsBlockedRelative(false);
+                    setBlockedRecordId(null);
+                    onUpdated();
+                  } finally {
+                    setBlockingRelative(false);
+                  }
+                }}
+                className="min-h-10 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] whitespace-nowrap shrink-0"
+              >
+                {blockingRelative ? 'Removing…' : 'Remove hide'}
+              </button>
+            </div>
+          )}
+
+          {isMinorNode && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50/80 px-4 py-3 flex items-start gap-2.5 text-xs text-sky-950">
+              <ShieldCheck className="w-4 h-4 text-[#05224C] shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-semibold text-[#05224C]">Under-18 Child Profile Protections Active</p>
+                <p className="text-sky-900 leading-relaxed">
+                  Limited childhood fields only. Invitations, messaging, and kin suggestions are disabled under age 18, and only close family chosen by the parent or guardian can view this child&apos;s profile.
+                </p>
+              </div>
             </div>
           )}
 
@@ -855,12 +936,12 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             )}
           </section>
 
-          {!isSelf && node.isLiving && (
+          {!isSelf && node.isLiving && !isMinorNode && (
             <section className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="min-w-0 space-y-0.5">
                 <p className="text-xs font-semibold text-slate-900">
                   {isBlockedRelative
-                    ? `${node.firstName} is blocked from suggestions`
+                    ? `You are silently hidden from ${node.firstName}`
                     : node.relationshipConfidence === 'unconfirmed'
                       ? `Confirm ${node.firstName}'s relationship to suggest profile additions`
                       : `Know a skill, hobby, or fact about ${node.firstName}?`}
@@ -869,7 +950,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                   {!node.hasAccount
                     ? `Stays private to you until ${node.firstName} joins GeoSmart.`
                     : isBlockedRelative
-                      ? 'Unblock in options to resume exchanging suggestions.'
+                      ? 'They cannot see, search for, invite, or suggest anything about you.'
                       : `Only you and ${node.firstName} see your suggestion until accepted.`}
                 </p>
               </div>
@@ -1887,8 +1968,8 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
         </div>
       )}
 
-      {/* Block Relative Confirmation Popup */}
-      {!isSelf && node.hasAccount && node.linkedUid && confirmBlockRelative && (
+      {/* Block & Hide Relative Confirmation Popup */}
+      {canSilentBlock && confirmBlockRelative && (
         <div
           className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
           onMouseDown={(e) => {
@@ -1905,14 +1986,17 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
           >
             <div className="flex items-start gap-2.5 text-red-800">
-              <UserX className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
+              <EyeOff className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              <div className="space-y-1.5">
                 <h4 id="block-relative-title" className="text-base font-bold text-slate-900">
-                  Block {fullName}?
+                  Hide from &amp; block {fullName}?
                 </h4>
-                <p className="text-xs leading-relaxed text-slate-600">
-                  {fullName} will not be able to suggest any traits or facts on your profile, and any pending suggestions from them will be dismissed. You can unblock them anytime in Privacy Dashboard.
-                </p>
+                <ul className="text-xs leading-relaxed text-slate-600 space-y-1 list-disc pl-4">
+                  <li>{fullName} cannot see your profile, stories, events, or shared branches.</li>
+                  <li>They cannot search for, invite, or suggest anything about you.</li>
+                  <li>Any active branch access or invitations with them are quietly closed.</li>
+                  <li><strong>They are never notified.</strong></li>
+                </ul>
               </div>
             </div>
             {blockRelativeError && (
@@ -1934,21 +2018,23 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                 type="button"
                 disabled={blockingRelative}
                 onClick={async () => {
-                  if (!currentUser?.uid || !node.linkedUid) return;
+                  if (!currentUser?.uid) return;
                   setBlockingRelative(true);
                   setBlockRelativeError(null);
                   try {
-                    await blockRelativeFs(currentUser.uid, {
-                      blockedUid: node.linkedUid,
+                    const created = await blockRelativeFs(currentUser.uid, {
+                      blockedUid: node.linkedUid || undefined,
+                      blockedMemberId: targetMemberId || undefined,
                       blockedName: fullName,
-                      reason: 'Blocked from family profile',
+                      reason: 'Silently hidden from family profile',
                     });
                     setIsBlockedRelative(true);
+                    setBlockedRecordId(created.id);
                     setConfirmBlockRelative(false);
                     onUpdated();
                   } catch (err) {
                     setBlockRelativeError(
-                      formatFirestoreUiError(err, 'Could not block this relative.'),
+                      formatFirestoreUiError(err, 'Could not hide from this relative.'),
                     );
                   } finally {
                     setBlockingRelative(false);
@@ -1956,7 +2042,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                 }}
                 className="min-h-11 flex-1 rounded-xl bg-red-600 hover:bg-red-700 px-4 py-2 text-xs font-bold text-white transition disabled:opacity-50 whitespace-nowrap"
               >
-                {blockingRelative ? 'Blocking…' : 'Confirm block'}
+                {blockingRelative ? 'Hiding…' : 'Hide silently'}
               </button>
             </div>
           </div>
