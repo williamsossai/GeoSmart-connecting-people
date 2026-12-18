@@ -4885,22 +4885,14 @@ export async function createFamilyInvitationFs(
       throw new Error('Remove this relative from your Hidden & Blocked list before sending an invitation.');
     }
 
-    // Existing account holders must verify through the email already attached to their linked account.
-    // This preserves the established person/account link and lets them accept branch access without
-    // attempting to claim the same family record a second time.
-    if (member.linkedUid) {
-      if (shareMode !== 'email' || !rawEmail) {
-        throw new Error('This relative already has a GeoSmart account. Choose Email only and enter the verified email address on that account.');
-      }
-      const linkedAccountSnap = await getDoc(doc(db, 'users', member.linkedUid));
-      if (!linkedAccountSnap.exists()) {
-        throw new Error('The linked GeoSmart account could not be verified. Ask the relative to contact support.');
-      }
-      const linkedAccount = linkedAccountSnap.data() as UserAccountDoc;
-      const linkedEmail = (linkedAccount.email || '').trim().toLowerCase();
-      if (!linkedEmail || linkedEmail !== rawEmail) {
-        throw new Error('The email address must match the existing GeoSmart account linked to this family member.');
-      }
+    // Existing account holders receive an email invitation without re-claiming their family record.
+    // Do not read another user's private /users/{uid} document here: Firestore correctly restricts
+    // that document to its owner. The invitation is bound to the supplied email, and the security
+    // rules only allow acceptance by that authenticated email AND require the selected family
+    // record's linkedUid to equal the accepting UID. This verifies the existing identity without
+    // exposing another member's private account document to the inviter.
+    if (member.linkedUid && (shareMode !== 'email' || !rawEmail)) {
+      throw new Error('This relative already has a GeoSmart account. Choose Email only and enter the email address registered to that account.');
     }
   }
 
