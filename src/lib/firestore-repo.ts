@@ -235,6 +235,7 @@ import {
   filterMembersForBranch,
   formatAuditActionLabel,
 } from './branch-sharing.ts';
+import { isInvitationAcceptedBy } from './family-invitation-acceptance.ts';
 import {
   getRelationshipGenerationDelta,
   getGenerationTitle,
@@ -5278,6 +5279,11 @@ async function acceptInvitationDoc(uid: string, inviteDoc: FamilyInvitationDoc):
   if (inviteDoc.inviterUid === uid) {
     throw new Error('You cannot accept your own invitation.');
   }
+  // A retry after a successful Firestore commit must be treated as success.
+  // This prevents a second click/reload from reporting an already-completed
+  // branch invitation as a failure.
+  if (isInvitationAcceptedBy(inviteDoc, uid)) return;
+
   const { blockedUids } = await getBlockedLookupSetsFs(uid);
   if (blockedUids.has(inviteDoc.inviterUid)) {
     throw new Error('This invitation is no longer pending or has expired.');
@@ -5436,12 +5442,17 @@ async function acceptInvitationDoc(uid: string, inviteDoc: FamilyInvitationDoc):
 
   void recordInvitationAcceptedMetricFs(uid);
 
+  // Activity history is secondary to the permission transaction. Do not
+  // report acceptance as failed after the invitation and permission have
+  // already committed successfully.
   await recordActivityEventFs(
     uid,
     'FAMILY_INVITATION_ACCEPTED',
     `Accepted invitation from ${inviteDoc.inviterName} for "${branchLabel}" (${permissionLevel})`,
     'branch',
-  );
+  ).catch((error) => {
+    console.warn('Invitation accepted, but activity history could not be recorded.', error);
+  });
 }
 
 export async function claimDiscoveredPersonFs(uid: string, invitationNumericId: number): Promise<void> {
@@ -5460,7 +5471,13 @@ export async function claimDiscoveredPersonFs(uid: string, invitationNumericId: 
 export async function acceptFamilyInvitationByCodeFs(uid: string, inviteCode: string): Promise<void> {
   requireVerifiedCurrentUser();
   const match = await resolveInvitationByCode(uid, inviteCode);
-  if (!match || match.status !== 'pending' || tsToMs(match.expiresAt) <= Date.now()) {
+  if (!match) {
+    throw new Error('This invitation link or code is invalid, already used, or expired.');
+  }
+  // Idempotent success for the same recipient when the original batch committed
+  // but the client lost its acknowledgement or retried the request.
+  if (isInvitationAcceptedBy(match, uid)) return;
+  if (match.status !== 'pending' || tsToMs(match.expiresAt) <= Date.now()) {
     throw new Error('This invitation link or code is invalid, already used, or expired.');
   }
   await acceptInvitationDoc(uid, match);
