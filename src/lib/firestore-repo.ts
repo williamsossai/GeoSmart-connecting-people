@@ -4872,17 +4872,35 @@ export async function createFamilyInvitationFs(
   let member: FamilyMemberDoc | undefined;
   if (personId > 0) {
     member = members.find((m) => m.numericId === personId);
-    if (!member || member.linkedUid) {
-      throw new Error('Only an unclaimed living family record in your tree can be linked by invitation.');
+    if (!member) {
+      throw new Error('The selected family member could not be found in your tree.');
     }
     if (!member.isLiving) {
       throw new Error('Deceased family members cannot be invited to claim an account.');
     }
     if (member.isMinorChild || member.childProfileId || isUnder18Ymd(member.birthDate)) {
-      throw new Error('Under-18 child profiles do not support invitations or messaging.');
+      throw new Error('Under-18 child profiles must use GeoSmart guardian-managed access, not a standard family invitation.');
     }
     if (blockedSets.blockedMemberIds.has(member.id)) {
       throw new Error('Remove this relative from your Hidden & Blocked list before sending an invitation.');
+    }
+
+    // Existing account holders must verify through the email already attached to their linked account.
+    // This preserves the established person/account link and lets them accept branch access without
+    // attempting to claim the same family record a second time.
+    if (member.linkedUid) {
+      if (shareMode !== 'email' || !rawEmail) {
+        throw new Error('This relative already has a GeoSmart account. Choose Email only and enter the verified email address on that account.');
+      }
+      const linkedAccountSnap = await getDoc(doc(db, 'users', member.linkedUid));
+      if (!linkedAccountSnap.exists()) {
+        throw new Error('The linked GeoSmart account could not be verified. Ask the relative to contact support.');
+      }
+      const linkedAccount = linkedAccountSnap.data() as UserAccountDoc;
+      const linkedEmail = (linkedAccount.email || '').trim().toLowerCase();
+      if (!linkedEmail || linkedEmail !== rawEmail) {
+        throw new Error('The email address must match the existing GeoSmart account linked to this family member.');
+      }
     }
   }
 
