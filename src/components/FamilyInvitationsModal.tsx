@@ -518,7 +518,11 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       await onSuccess?.();
     } catch (err: any) {
       console.error('Failed to create branch invitation:', err);
-      setCreateInviteError("We couldn't create that invitation right now. Check your details and try again.");
+      setCreateInviteError(
+        err instanceof Error && !err.message.toLowerCase().includes('permission')
+          ? err.message
+          : "We couldn't create that invitation right now. Check your details and try again.",
+      );
     } finally {
       setCreatingInvite(false);
     }
@@ -958,15 +962,22 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                   </div>
 
                   {createShareMode === 'email' && (
-                    <input
-                      type="email"
-                      required
-                      maxLength={254}
-                      value={createInviteeEmail}
-                      onChange={(e) => setCreateInviteeEmail(e.target.value)}
-                      placeholder="Enter their verified email"
-                      className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                    />
+                    <div className="space-y-1.5">
+                      <input
+                        type="email"
+                        required
+                        maxLength={254}
+                        value={createInviteeEmail}
+                        onChange={(e) => setCreateInviteeEmail(e.target.value)}
+                        placeholder="Enter their verified email"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                      />
+                      {shareableLivingMembers.find((m) => m.personId === createMemberPersonId)?.linkedUid && (
+                        <p className="text-[11px] text-gs-muted">
+                          This person already has a GeoSmart account. Enter the email address registered to that account; they will accept the access invitation without creating another family record.
+                        </p>
+                      )}
+                    </div>
                   )}
 
                   {createInviteError && (
