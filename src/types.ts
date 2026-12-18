@@ -372,6 +372,11 @@ export interface SharedBranchMemberRecord {
   deathDate?: string | null;
   relationshipType: RelationshipType;
   relationshipConfidence: RelationshipConfidence;
+  /** Relationship recalculated from the invited viewer's position in the shared tree. */
+  viewerRelationshipType?: RelationshipType;
+  viewerRelationshipLabel?: string;
+  viewerGeneration?: number;
+  viewerIsExtended?: boolean;
   anchorPersonNumericId: number;
   anchorRelationshipType?: RelationshipType;
   coAnchorPersonNumericId: number;
@@ -396,6 +401,8 @@ export interface SharedBranchSummary {
   branchLabel: string;
   myPermission: BranchPermissionLevel;
   permissionId: string;
+  /** How the branch owner is related to the invited viewer, when the viewer is linked in this tree. */
+  ownerRelationshipLabel?: string | null;
   members: SharedBranchMemberRecord[];
   updatedAt: string;
 }
