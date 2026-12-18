@@ -70,8 +70,6 @@ interface ProfileViewProps {
   onOpenPlace?: (target: PlaceTarget) => void;
   onOpenPrivacySection?: (sectionKey: ProfileSectionKey) => void;
   onOpenPrivacyOverview?: () => void;
-  onOpenPrivacyDashboard?: () => void;
-  onOpenEditProfile?: () => void;
   openTraitsSignal?: number;
   initialPreviewMode?: ProfilePreviewViewer;
   onExitPreview?: () => void;

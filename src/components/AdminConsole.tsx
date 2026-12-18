@@ -15,6 +15,7 @@ import {
   Plus,
   Link2,
   XCircle,
+  Download,
 } from 'lucide-react';
 import {
   adminListCommunitiesFs,
@@ -27,20 +28,31 @@ import {
   getInternalMetricsFs,
 } from '../lib/firestore-repo.ts';
 import {
+  adminGetTopLevelCountsFs,
+  adminListPaginatedLogsFs,
+  getAdminSystemHealthFs,
+} from '../lib/admin-repo.ts';
+import {
   TRAIT_CATEGORIES,
   TRAIT_CATEGORY_LABELS,
   filterTraitCatalog,
 } from '../lib/trait-catalog.ts';
 import type {
+  AdminAccessLogEntry,
   AdminCommunityRatioRow,
   CommunityCounterLedger,
   InternalMetricsOverview,
   Release2Community,
+  SystemErrorRecord,
   TraitCatalogEntry,
   TraitCategory,
   TraitSuggestionRecord,
 } from '../types.ts';
 import { useTranslation } from '../i18n/LanguageContext.tsx';
+import { AdminExtendedMetricsSection } from './admin/AdminExtendedMetricsSection.tsx';
+import { AdminApprovalsPanel } from './admin/AdminApprovalsPanel.tsx';
+import { AdminCommunityOversightPanel } from './admin/AdminCommunityOversightPanel.tsx';
+import { AdminPlatformConfigPanel } from './admin/AdminPlatformConfigPanel.tsx';
 
 export const AdminConsole: React.FC = () => {
   const { currentUser, userOverview } = useAuth();
@@ -49,9 +61,40 @@ export const AdminConsole: React.FC = () => {
   const [internalMetrics, setInternalMetrics] = useState<InternalMetricsOverview | null>(null);
   const [internalMetricsLoading, setInternalMetricsLoading] = useState(true);
   const [health, setHealth] = useState<any>(null);
+  const [liveHealth, setLiveHealth] = useState<{
+    database: 'healthy' | 'degraded' | 'error';
+    dbLatencyMs: number;
+    authService: 'healthy' | 'degraded';
+    authCheckStatus: 'verified' | 'unverified' | 'error';
+    sessionDurationSeconds: number;
+    recentErrorCount24h: number;
+    recentErrorCount7d: number;
+    recentErrors: SystemErrorRecord[];
+    timestamp: string;
+  } | null>(null);
+  const [topLevelCounts, setTopLevelCounts] = useState<{
+    usersCount: number;
+    communitiesCount: number;
+    placesCount: number;
+    publicOpportunitiesCount: number;
+    discoverableProfilesCount: number;
+    invitationsCount: number;
+    adminLogsCount: number;
+    openModerationReportsCount: number;
+  } | null>(null);
   const [activity, setActivity] = useState<any[]>([]);
+  const [activityTypeFilter, setActivityTypeFilter] = useState<string>('all');
+  const [activitySearch, setActivitySearch] = useState<string>('');
   const [usersList, setUsersList] = useState<any[]>([]);
   const [logs, setLogs] = useState<any[]>([]);
+  const [paginatedLogs, setPaginatedLogs] = useState<AdminAccessLogEntry[]>([]);
+  const [logsTotalCount, setLogsTotalCount] = useState<number>(0);
+  const [logsHasMore, setLogsHasMore] = useState<boolean>(false);
+  const [logsLoadingMore, setLogsLoadingMore] = useState<boolean>(false);
+  const [logActionFilter, setLogActionFilter] = useState<string>('');
+  const [logResultFilter, setLogResultFilter] = useState<'ALL' | 'SUCCESS' | 'DENIED' | 'ERROR'>('ALL');
+  const [logDateFrom, setLogDateFrom] = useState<string>('');
+  const [logDateTo, setLogDateTo] = useState<string>('');
   const [traitSuggestions, setTraitSuggestions] = useState<TraitSuggestionRecord[]>([]);
   const [traitCatalog, setTraitCatalog] = useState<TraitCatalogEntry[]>([]);
   const [communitiesList, setCommunitiesList] = useState<
@@ -69,7 +112,15 @@ export const AdminConsole: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [ratioFilter, setRatioFilter] = useState<'all' | 'above_min' | 'skewed'>('all');
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'users' | 'communities' | 'traits' | 'activity' | 'logs'
+    | 'overview'
+    | 'approvals'
+    | 'oversight'
+    | 'users'
+    | 'communities'
+    | 'traits'
+    | 'config'
+    | 'activity'
+    | 'logs'
   >('overview');
   const [, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -78,6 +129,36 @@ export const AdminConsole: React.FC = () => {
   const [targetUser, setTargetUser] = useState<any | null>(null);
   const [actionReason, setActionReason] = useState('');
   const [actionSubmitting, setActionSubmitting] = useState(false);
+
+  const loadAdminLogs = async (
+    offset: number,
+    reset: boolean,
+    overrides?: {
+      actionFilter?: string;
+      resultFilter?: 'ALL' | 'SUCCESS' | 'DENIED' | 'ERROR';
+      dateFromIso?: string;
+      dateToIso?: string;
+    },
+  ) => {
+    setLogsLoadingMore(true);
+    try {
+      const res = await adminListPaginatedLogsFs({
+        pageSize: 50,
+        offset,
+        actionFilter: overrides?.actionFilter ?? logActionFilter,
+        resultFilter: overrides?.resultFilter ?? logResultFilter,
+        dateFromIso: overrides?.dateFromIso ?? logDateFrom,
+        dateToIso: overrides?.dateToIso ?? logDateTo,
+      });
+      setPaginatedLogs((prev) => (reset ? res.logs : [...prev, ...res.logs]));
+      setLogsHasMore(res.hasMore);
+      setLogsTotalCount(res.totalCount);
+    } catch (err) {
+      console.error('Failed to load paginated admin logs:', err);
+    } finally {
+      setLogsLoadingMore(false);
+    }
+  };
 
   const fetchAllAdminData = async () => {
     if (!currentUser?.uid) return;
@@ -93,6 +174,23 @@ export const AdminConsole: React.FC = () => {
         setLogs(data.logs);
       } catch (err) {
         console.error('Failed to fetch admin directory data:', err);
+      }
+
+      try {
+        const [sysHealth, counts] = await Promise.all([
+          getAdminSystemHealthFs(),
+          adminGetTopLevelCountsFs(),
+        ]);
+        setLiveHealth(sysHealth);
+        setTopLevelCounts(counts);
+      } catch (err) {
+        console.error('Failed to fetch live system health or top-level counts:', err);
+      }
+
+      try {
+        await loadAdminLogs(0, true);
+      } catch (err) {
+        console.error('Failed to fetch paginated audit logs:', err);
       }
 
       try {
@@ -202,6 +300,75 @@ export const AdminConsole: React.FC = () => {
     return allRatioRows;
   }, [allRatioRows, ratioFilter]);
 
+  const activityEventTypes = useMemo(() => {
+    const types = new Set<string>();
+    for (const ev of activity) {
+      if (ev?.eventType) types.add(String(ev.eventType));
+    }
+    return Array.from(types).sort();
+  }, [activity]);
+
+  const filteredActivity = useMemo(() => {
+    const q = activitySearch.trim().toLowerCase();
+    return activity.filter((ev) => {
+      if (activityTypeFilter !== 'all' && String(ev.eventType) !== activityTypeFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = `${ev.eventType || ''} ${ev.eventDescription || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [activity, activityTypeFilter, activitySearch]);
+
+  const pendingApprovalsTotal =
+    (topLevelCounts?.openModerationReportsCount ?? 0) +
+    (internalMetrics?.summary.placeFactsPendingCount ?? 0) +
+    (internalMetrics?.summary.communityResourcesPendingCount ?? 0);
+
+  const exportAuditLogsFile = (format: 'csv' | 'json') => {
+    const rows = paginatedLogs.length > 0 ? paginatedLogs : logs;
+    const stamp = new Date().toISOString().slice(0, 10);
+    let content = '';
+    let mime = 'application/json;charset=utf-8';
+    if (format === 'json') {
+      content = JSON.stringify(
+        { exportedAt: new Date().toISOString(), count: rows.length, logs: rows },
+        null,
+        2,
+      );
+    } else {
+      mime = 'text/csv;charset=utf-8';
+      const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const header = ['timestamp', 'action', 'result', 'adminEmail', 'adminUserId', 'targetAccountCode', 'reason'];
+      const lines = [
+        header.join(','),
+        ...rows.map((l: any) =>
+          [
+            esc(l.timestamp || l.createdAt || ''),
+            esc(l.action || ''),
+            esc(l.result || 'SUCCESS'),
+            esc(l.adminEmail || ''),
+            esc(l.adminUserId || ''),
+            esc(l.targetAccountCode || ''),
+            esc(l.reason || ''),
+          ].join(','),
+        ),
+      ];
+      content = lines.join('\n');
+    }
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `geosmart-admin-logs-${stamp}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 sm:py-10 space-y-8">
       {/* Header */}
@@ -238,6 +405,14 @@ export const AdminConsole: React.FC = () => {
       <div className="border-b border-gs-border flex flex-wrap gap-x-5 gap-y-1">
         {[
           { id: 'overview' as const, label: 'Platform & Health' },
+          {
+            id: 'approvals' as const,
+            label:
+              pendingApprovalsTotal > 0
+                ? `Approvals & Moderation (${pendingApprovalsTotal})`
+                : 'Approvals & Moderation',
+          },
+          { id: 'oversight' as const, label: 'Community Oversight' },
           { id: 'users' as const, label: 'User Governance' },
           {
             id: 'communities' as const,
@@ -253,6 +428,7 @@ export const AdminConsole: React.FC = () => {
                 ? `Trait Catalog (${pendingTraitsCount} pending)`
                 : 'Trait Catalog',
           },
+          { id: 'config' as const, label: 'Platform Config' },
           { id: 'activity' as const, label: 'Activity Stream' },
           { id: 'logs' as const, label: 'Admin Audit Logs' },
         ].map((tab) => (
@@ -275,58 +451,98 @@ export const AdminConsole: React.FC = () => {
         <div className="space-y-6">
           {/* Health Telemetry Bar */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="p-4 rounded-2xl bg-gs-surface border border-gs-border shadow-2xs flex items-center space-x-3">
-              <div
-                className={`p-2.5 rounded-xl shrink-0 ${
-                  health?.database === 'healthy'
-                    ? 'bg-gs-success-bg text-gs-success-fg'
-                    : 'bg-gs-error-bg text-gs-error-fg'
-                }`}
-              >
-                <Database className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-gs-muted uppercase">Data Storage</p>
-                <p className="text-sm font-bold text-gs-text flex items-center space-x-1.5">
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      health?.database === 'healthy' ? 'bg-gs-success-fg' : 'bg-gs-error-fg'
-                    }`}
-                  ></span>
-                  <span>{health?.database === 'healthy' ? `Healthy (${health.dbLatencyMs}ms)` : 'Unavailable'}</span>
-                </p>
-                <p className="text-[11px] text-gs-muted">GeoSmart account storage</p>
-              </div>
-            </div>
+            {(() => {
+              const dbStatus = liveHealth?.database ?? health?.database ?? 'healthy';
+              const dbLatency = liveHealth?.dbLatencyMs ?? health?.dbLatencyMs ?? 0;
+              const authOk = (liveHealth?.authService ?? 'healthy') === 'healthy';
+              const sessionSec = liveHealth?.sessionDurationSeconds ?? health?.serverUptimeSeconds ?? 0;
+              const err24h = liveHealth?.recentErrorCount24h ?? 0;
+              const err7d = liveHealth?.recentErrorCount7d ?? 0;
+              return (
+                <>
+                  <div className="p-4 rounded-2xl bg-gs-surface border border-gs-border shadow-2xs flex items-center space-x-3">
+                    <div
+                      className={`p-2.5 rounded-xl shrink-0 ${
+                        dbStatus === 'healthy'
+                          ? 'bg-gs-success-bg text-gs-success-fg'
+                          : 'bg-gs-error-bg text-gs-error-fg'
+                      }`}
+                    >
+                      <Database className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-gs-muted uppercase">Data Storage</p>
+                      <p className="text-sm font-bold text-gs-text flex items-center space-x-1.5">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            dbStatus === 'healthy' ? 'bg-gs-success-fg' : 'bg-gs-error-fg'
+                          }`}
+                        ></span>
+                        <span>
+                          {dbStatus === 'healthy' ? `Healthy (${dbLatency}ms)` : 'Degraded'}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-gs-muted">Live Firestore round-trip check</p>
+                    </div>
+                  </div>
 
-            <div className="p-4 rounded-2xl bg-gs-surface border border-gs-border shadow-2xs flex items-center space-x-3">
-              <div className="p-2.5 rounded-xl bg-gs-green-tint text-gs-green shrink-0">
-                <Shield className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-gs-muted uppercase">Account Sign-In</p>
-                <p className="text-sm font-bold text-gs-text flex items-center space-x-1.5">
-                  <span className="w-2 h-2 rounded-full bg-gs-success-fg shrink-0"></span>
-                  <span>Operational</span>
-                </p>
-                <p className="text-[11px] text-gs-muted">Sign-in verification service</p>
-              </div>
-            </div>
+                  <div className="p-4 rounded-2xl bg-gs-surface border border-gs-border shadow-2xs flex items-center space-x-3">
+                    <div
+                      className={`p-2.5 rounded-xl shrink-0 ${
+                        authOk
+                          ? 'bg-gs-green-tint text-gs-green'
+                          : 'bg-gs-warning-bg text-gs-warning-fg'
+                      }`}
+                    >
+                      <Shield className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-gs-muted uppercase">Account Sign-In</p>
+                      <p className="text-sm font-bold text-gs-text flex items-center space-x-1.5">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            authOk ? 'bg-gs-success-fg' : 'bg-gs-warning-fg'
+                          }`}
+                        ></span>
+                        <span>
+                          {liveHealth?.authCheckStatus === 'verified'
+                            ? 'Verified token'
+                            : liveHealth?.authCheckStatus === 'unverified'
+                              ? 'Unverified session'
+                              : authOk
+                                ? 'Operational'
+                                : 'Check needed'}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-gs-muted">Live Auth ID token verification</p>
+                    </div>
+                  </div>
 
-            <div className="p-4 rounded-2xl bg-gs-surface border border-gs-border shadow-2xs flex items-center space-x-3">
-              <div className="p-2.5 rounded-xl bg-gs-field text-gs-text shrink-0">
-                <Clock className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-gs-muted uppercase">Server Uptime</p>
-                <p className="text-sm font-bold text-gs-text">
-                  {health?.serverUptimeSeconds ? `${Math.floor(health.serverUptimeSeconds / 60)}m ${health.serverUptimeSeconds % 60}s` : 'Active'}
-                </p>
-                <p className="text-[11px] text-gs-muted">
-                  {health?.recentErrorCount == null ? 'Error tracking not configured' : `${health.recentErrorCount} recent error events`}
-                </p>
-              </div>
-            </div>
+                  <div className="p-4 rounded-2xl bg-gs-surface border border-gs-border shadow-2xs flex items-center space-x-3">
+                    <div
+                      className={`p-2.5 rounded-xl shrink-0 ${
+                        err24h > 0
+                          ? 'bg-gs-warning-bg text-gs-warning-fg'
+                          : 'bg-gs-field text-gs-text'
+                      }`}
+                    >
+                      <Clock className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-gs-muted uppercase">
+                        Session &amp; Errors
+                      </p>
+                      <p className="text-sm font-bold text-gs-text tabular-nums">
+                        {`${Math.floor(sessionSec / 60)}m ${sessionSec % 60}s active`}
+                      </p>
+                      <p className="text-[11px] text-gs-muted tabular-nums">
+                        {err24h} errors (24h) · {err7d} (7d)
+                      </p>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </div>
 
           {/* Internal Metrics (Counts Only, Zero Personal Content) */}
@@ -1038,7 +1254,7 @@ export const AdminConsole: React.FC = () => {
               <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
                 <p className="text-xs text-gs-muted font-medium">Registered Users</p>
                 <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
-                  {metrics?.registeredUsers || 0}
+                  {topLevelCounts?.usersCount ?? metrics?.registeredUsers ?? 0}
                 </p>
               </div>
               <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
@@ -1060,15 +1276,15 @@ export const AdminConsole: React.FC = () => {
                 </p>
               </div>
               <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
-                <p className="text-xs text-gs-muted font-medium">Communities</p>
+                <p className="text-xs text-gs-muted font-medium">Communities (Release 2)</p>
                 <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
-                  {metrics?.communitiesCount || 0}
+                  {topLevelCounts?.communitiesCount ?? metrics?.communitiesCount ?? 0}
                 </p>
               </div>
               <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
                 <p className="text-xs text-gs-muted font-medium">Unique Places</p>
                 <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
-                  {metrics?.placesCount || 0}
+                  {topLevelCounts?.placesCount ?? metrics?.placesCount ?? 0}
                 </p>
               </div>
               <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
@@ -1080,7 +1296,7 @@ export const AdminConsole: React.FC = () => {
               <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
                 <p className="text-xs text-gs-muted font-medium">Security Audit Logs</p>
                 <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
-                  {logs?.length || 0}
+                  {topLevelCounts?.adminLogsCount ?? logsTotalCount ?? logs?.length ?? 0}
                 </p>
               </div>
             </div>
@@ -1134,7 +1350,30 @@ export const AdminConsole: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Extended Count-Only Platform Metrics & PII-Free System Error Log */}
+          <AdminExtendedMetricsSection
+            internalMetrics={internalMetrics}
+            topLevelCounts={topLevelCounts}
+            recentErrors={liveHealth?.recentErrors ?? []}
+            errorCount24h={liveHealth?.recentErrorCount24h ?? 0}
+            errorCount7d={liveHealth?.recentErrorCount7d ?? 0}
+            onRefresh={fetchAllAdminData}
+          />
         </div>
+      )}
+
+      {/* Slice 2: Central Approvals & Moderation */}
+      {activeTab === 'approvals' && (
+        <AdminApprovalsPanel onQueueMutated={fetchAllAdminData} />
+      )}
+
+      {/* Slice 3: Active Community Verification & Dispute Oversight */}
+      {activeTab === 'oversight' && <AdminCommunityOversightPanel />}
+
+      {/* Slice 4: Platform Policy & Role Configuration */}
+      {activeTab === 'config' && (
+        <AdminPlatformConfigPanel usersList={usersList} onChanged={fetchAllAdminData} />
       )}
 
       {/* 2. User Governance */}
@@ -1760,65 +1999,234 @@ export const AdminConsole: React.FC = () => {
         </div>
       )}
 
-      {/* 4. Activity Stream */}
+      {/* Activity Stream */}
       {activeTab === 'activity' && (
         <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 shadow-xs space-y-4">
-          <h2 className="text-base font-bold text-gs-text">Recent Platform Activity</h2>
-          <div className="space-y-3">
-            {activity.map((ev) => (
-              <div
-                key={ev.id}
-                className="p-3 rounded-xl bg-gs-bg border border-gs-border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-              >
-                <div className="flex items-center space-x-3 min-w-0">
-                  <span className="w-2 h-2 rounded-full bg-gs-green shrink-0"></span>
-                  <div className="min-w-0 break-words">
-                    <span className="font-mono font-bold text-gs-green mr-2">
-                      {ev.eventType}
-                    </span>
-                    <span className="text-gs-text">{ev.eventDescription}</span>
-                  </div>
-                </div>
-                <span className="text-gs-muted text-[11px] tabular-nums shrink-0">
-                  {new Date(ev.createdAt).toLocaleString()}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* 4. Admin Audit Logs */}
-      {activeTab === 'logs' && (
-        <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 shadow-xs space-y-4">
-          <div className="flex items-center space-x-2">
-            <FileText className="w-5 h-5 text-gs-green shrink-0" />
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-gs-text">Mandatory Access Audit Log</h2>
-              <p className="text-xs text-gs-muted">
-                All administrative access, queries, and state changes are recorded with operator reason.
+              <h2 className="text-base font-bold text-gs-text">Recent Platform Activity</h2>
+              <p className="text-xs text-gs-muted mt-0.5">
+                Filter high-level platform events by event type or keyword.
               </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[160px] sm:flex-initial">
+                <Search className="w-4 h-4 text-gs-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={activitySearch}
+                  onChange={(e) => setActivitySearch(e.target.value)}
+                  placeholder="Search events..."
+                  className="min-h-11 pl-9 pr-3 py-2 text-xs bg-gs-field border border-gs-border text-gs-text rounded-full focus:outline-none focus:ring-2 focus:ring-gs-green w-full sm:w-48"
+                />
+              </div>
+              <select
+                value={activityTypeFilter}
+                onChange={(e) => setActivityTypeFilter(e.target.value)}
+                aria-label="Filter activity by event type"
+                className="min-h-11 px-3 py-2 text-xs bg-gs-field border border-gs-border text-gs-text rounded-full focus:outline-none focus:ring-2 focus:ring-gs-green"
+              >
+                <option value="all">All event types ({activity.length})</option>
+                {activityEventTypes.map((evType) => (
+                  <option key={evType} value={evType}>
+                    {evType}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
-          <div className="space-y-2">
-            {logs.map((l) => (
-              <div
-                key={l.id}
-                className="p-3 rounded-xl border border-gs-border bg-gs-bg text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-              >
-                <div className="min-w-0 break-words">
-                  <span className="font-bold text-gs-text">{l.action}</span>
-                  <span className="mx-2 text-gs-border">·</span>
-                  <span className="text-gs-muted">Reason: "{l.reason}"</span>
+          {filteredActivity.length === 0 ? (
+            <div className="rounded-xl border border-gs-border bg-gs-bg p-5 text-xs text-gs-muted">
+              No matching platform events found.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredActivity.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="p-3 rounded-xl bg-gs-bg border border-gs-border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex items-center space-x-3 min-w-0">
+                    <span className="w-2 h-2 rounded-full bg-gs-green shrink-0"></span>
+                    <div className="min-w-0 break-words">
+                      <span className="font-mono font-bold text-gs-green mr-2">
+                        {ev.eventType}
+                      </span>
+                      <span className="text-gs-text">{ev.eventDescription}</span>
+                    </div>
+                  </div>
+                  <span className="text-gs-muted text-[11px] tabular-nums shrink-0">
+                    {new Date(ev.createdAt).toLocaleString()}
+                  </span>
                 </div>
-                <div className="flex items-center space-x-3 text-gs-muted text-[11px] tabular-nums shrink-0">
-                  <span>Admin ID: #{l.adminUserId}</span>
-                  <span>{new Date(l.timestamp || l.createdAt).toLocaleTimeString()}</span>
-                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Admin Audit Logs (Filterable, Paginated, Exportable) */}
+      {activeTab === 'logs' && (
+        <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 shadow-xs space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start space-x-2.5">
+              <FileText className="w-5 h-5 text-gs-green shrink-0 mt-0.5" />
+              <div>
+                <h2 className="text-base font-bold text-gs-text">Mandatory Access Audit Log</h2>
+                <p className="text-xs text-gs-muted">
+                  All administrative access, queries, and state changes are recorded with operator reason. Showing {paginatedLogs.length} of {logsTotalCount || paginatedLogs.length} records.
+                </p>
               </div>
-            ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => exportAuditLogsFile('csv')}
+                className="inline-flex items-center gap-1.5 min-h-11 px-4 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-xs font-semibold text-gs-text transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => exportAuditLogsFile('json')}
+                className="inline-flex items-center gap-1.5 min-h-11 px-4 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-xs font-semibold text-gs-text transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export JSON</span>
+              </button>
+            </div>
           </div>
+
+          {/* Filters */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void loadAdminLogs(0, true);
+            }}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 bg-gs-bg p-3.5 rounded-xl border border-gs-border"
+          >
+            <input
+              type="text"
+              value={logActionFilter}
+              onChange={(e) => setLogActionFilter(e.target.value)}
+              placeholder="Filter action (e.g. APPROVE)"
+              aria-label="Filter logs by action"
+              className="min-h-11 px-3 py-2 text-xs bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
+            />
+            <select
+              value={logResultFilter}
+              onChange={(e) =>
+                setLogResultFilter(e.target.value as 'ALL' | 'SUCCESS' | 'DENIED' | 'ERROR')
+              }
+              aria-label="Filter logs by result"
+              className="min-h-11 px-3 py-2 text-xs bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
+            >
+              <option value="ALL">All results</option>
+              <option value="SUCCESS">SUCCESS</option>
+              <option value="DENIED">DENIED</option>
+              <option value="ERROR">ERROR</option>
+            </select>
+            <input
+              type="date"
+              value={logDateFrom}
+              onChange={(e) => setLogDateFrom(e.target.value)}
+              aria-label="Filter logs from date"
+              className="min-h-11 px-3 py-2 text-xs bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
+            />
+            <input
+              type="date"
+              value={logDateTo}
+              onChange={(e) => setLogDateTo(e.target.value)}
+              aria-label="Filter logs to date"
+              className="min-h-11 px-3 py-2 text-xs bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
+            />
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                disabled={logsLoadingMore}
+                className="flex-1 min-h-11 px-4 rounded-full bg-gs-green text-gs-surface text-xs font-semibold hover:opacity-95 disabled:opacity-50 transition"
+              >
+                Apply
+              </button>
+              {(logActionFilter || logResultFilter !== 'ALL' || logDateFrom || logDateTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogActionFilter('');
+                    setLogResultFilter('ALL');
+                    setLogDateFrom('');
+                    setLogDateTo('');
+                    void loadAdminLogs(0, true, {
+                      actionFilter: '',
+                      resultFilter: 'ALL',
+                      dateFromIso: '',
+                      dateToIso: '',
+                    });
+                  }}
+                  className="min-h-11 px-3 rounded-full border border-gs-border bg-gs-surface text-xs font-semibold text-gs-text hover:bg-gs-bg transition"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </form>
+
+          {paginatedLogs.length === 0 && !logsLoadingMore ? (
+            <div className="rounded-xl border border-gs-border bg-gs-bg p-5 text-xs text-gs-muted">
+              No audit log entries match your filters.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {paginatedLogs.map((l, idx) => (
+                <div
+                  key={`${l.id}_${l.timestamp}_${idx}`}
+                  className="p-3 rounded-xl border border-gs-border bg-gs-bg text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 break-words space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-gs-text">{l.action}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                          l.result === 'SUCCESS'
+                            ? 'bg-gs-success-bg text-gs-success-fg'
+                            : l.result === 'DENIED'
+                              ? 'bg-gs-warning-bg text-gs-warning-fg'
+                              : 'bg-gs-error-bg text-gs-error-fg'
+                        }`}
+                      >
+                        {l.result}
+                      </span>
+                      {l.targetAccountCode && (
+                        <span className="font-mono text-[11px] text-gs-muted">
+                          {l.targetAccountCode}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-gs-muted">Reason: "{l.reason}"</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-gs-muted text-[11px] tabular-nums shrink-0">
+                    <span>{l.adminEmail || `Admin #${l.adminUserId}`}</span>
+                    <span>{new Date(l.timestamp).toLocaleString()}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {logsHasMore && (
+            <div className="pt-2 flex justify-center">
+              <button
+                type="button"
+                disabled={logsLoadingMore}
+                onClick={() => void loadAdminLogs(paginatedLogs.length, false)}
+                className="min-h-11 px-6 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-xs font-semibold text-gs-text disabled:opacity-50 transition"
+              >
+                {logsLoadingMore ? 'Loading more...' : 'Load more audit logs'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

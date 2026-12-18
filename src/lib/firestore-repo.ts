@@ -7,6 +7,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  getCountFromServer,
   getDoc,
   getDocFromServer,
   getDocs,
@@ -253,10 +254,12 @@ import {
   recordDirectoryListingDeltaMetricFs,
   recordDisputeClosedMetricFs,
   recordDisputeOpenedMetricFs,
+  recordEngagementMetricFs,
   recordHomePlaceTransitionMetricFs,
   recordInvitationAcceptedMetricFs,
   recordInvitationSentMetricFs,
   recordJoinRequestApprovedMetricFs,
+  recordModerationTicketFs,
   recordNewUserMetricFs,
   recordReturningUserIfEligibleFs,
   recordStewardAppointedMetricFs,
@@ -6459,6 +6462,7 @@ export async function createUserFamilyGroupFs(
   }
 
   void recordActiveFamilyThisWeekFs(uid);
+  void recordEngagementMetricFs({ familyGroups: 1 });
   await recordActivityEventFs(uid, 'FAMILY_GROUP_CREATED', `Created family group: ${name}`, 'family_group');
   return { id: groupNumericId, groupId };
 }
@@ -7223,6 +7227,7 @@ export async function revokeConsentRecordFs(uid: string, consentId: string): Pro
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/consentRecords/${cleanConsentId}`);
   }
+  void recordEngagementMetricFs({ consentRevocations: 1 });
 
   await recordActivityEventFs(
     uid,
@@ -7523,6 +7528,10 @@ export async function createFamilyStoryFs(
   }
 
   void recordActiveFamilyThisWeekFs(uid);
+  void recordEngagementMetricFs(
+    { stories: 1, ...(cleanVisibility === 'family' ? { sharedStories: 1 } : {}) },
+    { stories: 1 },
+  );
 
   const kindLabel =
     cleanItemKind === 'voice_note'
@@ -8108,14 +8117,17 @@ export async function exportUserDataFs(uid: string): Promise<Record<string, unkn
       sent: sentKinSuggestions,
     },
     sharingAuditTrail,
-    activityLog: [...activityEvents]
-      .sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt))
-      .map((ev) => ({
-        id: ev.numericId,
-        eventType: ev.eventType,
-        summary: ev.summary,
-        createdAt: tsToIso(ev.createdAt),
-      })),
+    activityLog: (() => {
+      void recordEngagementMetricFs({ dataExports: 1 }, { dataExports: 1 });
+      return [...activityEvents]
+        .sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt))
+        .map((ev) => ({
+          id: ev.numericId,
+          eventType: ev.eventType,
+          summary: ev.summary,
+          createdAt: tsToIso(ev.createdAt),
+        }));
+    })(),
   };
 }
 
@@ -8639,8 +8651,16 @@ export async function getAdminDashboardDataFs(searchQuery: string): Promise<{
 
     let communitiesFormingBaseline: number | undefined;
     let communitiesActiveBaseline: number | undefined;
+    let placesBaseline: number | undefined;
+    let publicOpportunitiesBaseline: number | undefined;
+    let discoverableProfilesBaseline: number | undefined;
     try {
-      const r2Snap = await getDocs(query(collection(db, 'communities'), limit(500)));
+      const [r2Snap, placesCntSnap, oppsCntSnap, discCntSnap] = await Promise.all([
+        getDocs(query(collection(db, 'communities'), limit(500))),
+        getCountFromServer(collection(db, 'places')).catch(() => null),
+        getCountFromServer(collection(db, 'publicOpportunities')).catch(() => null),
+        getCountFromServer(query(collection(db, 'discoverablePeople'), where('enabled', '==', true))).catch(() => null),
+      ]);
       let formingCnt = 0;
       let activeCnt = 0;
       for (const cd of r2Snap.docs) {
@@ -8650,6 +8670,10 @@ export async function getAdminDashboardDataFs(searchQuery: string): Promise<{
       }
       communitiesFormingBaseline = formingCnt;
       communitiesActiveBaseline = activeCnt;
+      totalCommunities = formingCnt + activeCnt;
+      if (placesCntSnap) placesBaseline = placesCntSnap.data().count;
+      if (oppsCntSnap) publicOpportunitiesBaseline = oppsCntSnap.data().count;
+      if (discCntSnap) discoverableProfilesBaseline = discCntSnap.data().count;
     } catch {
       // Preserve existing community counts if communities list is unavailable
     }
@@ -8666,7 +8690,17 @@ export async function getAdminDashboardDataFs(searchQuery: string): Promise<{
       currentWeekInvitationsAcceptedBaseline: currentWeekAccepted,
       communitiesFormingBaseline,
       communitiesActiveBaseline,
+      placesBaseline,
+      publicOpportunitiesBaseline,
+      discoverableProfilesBaseline,
     });
+  } else {
+    try {
+      const r2CountSnap = await getCountFromServer(collection(db, 'communities'));
+      totalCommunities = r2CountSnap.data().count;
+    } catch {
+      // Keep fallback
+    }
   }
 
   const latencyMs = Math.max(1, Math.round(performance.now() - started));
@@ -10887,6 +10921,7 @@ export async function createFamilyEventFs(
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
+  void recordEngagementMetricFs({ familyEvents: 1 }, { familyEvents: 1 });
   await recordActivityEventFs(
     uid,
     'FAMILY_EVENT_CREATED',
@@ -11403,6 +11438,7 @@ export async function createChildProfileFs(
     handleFirestoreError(error, OperationType.CREATE, `childProfiles/${childId}`);
   }
 
+  void recordEngagementMetricFs({ childProfiles: 1 });
   await syncAllOwnerSharedBranchesFs(uid).catch(() => {});
   await recordActivityEventFs(
     uid,
@@ -11692,6 +11728,7 @@ export async function prepareChildHandoverFs(
     handleFirestoreError(error, OperationType.WRITE, `childProfiles/${childId}`);
   }
 
+  void recordEngagementMetricFs({ childHandovers: 1 });
   await recordActivityEventFs(
     uid,
     'CHILD_HANDOVER_PREPARED',
@@ -12695,6 +12732,7 @@ export async function createBranchWallPostFs(
     handleFirestoreError(error, OperationType.CREATE, docPath);
   }
 
+  void recordEngagementMetricFs({ wallPosts: 1 }, { wallPosts: 1 });
   await recordActivityEventFs(
     uid,
     'BRANCH_WALL_POST_CREATED',
@@ -12971,6 +13009,15 @@ export async function reportBranchWallPostFs(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, ref.path);
   }
+  void recordModerationTicketFs({
+    targetKind: 'wall_post',
+    targetId: postId,
+    scopeCode: `BRANCH-${toNumericId(branchKey) % 100000}`,
+    scopeName: '',
+    reason,
+    reporterNote: clamp(details, 400),
+    reporterUid: uid,
+  });
 }
 
 export async function listBranchWallEventsFs(uid: string, branchKey: string): Promise<FamilyEventRecord[]> {
@@ -17483,6 +17530,7 @@ export async function createCommunityNoticeFs(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, noticeRef.path);
   }
+  void recordEngagementMetricFs({ communityNotices: 1 }, { communityNotices: 1 });
   return { noticeId };
 }
 
@@ -17619,6 +17667,15 @@ export async function reportCommunityNoticeFs(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, reportRef.path);
   }
+  void recordModerationTicketFs({
+    targetKind: 'community_notice',
+    targetId: cleanNid,
+    scopeCode: `COM-${toNumericId(cleanCid) % 100000}`,
+    scopeName: clamp(cleanCid, 120),
+    reason: normalizeNoticeReportReason(reason),
+    reporterNote: clamp(details || '', 400),
+    reporterUid: uid,
+  });
 }
 
 export async function stewardModerateNoticeFs(
@@ -18466,6 +18523,12 @@ export async function isCurrentUserPlaceApproverFs(_uid?: string): Promise<boole
   if (email && PLACE_APPROVER_EMAILS.has(email)) {
     return true;
   }
+  try {
+    const approverSnap = await getDoc(doc(db, 'placeApprovers', user.uid));
+    if (approverSnap.exists()) return true;
+  } catch {
+    // Fall through to platform admin check
+  }
   return isCurrentUserPlatformAdminFs(user);
 }
 
@@ -19174,6 +19237,11 @@ export async function createCommunityResourceFs(
   if (kind === 'opportunity' && status === 'published') {
     await syncPublicOpportunityProjectionFs(uid, cleanCid, createdResource).catch(() => undefined);
   }
+  void recordEngagementMetricFs(
+    status === 'waiting_approval'
+      ? { communityResourcesPending: 1 }
+      : { communityResourcesPublished: 1 },
+  );
   return createdResource;
 }
 
@@ -19732,6 +19800,7 @@ export async function createCommunityPollFs(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, pollRef.path);
   }
+  void recordEngagementMetricFs({ communityPollsOpen: 1, communityPollsTotal: 1 });
 
   return {
     ...payload,
@@ -19824,6 +19893,7 @@ export async function closeCommunityPollFs(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, pollRef.path);
   }
+  void recordEngagementMetricFs({ communityPollsOpen: -1 });
 }
 
 // ============================================================================
@@ -20269,6 +20339,7 @@ export async function submitPlaceFactFs(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, factRef.path);
   }
+  void recordEngagementMetricFs({ placeFactsPending: 1 }, { placeFactsSubmitted: 1 });
   return {
     ...payload,
     createdAt: nowIso,
@@ -20599,6 +20670,7 @@ export async function submitOpportunityEnquiryFs(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, enqRef.path);
   }
+  void recordEngagementMetricFs({ opportunityEnquiries: 1 });
   return {
     ...payload,
     createdAt: nowIso,
@@ -21099,6 +21171,7 @@ export async function sendConnectionRequestFs(
   if (options?.label) {
     await setMyConnectionLabelFs(uid, cleanTarget, options.label).catch(() => undefined);
   }
+  void recordEngagementMetricFs({ connectionRequestsSent: 1 });
 
   return {
     id: requestId,
@@ -21193,6 +21266,7 @@ export async function respondToConnectionRequestFs(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, connRef.path);
   }
+  void recordEngagementMetricFs({ connectionsActive: 1 }, { connectionsActive: 1 });
 
   // Clear any prior silent-ignore marker if recipient later accepted from profile
   await deleteDoc(doc(db, 'users', uid, 'ignoredConnectionRequests', cleanReqId)).catch(() => undefined);
@@ -21223,6 +21297,7 @@ export async function removeConnectionFs(uid: string, pairId: string): Promise<v
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, connRef.path);
   }
+  void recordEngagementMetricFs({ connectionsActive: -1 });
 }
 
 export async function moveSuggestedPersonToFamilyFs(

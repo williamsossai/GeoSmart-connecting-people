@@ -1905,7 +1905,7 @@
     },
     "InternalMetricSummary": {
       "title": "InternalMetricSummary",
-      "description": "Count-only platform and community summary metrics (users, home place coverage, returning users, invitations, communities forming/active, stewards appointed, join requests approved, directory listings, disputes opened/closed). Never stores names, stories, emails, UIDs, or content.",
+      "description": "Count-only platform, family, place, connection, privacy, and community summary metrics. Never stores names, stories, emails, UIDs, or content.",
       "type": "object",
       "properties": {
         "id": {
@@ -1914,42 +1914,50 @@
           "maxLength": 32,
           "pattern": "^global$"
         },
-        "totalUsersCount": {
-          "type": "integer"
-        },
-        "usersWithHomePlaceCount": {
-          "type": "integer"
-        },
-        "returningUsersCount": {
-          "type": "integer"
-        },
-        "invitationsSentCount": {
-          "type": "integer"
-        },
-        "invitationsAcceptedCount": {
-          "type": "integer"
-        },
-        "communitiesFormingCount": {
-          "type": "integer"
-        },
-        "communitiesActiveCount": {
-          "type": "integer"
-        },
-        "stewardsAppointedCount": {
-          "type": "integer"
-        },
-        "joinRequestsApprovedCount": {
-          "type": "integer"
-        },
-        "directoryListingsCount": {
-          "type": "integer"
-        },
-        "disputesOpenedCount": {
-          "type": "integer"
-        },
-        "disputesClosedCount": {
-          "type": "integer"
-        },
+        "totalUsersCount": { "type": "integer" },
+        "usersWithHomePlaceCount": { "type": "integer" },
+        "returningUsersCount": { "type": "integer" },
+        "invitationsSentCount": { "type": "integer" },
+        "invitationsAcceptedCount": { "type": "integer" },
+        "communitiesFormingCount": { "type": "integer" },
+        "communitiesActiveCount": { "type": "integer" },
+        "stewardsAppointedCount": { "type": "integer" },
+        "joinRequestsApprovedCount": { "type": "integer" },
+        "directoryListingsCount": { "type": "integer" },
+        "disputesOpenedCount": { "type": "integer" },
+        "disputesClosedCount": { "type": "integer" },
+        "accountDeletionsCount": { "type": "integer" },
+        "dataExportsCount": { "type": "integer" },
+        "consentRevocationsCount": { "type": "integer" },
+        "placesCount": { "type": "integer" },
+        "placeFactsApprovedCount": { "type": "integer" },
+        "placeFactsPendingCount": { "type": "integer" },
+        "placeFactsDisputedCount": { "type": "integer" },
+        "communityResourcesPublishedCount": { "type": "integer" },
+        "communityResourcesPendingCount": { "type": "integer" },
+        "publicOpportunitiesCount": { "type": "integer" },
+        "opportunityEnquiriesCount": { "type": "integer" },
+        "pendingJoinRequestsCount": { "type": "integer" },
+        "communityNoticesCount": { "type": "integer" },
+        "communityPollsOpenCount": { "type": "integer" },
+        "communityPollsTotalCount": { "type": "integer" },
+        "heritageLinksCount": { "type": "integer" },
+        "communityInvitesCount": { "type": "integer" },
+        "verificationsSelfReportedCount": { "type": "integer" },
+        "verificationsCommunityConfirmedCount": { "type": "integer" },
+        "verificationsVerifiedCount": { "type": "integer" },
+        "storiesCount": { "type": "integer" },
+        "sharedStoriesCount": { "type": "integer" },
+        "wallPostsCount": { "type": "integer" },
+        "familyEventsCount": { "type": "integer" },
+        "familyGroupsCount": { "type": "integer" },
+        "childProfilesCount": { "type": "integer" },
+        "childHandoversCount": { "type": "integer" },
+        "branchPermissionsCount": { "type": "integer" },
+        "discoverableProfilesCount": { "type": "integer" },
+        "connectionRequestsSentCount": { "type": "integer" },
+        "connectionsActiveCount": { "type": "integer" },
+        "conversationsCount": { "type": "integer" },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -1967,7 +1975,7 @@
     },
     "InternalWeeklyMetrics": {
       "title": "InternalWeeklyMetrics",
-      "description": "Count-only ISO weekly aggregate metrics across family and community actions. Contains zero personal content, community names, or user identifiers.",
+      "description": "Count-only ISO weekly aggregate metrics across family, place, connection, privacy, and community actions. Contains zero personal content, community names, or user identifiers.",
       "type": "object",
       "properties": {
         "id": {
@@ -1994,33 +2002,24 @@
           "maxLength": 10,
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
-        "activeFamiliesCount": {
-          "type": "integer"
-        },
-        "returningUsersCount": {
-          "type": "integer"
-        },
-        "invitationsSentCount": {
-          "type": "integer"
-        },
-        "invitationsAcceptedCount": {
-          "type": "integer"
-        },
-        "stewardsAppointedCount": {
-          "type": "integer"
-        },
-        "joinRequestsApprovedCount": {
-          "type": "integer"
-        },
-        "directoryListingsCount": {
-          "type": "integer"
-        },
-        "disputesOpenedCount": {
-          "type": "integer"
-        },
-        "disputesClosedCount": {
-          "type": "integer"
-        },
+        "activeFamiliesCount": { "type": "integer" },
+        "returningUsersCount": { "type": "integer" },
+        "invitationsSentCount": { "type": "integer" },
+        "invitationsAcceptedCount": { "type": "integer" },
+        "stewardsAppointedCount": { "type": "integer" },
+        "joinRequestsApprovedCount": { "type": "integer" },
+        "directoryListingsCount": { "type": "integer" },
+        "disputesOpenedCount": { "type": "integer" },
+        "disputesClosedCount": { "type": "integer" },
+        "storiesCount": { "type": "integer" },
+        "wallPostsCount": { "type": "integer" },
+        "familyEventsCount": { "type": "integer" },
+        "connectionsActiveCount": { "type": "integer" },
+        "conversationsCount": { "type": "integer" },
+        "placeFactsSubmittedCount": { "type": "integer" },
+        "communityNoticesCount": { "type": "integer" },
+        "dataExportsCount": { "type": "integer" },
+        "accountDeletionsCount": { "type": "integer" },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -2037,6 +2036,85 @@
         "invitationsAcceptedCount",
         "updatedAt"
       ]
+    },
+    "SystemErrorLog": {
+      "title": "SystemErrorLog",
+      "description": "PII-free system error telemetry record (code, operation type, module, timestamp only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "operationType": {
+          "type": "string",
+          "enum": ["get", "list", "create", "update", "delete", "write", "runtime"],
+          "maxLength": 16
+        },
+        "module": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "operationType", "module", "createdAt"]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "Privacy-safe moderation ticket created when a user reports a family wall post or community notice.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetKind": { "type": "string", "enum": ["wall_post", "community_notice"], "maxLength": 24 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scopeCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "scopeName": { "type": "string", "maxLength": 120 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reporterNote": { "type": "string", "maxLength": 400 },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["open", "reviewed", "dismissed", "actioned"], "maxLength": 16 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "resolutionNote": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "targetKind",
+        "targetId",
+        "scopeCode",
+        "scopeName",
+        "reason",
+        "reporterNote",
+        "reporterUid",
+        "status",
+        "reviewedByUid",
+        "resolutionNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlaceApproverRole": {
+      "title": "PlaceApproverRole",
+      "description": "Firestore-managed place approver assignment manageable by the bootstrap platform administrator.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "appointedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "appointedByUid", "reason", "createdAt"]
+    },
+    "PlatformConfigDefaults": {
+      "title": "PlatformConfigDefaults",
+      "description": "Platform-wide policy defaults enforcing Privacy Rule 15 (activation threshold >= minimum group size >= 5).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^defaults$" },
+        "defaultMinGroupSize": { "type": "integer" },
+        "defaultActivationThreshold": { "type": "integer" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "defaultMinGroupSize", "defaultActivationThreshold", "updatedByUid", "updatedAt"]
     },
     "TraitCatalogItem": {
       "title": "TraitCatalogItem",
@@ -3556,7 +3634,23 @@
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRole" },
-      "description": "Trusted administrator directory (read-only to clients)."
+      "description": "Trusted platform administrator directory manageable by the bootstrap administrator."
+    },
+    "/placeApprovers/{uid}": {
+      "schema": { "$ref": "#/entities/PlaceApproverRole" },
+      "description": "Firestore-managed place approver directory manageable by the bootstrap administrator."
+    },
+    "/platformConfig/{docId}": {
+      "schema": { "$ref": "#/entities/PlatformConfigDefaults" },
+      "description": "Platform-wide policy defaults (defaultMinGroupSize >= 5, defaultActivationThreshold >= defaultMinGroupSize)."
+    },
+    "/systemErrors/{errorId}": {
+      "schema": { "$ref": "#/entities/SystemErrorLog" },
+      "description": "PII-free system error telemetry records readable strictly by platform administrators."
+    },
+    "/moderationReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ModerationReport" },
+      "description": "Privacy-safe moderation tickets created when a user reports a family wall post or community notice."
     },
     "/adminLogs/{logId}": {
       "schema": { "$ref": "#/entities/AdminAccessLog" },

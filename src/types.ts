@@ -563,7 +563,11 @@ export interface AdminHealthStatus {
   dbLatencyMs: number;
   authService: 'healthy' | 'degraded';
   serverUptimeSeconds: number;
+  sessionDurationSeconds?: number;
   recentErrorCount: number | null;
+  recentErrorCount24h?: number;
+  recentErrorCount7d?: number;
+  authCheckStatus?: 'verified' | 'unverified' | 'error';
   timestamp: string;
 }
 
@@ -647,6 +651,43 @@ export interface InternalMetricSummaryRecord {
   directoryListingsCount: number;
   disputesOpenedCount: number;
   disputesClosedCount: number;
+  // Privacy & lifecycle
+  accountDeletionsCount: number;
+  dataExportsCount: number;
+  consentRevocationsCount: number;
+  // Places & opportunities
+  placesCount: number;
+  placeFactsApprovedCount: number;
+  placeFactsPendingCount: number;
+  placeFactsDisputedCount: number;
+  communityResourcesPublishedCount: number;
+  communityResourcesPendingCount: number;
+  publicOpportunitiesCount: number;
+  opportunityEnquiriesCount: number;
+  // Community engagement
+  pendingJoinRequestsCount: number;
+  communityNoticesCount: number;
+  communityPollsOpenCount: number;
+  communityPollsTotalCount: number;
+  heritageLinksCount: number;
+  communityInvitesCount: number;
+  verificationsSelfReportedCount: number;
+  verificationsCommunityConfirmedCount: number;
+  verificationsVerifiedCount: number;
+  // Family engagement (counts only)
+  storiesCount: number;
+  sharedStoriesCount: number;
+  wallPostsCount: number;
+  familyEventsCount: number;
+  familyGroupsCount: number;
+  childProfilesCount: number;
+  childHandoversCount: number;
+  branchPermissionsCount: number;
+  // Connections & messaging (counts only)
+  discoverableProfilesCount: number;
+  connectionRequestsSentCount: number;
+  connectionsActiveCount: number;
+  conversationsCount: number;
   updatedAt: string;
 }
 
@@ -665,6 +706,15 @@ export interface InternalWeeklyMetricRecord {
   directoryListingsCount: number;
   disputesOpenedCount: number;
   disputesClosedCount: number;
+  storiesCount: number;
+  wallPostsCount: number;
+  familyEventsCount: number;
+  connectionsActiveCount: number;
+  conversationsCount: number;
+  placeFactsSubmittedCount: number;
+  communityNoticesCount: number;
+  dataExportsCount: number;
+  accountDeletionsCount: number;
   updatedAt: string;
 }
 
@@ -673,6 +723,139 @@ export interface InternalMetricsOverview {
   currentWeek: InternalWeeklyMetricRecord;
   weeklyHistory: InternalWeeklyMetricRecord[];
   homePlaceSharePercent: number;
+}
+
+export interface SystemErrorRecord {
+  id: string;
+  code: string;
+  operationType: 'get' | 'list' | 'create' | 'update' | 'delete' | 'write' | 'runtime';
+  module: string;
+  createdAt: string;
+}
+
+export type ModerationReportTargetKind = 'wall_post' | 'community_notice';
+export type ModerationReportStatus = 'open' | 'reviewed' | 'dismissed' | 'actioned';
+
+export interface ModerationReportRecord {
+  id: string;
+  targetKind: ModerationReportTargetKind;
+  targetId: string;
+  scopeCode: string;
+  scopeName: string;
+  reason: string;
+  reporterNote: string;
+  reporterUid: string;
+  status: ModerationReportStatus;
+  reviewedByUid: string;
+  resolutionNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminPendingPlaceFactItem {
+  id: string;
+  placeId: string;
+  placeName: string;
+  placeCountry: string;
+  category: string;
+  title: string;
+  body: string;
+  sourceLabel: string;
+  trustLevel: string;
+  status: 'pending' | 'disputed' | 'approved' | 'rejected';
+  submittedByName: string;
+  createdAt: string;
+}
+
+export interface AdminPendingResourceItem {
+  id: string;
+  communityId: string;
+  communityName: string;
+  kind: string;
+  title: string;
+  summary: string;
+  status: string;
+  sensitiveKind: string;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface AdminPendingOpportunityItem {
+  id: string;
+  communityId: string;
+  communityName: string;
+  title: string;
+  summary: string;
+  askType: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface AdminActiveCommunityDisputeSummary {
+  id: string;
+  communityId: string;
+  communityName: string;
+  targetKind: string;
+  targetLabel: string;
+  reason: string;
+  status: string;
+  alternativeAccountsCount: number;
+  decisionSummary: string;
+  createdAt: string;
+}
+
+export interface AdminActiveCommunityVerificationSummary {
+  communityId: string;
+  communityName: string;
+  communityKind: string;
+  selfReportedCount: number;
+  communityConfirmedCount: number;
+  verifiedCount: number;
+  totalVerifications: number;
+  openDisputesCount: number;
+  closedDisputesCount: number;
+  recentStewardActions: Array<{
+    id: string;
+    actionType: string;
+    targetLabel: string;
+    status: string;
+    reason: string;
+    createdAt: string;
+  }>;
+}
+
+export interface AdminRoleRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  isBootstrap: boolean;
+  createdAt: string;
+}
+
+export interface PlaceApproverRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  appointedByUid: string;
+  reason: string;
+  isFallbackDefault: boolean;
+  createdAt: string;
+}
+
+export interface PlatformConfigDefaultsRecord {
+  id: 'defaults';
+  defaultMinGroupSize: number;
+  defaultActivationThreshold: number;
+  updatedByUid: string;
+  updatedAt: string;
+}
+
+export interface PaginatedAdminLogsResult {
+  logs: AdminAccessLogEntry[];
+  hasMore: boolean;
+  lastTimestampMs: number | null;
+  lastDocId: string | null;
+  totalCount: number;
 }
 
 export type AdminCommunitySkewLevel =
@@ -1853,4 +2036,12 @@ export type OpenChatTarget =
       convId: string;
     };
 
-
+export type WorkspaceTab =
+  | 'overview'
+  | 'profile'
+  | 'heritage_map'
+  | 'directory'
+  | 'notices'
+  | 'disputes'
+  | 'rules'
+  | 'steward_tools';

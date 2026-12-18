@@ -21,9 +21,12 @@ service cloud.firestore {
       return authed() && myUid() == uid;
     }
 
+    function isMyEmail(e) {
+      return request.auth.token.email is string && e is string && e != '' && e.lower() == request.auth.token.email.lower();
+    }
+
     function isBootEmail() {
-      return request.auth.token.email is string
-        && request.auth.token.email.lower() == 'alphaonesolutionsltd@gmail.com';
+      return isMyEmail('alphaonesolutionsltd@gmail.com');
     }
 
     function hasAdminClaim() {
@@ -39,13 +42,16 @@ service cloud.firestore {
     }
 
     function isPlaceApprover() {
-      return exists(admPath(myUid()))
-        || (request.auth.token.email is string && request.auth.token.email.lower() in ['alphaonesolutionsltd@gmail.com', 'samsonossai4life@gmail.com']);
+      return hasAdminClaim()
+        || exists(p1('placeApprovers', myUid()))
+        || isMyEmail('samsonossai4life@gmail.com');
     }
 
     function nw() { return request.resource.data; }
     function old() { return resource.data; }
     function diffOnly(ks) { return nw().diff(old()).affectedKeys().hasOnly(ks); }
+    function uNow() { return nw().updatedAt == now(); }
+    function cNow() { return nw().createdAt == now(); }
     function p1(c, a) { return /databases/$(database)/documents/$(c)/$(a); }
     function p2(c, a, d, b) { return /databases/$(database)/documents/$(c)/$(a)/$(d)/$(b); }
     function gd(p) { return get(p).data; }
@@ -423,7 +429,7 @@ service cloud.firestore {
         && incomingInvEmailOk(data)
         && r2Str(data.get('branchId', 'x'), 1, 48)
         && isValidBranchScope(data.get('branchScope', 'all'))
-        && isMetricInt(data.get('branchRootPersonId', 0))
+        && nnInt(data.get('branchRootPersonId', 0))
         && isValidPermissionLevel(data.get('permissionLevel', 'view'))
         && data.inviteCodeHash is string && data.inviteCodeHash.matches('^[a-f0-9]{64}$')
         && isValidRelationshipType(data.relationshipType)
@@ -487,9 +493,9 @@ service cloud.firestore {
         && data.sourceMemberId is string
         && nnInt(data.sourceMemberNumericId)
         && data.linkedUid is string
-        && isMetricInt(data.get('anchorPersonNumericId', 0))
+        && nnInt(data.get('anchorPersonNumericId', 0))
         && isValidRelationshipType(data.get('anchorRelationshipType', 'other'))
-        && isMetricInt(data.get('coAnchorPersonNumericId', 0))
+        && nnInt(data.get('coAnchorPersonNumericId', 0))
         && data.createdByName is string;
     }
 
@@ -764,126 +770,195 @@ service cloud.firestore {
         && data.result in ['SUCCESS', 'DENIED', 'ERROR'];
     }
 
-    function isMetricInt(v) {
-      return nnInt(v);
+    function isValidAdminRoleDoc(data, uid) {
+      return ks(data, 3) && data.uid == uid && isValidEmail(data.email) && data.createdAt == now();
     }
 
-    function isOptMetric(m, k) {
-      let v = m.get(k, 0);
-      return nnInt(v);
+    function isValidPlaceApproverDoc(data, uid) {
+      return ks(data, 6)
+        && data.uid == uid
+        && isValidEmail(data.email)
+        && r2S(data.displayName, 120)
+        && data.appointedByUid == myUid()
+        && r2Str(data.reason, 1, 240)
+        && data.createdAt == now();
     }
 
-    function isValidInternalMetricSummary(data, summaryId) {
-      return summaryId == 'global'
-        && data.keys().hasOnly([
-          'id', 'totalUsersCount', 'usersWithHomePlaceCount',
-          'returningUsersCount', 'invitationsSentCount',
-          'invitationsAcceptedCount', 'communitiesFormingCount',
-          'communitiesActiveCount', 'stewardsAppointedCount',
-          'joinRequestsApprovedCount', 'directoryListingsCount',
-          'disputesOpenedCount', 'disputesClosedCount', 'updatedAt'
-        ])
-        && data.id == 'global'
-        && isMetricInt(data.totalUsersCount)
-        && isMetricInt(data.usersWithHomePlaceCount)
-        && isMetricInt(data.returningUsersCount)
-        && isMetricInt(data.invitationsSentCount)
-        && isMetricInt(data.invitationsAcceptedCount)
-        && isOptMetric(data, 'communitiesFormingCount')
-        && isOptMetric(data, 'communitiesActiveCount')
-        && isOptMetric(data, 'stewardsAppointedCount')
-        && isOptMetric(data, 'joinRequestsApprovedCount')
-        && isOptMetric(data, 'directoryListingsCount')
-        && isOptMetric(data, 'disputesOpenedCount')
-        && isOptMetric(data, 'disputesClosedCount');
+    function isValidPlatformConfig(data, docId) {
+      return docId == 'defaults'
+        && ks(data, 5)
+        && data.id == 'defaults'
+        && data.defaultMinGroupSize is int
+        && data.defaultMinGroupSize >= 5
+        && data.defaultMinGroupSize <= 100
+        && data.defaultActivationThreshold is int
+        && data.defaultActivationThreshold >= data.defaultMinGroupSize
+        && data.defaultActivationThreshold <= 500
+        && data.updatedByUid == myUid()
+        && data.updatedAt == now();
     }
 
-    function isValidInternalWeeklyMetrics(data, weekId) {
-      return weekId.matches('^week_[0-9]{4}_W[0-9]{2}$')
-        && data.keys().hasOnly([
-          'id', 'weekKey', 'weekStartIso', 'weekEndIso',
-          'activeFamiliesCount', 'returningUsersCount',
-          'invitationsSentCount', 'invitationsAcceptedCount',
-          'stewardsAppointedCount', 'joinRequestsApprovedCount',
-          'directoryListingsCount', 'disputesOpenedCount',
-          'disputesClosedCount', 'updatedAt'
-        ])
-        && data.id == weekId
-        && data.weekKey is string && data.weekKey.matches('^[0-9]{4}-W[0-9]{2}$')
-        && isValidIsoDateRequired(data.weekStartIso)
-        && isValidIsoDateRequired(data.weekEndIso)
-        && isMetricInt(data.activeFamiliesCount)
-        && isMetricInt(data.returningUsersCount)
-        && isMetricInt(data.invitationsSentCount)
-        && isMetricInt(data.invitationsAcceptedCount)
-        && isOptMetric(data, 'stewardsAppointedCount')
-        && isOptMetric(data, 'joinRequestsApprovedCount')
-        && isOptMetric(data, 'directoryListingsCount')
-        && isOptMetric(data, 'disputesOpenedCount')
-        && isOptMetric(data, 'disputesClosedCount');
+    function isValidSystemError(data, errorId) {
+      return ks(data, 5)
+        && data.id == errorId
+        && r2Str(data.code, 1, 64)
+        && data.operationType in ['get', 'list', 'create', 'update', 'delete', 'write', 'runtime']
+        && r2Str(data.module, 1, 80)
+        && data.createdAt == now();
     }
 
-    function isDelta01(inc, ext, k) {
-      return (inc.get(k, 0) - ext.get(k, 0)) in [0, 1];
+    function isValidModerationReport(data, reportId) {
+      return ks(data, 13)
+        && data.id == reportId
+        && data.targetKind in ['wall_post', 'community_notice']
+        && r2Str(data.targetId, 1, 128)
+        && r2Str(data.scopeCode, 1, 64)
+        && r2S(data.scopeName, 120)
+        && r2Str(data.reason, 1, 120)
+        && r2S(data.reporterNote, 400)
+        && data.reporterUid == myUid()
+        && data.status == 'open'
+        && data.reviewedByUid == ''
+        && data.resolutionNote == ''
+        && data.createdAt == now()
+        && data.updatedAt == now();
     }
 
-    function isDelta11(inc, ext, k) {
-      return (inc.get(k, 0) - ext.get(k, 0)) in [-1, 0, 1];
+    function okM(k) {
+      let v = nw().get(k, 0);
+      return v is int && v >= 0 && (v - old().get(k, 0)) in [-1, 0, 1];
     }
 
-    function isMetricSumUpdOk(inc, _ext) {
-      let ext = _ext;
-      return isDelta11(inc, ext, 'totalUsersCount')
-        && isDelta11(inc, ext, 'usersWithHomePlaceCount')
-        && isDelta01(inc, ext, 'returningUsersCount')
-        && isDelta01(inc, ext, 'invitationsSentCount')
-        && isDelta01(inc, ext, 'invitationsAcceptedCount')
-        && isDelta11(inc, ext, 'communitiesFormingCount')
-        && isDelta11(inc, ext, 'communitiesActiveCount')
-        && isDelta01(inc, ext, 'stewardsAppointedCount')
-        && isDelta01(inc, ext, 'joinRequestsApprovedCount')
-        && isDelta11(inc, ext, 'directoryListingsCount')
-        && isDelta01(inc, ext, 'disputesOpenedCount')
-        && isDelta01(inc, ext, 'disputesClosedCount');
+    function okM01(k) {
+      let v = nw().get(k, 0);
+      return v is int && v >= 0 && (v - old().get(k, 0)) in [0, 1];
     }
 
-    function isWeeklyUpdDeltasOk(inc, _ext) {
-      let ext = _ext;
-      return isDelta01(inc, ext, 'activeFamiliesCount')
-        && isDelta01(inc, ext, 'returningUsersCount')
-        && isDelta01(inc, ext, 'invitationsSentCount')
-        && isDelta01(inc, ext, 'invitationsAcceptedCount')
-        && isDelta01(inc, ext, 'stewardsAppointedCount')
-        && isDelta01(inc, ext, 'joinRequestsApprovedCount')
-        && isDelta01(inc, ext, 'directoryListingsCount')
-        && isDelta01(inc, ext, 'disputesOpenedCount')
-        && isDelta01(inc, ext, 'disputesClosedCount');
+    function okSumCore() {
+      return okM('totalUsersCount') && okM('usersWithHomePlaceCount')
+        && okM01('returningUsersCount') && okM01('invitationsSentCount')
+        && okM01('invitationsAcceptedCount') && okM('communitiesFormingCount')
+        && okM('communitiesActiveCount') && okM01('stewardsAppointedCount')
+        && okM01('joinRequestsApprovedCount') && okM('directoryListingsCount')
+        && okM01('disputesOpenedCount') && okM01('disputesClosedCount')
+        && okM01('accountDeletionsCount') && okM01('dataExportsCount')
+        && okM01('consentRevocationsCount') && okM('placesCount')
+        && okM('placeFactsApprovedCount') && okM('placeFactsPendingCount')
+        && okM('placeFactsDisputedCount') && okM('communityResourcesPublishedCount')
+        && okM('communityResourcesPendingCount') && okM('publicOpportunitiesCount')
+        && okM01('opportunityEnquiriesCount');
     }
 
-    function canWriteMetricSummary(summaryId) {
+    function okSumEngage() {
+      return okM('pendingJoinRequestsCount') && okM01('communityNoticesCount')
+        && okM('communityPollsOpenCount') && okM01('communityPollsTotalCount')
+        && okM('heritageLinksCount') && okM01('communityInvitesCount')
+        && okM('verificationsSelfReportedCount') && okM('verificationsCommunityConfirmedCount')
+        && okM('verificationsVerifiedCount') && okM('storiesCount')
+        && okM('sharedStoriesCount') && okM('wallPostsCount')
+        && okM('familyEventsCount') && okM('familyGroupsCount')
+        && okM('childProfilesCount') && okM01('childHandoversCount')
+        && okM('branchPermissionsCount') && okM('discoverableProfilesCount')
+        && okM01('connectionRequestsSentCount') && okM('connectionsActiveCount')
+        && okM01('conversationsCount');
+    }
+
+    function okWeeklyCounts() {
+      return okM01('activeFamiliesCount') && okM01('returningUsersCount')
+        && okM01('invitationsSentCount') && okM01('invitationsAcceptedCount')
+        && okM01('stewardsAppointedCount') && okM01('joinRequestsApprovedCount')
+        && okM01('directoryListingsCount') && okM01('disputesOpenedCount')
+        && okM01('disputesClosedCount') && okM01('storiesCount')
+        && okM01('wallPostsCount') && okM01('familyEventsCount')
+        && okM01('connectionsActiveCount') && okM01('conversationsCount')
+        && okM01('placeFactsSubmittedCount') && okM01('communityNoticesCount')
+        && okM01('dataExportsCount') && okM01('accountDeletionsCount');
+    }
+
+    function sumKeysOk(inc) {
+      return inc.keys().hasOnly([
+        'id', 'totalUsersCount', 'usersWithHomePlaceCount',
+        'returningUsersCount', 'invitationsSentCount',
+        'invitationsAcceptedCount', 'communitiesFormingCount',
+        'communitiesActiveCount', 'stewardsAppointedCount',
+        'joinRequestsApprovedCount', 'directoryListingsCount',
+        'disputesOpenedCount', 'disputesClosedCount',
+        'accountDeletionsCount', 'dataExportsCount', 'consentRevocationsCount',
+        'placesCount', 'placeFactsApprovedCount', 'placeFactsPendingCount',
+        'placeFactsDisputedCount', 'communityResourcesPublishedCount',
+        'communityResourcesPendingCount', 'publicOpportunitiesCount',
+        'opportunityEnquiriesCount', 'pendingJoinRequestsCount',
+        'communityNoticesCount', 'communityPollsOpenCount',
+        'communityPollsTotalCount', 'heritageLinksCount',
+        'communityInvitesCount', 'verificationsSelfReportedCount',
+        'verificationsCommunityConfirmedCount', 'verificationsVerifiedCount',
+        'storiesCount', 'sharedStoriesCount', 'wallPostsCount',
+        'familyEventsCount', 'familyGroupsCount', 'childProfilesCount',
+        'childHandoversCount', 'branchPermissionsCount',
+        'discoverableProfilesCount', 'connectionRequestsSentCount',
+        'connectionsActiveCount', 'conversationsCount', 'updatedAt'
+      ]);
+    }
+
+    function weekKeysOk(inc) {
+      return inc.keys().hasOnly([
+        'id', 'weekKey', 'weekStartIso', 'weekEndIso',
+        'activeFamiliesCount', 'returningUsersCount',
+        'invitationsSentCount', 'invitationsAcceptedCount',
+        'stewardsAppointedCount', 'joinRequestsApprovedCount',
+        'directoryListingsCount', 'disputesOpenedCount',
+        'disputesClosedCount', 'storiesCount', 'wallPostsCount',
+        'familyEventsCount', 'connectionsActiveCount', 'conversationsCount',
+        'placeFactsSubmittedCount', 'communityNoticesCount',
+        'dataExportsCount', 'accountDeletionsCount', 'updatedAt'
+      ]);
+    }
+
+    function canCreateMetricSummary(summaryId) {
       let inc = nw();
       return authed()
-        && isValidInternalMetricSummary(inc, summaryId)
-        && inc.updatedAt == now()
-        && (resource == null || inc.id == old().id)
-        && (hasAdminClaim() || isMetricSumUpdOk(inc, resource == null ? {} : old()));
+        && summaryId == 'global'
+        && inc.id == 'global'
+        && uNow()
+        && sumKeysOk(inc)
+        && (hasAdminClaim() || inc.values().hasOnly(['global', now(), 0, 1]));
     }
 
-    function canWriteWeeklyMetrics(weekId) {
+    function canUpdateMetricSummary(summaryId) {
       let inc = nw();
       return authed()
-        && isValidInternalWeeklyMetrics(inc, weekId)
-        && inc.updatedAt == now()
-        && (
-          resource == null
-          || (
-            inc.id == old().id
-            && inc.weekKey == old().weekKey
-            && inc.weekStartIso == old().weekStartIso
-            && inc.weekEndIso == old().weekEndIso
-          )
-        )
-        && (hasAdminClaim() || isWeeklyUpdDeltasOk(inc, resource == null ? {} : old()));
+        && summaryId == 'global'
+        && inc.id == 'global'
+        && uNow()
+        && sumKeysOk(inc)
+        && (hasAdminClaim() || (okSumCore() && okSumEngage()));
+    }
+
+    function canCreateWeeklyMetrics(weekId) {
+      let inc = nw();
+      return authed()
+        && weekId.matches('^week_[0-9]{4}_W[0-9]{2}$')
+        && inc.id == weekId
+        && inc.weekKey is string && inc.weekKey.matches('^[0-9]{4}-W[0-9]{2}$')
+        && isValidIsoDateRequired(inc.weekStartIso)
+        && isValidIsoDateRequired(inc.weekEndIso)
+        && uNow()
+        && weekKeysOk(inc)
+        && (hasAdminClaim() || inc.values().hasOnly([weekId, inc.weekKey, inc.weekStartIso, inc.weekEndIso, now(), 0, 1]));
+    }
+
+    function canUpdateWeeklyMetrics(weekId) {
+      let inc = nw();
+      let ext = old();
+      return authed()
+        && weekId.matches('^week_[0-9]{4}_W[0-9]{2}$')
+        && inc.id == weekId
+        && inc.weekKey == ext.weekKey
+        && inc.weekStartIso == ext.weekStartIso
+        && inc.weekEndIso == ext.weekEndIso
+        && uNow()
+        && weekKeysOk(inc)
+        && (hasAdminClaim() || okWeeklyCounts());
     }
 
     function isValidTraitCatalogItem(data, traitId) {
@@ -1179,6 +1254,7 @@ service cloud.firestore {
         );
     }
 
+    function r2AdmAct(cid) { return hasAdminClaim() && r2IsCommActive(cid); }
     function r2IsCommActive(cid) {
       return gd(r2Comm(cid)).status == 'active';
     }
@@ -1455,11 +1531,11 @@ service cloud.firestore {
       let isP = d.entryKind == 'person';
       let isNew = resource == null;
       let isStew = r2IsStewardOnly(cid, me);
-      return authed() && d.updatedAt == now() && r2ValidDir(d, cid, eid)
+      return authed() && uNow() && r2ValidDir(d, cid, eid)
         && ((!isNew && isP && d.listed == false) || (r2IsConfirmed(cid, me) && ((isNew && isP && d.listed == false) || r2IsCommActive(cid))))
         && (
           isNew
-            ? (isValidId(eid) && d.createdAt == now() && d.ownerUid == me && (
+            ? (isValidId(eid) && cNow() && d.ownerUid == me && (
                 (isP && eid == me && d.listed == false && d.verificationId == '' && d.verificationTier == 'self-reported')
                 || (!isP && isStew && r2OrgTierOk(d))
               ))
@@ -1509,7 +1585,7 @@ service cloud.firestore {
         && d.communityId == cid && d.authorUid == myUid()
         && r2Str(d.authorName, 1, 120) && d.authorMemberType == mem.memberType
         && authFields
-        && d.reportCount == 0 && d.createdAt == now();
+        && d.reportCount == 0 && cNow();
     }
 
     function r2NoticeRepCreateOk(d, cid, nid, uid) {
@@ -1523,7 +1599,7 @@ service cloud.firestore {
         && posInt(d.numericId) && d.communityId == cid && d.noticeId == nid
         && r2S(d.reporterName, 120) && d.reporterMemberType == md.memberType
         && d.reason in ['inappropriate', 'harassment', 'privacy_concern', 'inaccurate', 'spam']
-        && r2S(d.details, 600) && d.status == 'open' && d.createdAt == now()
+        && r2S(d.details, 600) && d.status == 'open' && cNow()
         && exists(np) && nd.status == 'published' && nd.moderationState != 'removed'
         && ga(np).reportCount == nd.get('reportCount', 0) + 1;
     }
@@ -1659,16 +1735,49 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------
-    // Trusted Admins & Audit Logs
+    // Trusted Admins, Place Approvers, Platform Config,
+    // System Errors, Moderation Reports & Audit Logs
     // ---------------------------------------------------------
     match /admins/{uid} {
       allow get: if authed() && (myUid() == uid || hasAdminClaim());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isBootstrapAdmin() && isValidAdminRoleDoc(nw(), uid) && exists(uPath(uid));
+      allow delete: if isBootstrapAdmin() && uid != myUid();
+    }
+
+    match /placeApprovers/{uid} {
+      allow get: if authed() && (myUid() == uid || hasAdminClaim());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isBootstrapAdmin() && isValidPlaceApproverDoc(nw(), uid) && exists(uPath(uid));
+      allow delete: if isBootstrapAdmin();
+    }
+
+    match /platformConfig/{docId} {
+      allow get: if authed() && docId == 'defaults';
+      allow create, update: if isAdmin() && isValidPlatformConfig(nw(), docId);
+    }
+
+    match /systemErrors/{errorId} {
+      allow read, delete: if isAdmin();
+      allow create: if authed() && isValidId(errorId) && isValidSystemError(nw(), errorId);
+    }
+
+    match /moderationReports/{reportId} {
+      allow get: if authed() && (hasAdminClaim() || (resource != null && old().reporterUid == myUid()));
+      allow list: if isAdmin();
+      allow create: if authed() && isValidId(reportId) && isValidModerationReport(nw(), reportId);
+      allow update: if isAdmin()
+        && diffOnly(['status', 'reviewedByUid', 'resolutionNote', 'updatedAt'])
+        && nw().status in ['open', 'reviewed', 'dismissed', 'actioned']
+        && nw().reviewedByUid == myUid()
+        && r2S(nw().resolutionNote, 400)
+        && uNow();
     }
 
     match /adminLogs/{logId} {
-      allow get: if isAdmin();
-      allow list: if isBootstrapAdmin();
-      allow create: if isAdmin()
+      allow read: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
         && isValidAdminAccessLog(nw(), logId)
         && nw().timestamp == now();
     }
@@ -1679,13 +1788,15 @@ service cloud.firestore {
     match /internalMetricSummary/{summaryId} {
       allow get: if summaryId == 'global' && isAdmin();
       allow list: if isBootstrapAdmin();
-      allow create, update: if canWriteMetricSummary(summaryId);
+      allow create: if canCreateMetricSummary(summaryId);
+      allow update: if canUpdateMetricSummary(summaryId);
     }
 
     match /internalWeeklyMetrics/{weekId} {
       allow get: if isAdmin();
       allow list: if isBootstrapAdmin();
-      allow create, update: if canWriteWeeklyMetrics(weekId);
+      allow create: if canCreateWeeklyMetrics(weekId);
+      allow update: if canUpdateWeeklyMetrics(weekId);
     }
 
     // ---------------------------------------------------------
@@ -1696,7 +1807,7 @@ service cloud.firestore {
       return d.status == 'active'
         && request.auth.token.email is string
         && d.email == request.auth.token.email.lower()
-        && d.createdAt == now()
+        && cNow()
         && d.activityReadAt == now();
     }
 
@@ -1725,16 +1836,16 @@ service cloud.firestore {
               (ex.get('role', '') in ['user', 'admin'] && d.role == ex.role)
               || (!(ex.get('role', '') in ['user', 'admin']) && d.role == 'user')
             )
-            && d.diff(ex).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && diffOnly(['status', 'updatedAt'])
           )
           || (
             isBoot
             && uid != myUid()
-            && ex.get('role', '') == 'admin'
-            && d.role == 'user'
+            && d.role in ['user', 'admin']
+            && (d.role == 'user' || existsAfter(admPath(uid)))
             && ('status' in ex)
             && d.status == ex.status
-            && d.diff(ex).affectedKeys().hasOnly(['role', 'updatedAt'])
+            && diffOnly(['role', 'updatedAt'])
           )
         );
     }
@@ -1742,7 +1853,7 @@ service cloud.firestore {
     function canWriteUserAccount(uid) {
       let d = nw();
       let isBoot = isBootEmail();
-      return authed() && d.updatedAt == now() && (
+      return authed() && uNow() && (
         (resource != null && canAdminUpdateUserAccount(uid, isBoot))
         || (myUid() == uid && isValidUserAccount(d, uid)
           && (d.role == 'user' || (d.role == 'admin' && (isBoot || exists(admPath(myUid())))))
@@ -1752,13 +1863,13 @@ service cloud.firestore {
 
     function canWriteUserPlace(uid, placeId) {
       let d = nw();
-      return isOwner(uid) && d.updatedAt == now()
+      return isOwner(uid) && uNow()
         && isSid(d.name) && isSid(d.country)
         && d.connectionType in ['residence', 'origin', 'family_ancestral', 'birthplace', 'birth', 'childhood', 'study', 'work', 'frequent_visit', 'other']
         && d.isCurrent is bool && isValidVisibility(d.visibility) && (
         resource == null
-          ? (isValidId(placeId) && isValidPlaceConnection(d, uid, placeId) && d.createdAt == now() && exists(uPath(uid)))
-          : d.diff(old()).affectedKeys().hasOnly([
+          ? (isValidId(placeId) && isValidPlaceConnection(d, uid, placeId) && cNow() && exists(uPath(uid)))
+          : diffOnly([
               'name', 'country', 'stateRegion', 'districtLga', 'townCity',
               'villageLocality', 'placeType', 'connectionType', 'humanLabel',
               'isCurrent', 'notes', 'visibility', 'updatedAt'
@@ -1768,13 +1879,13 @@ service cloud.firestore {
 
     function canWriteUserCommunity(uid, communityId) {
       let d = nw();
-      return isOwner(uid) && d.updatedAt == now()
+      return isOwner(uid) && uNow()
         && isSid(d.name)
         && d.communityType in ['hometown', 'village', 'town', 'local', 'diaspora', 'cultural_association', 'other']
         && d.connectionType in ['resident', 'member', 'origin', 'ancestral', 'ancestral_connection', 'family', 'family_connection', 'marriage', 'marriage_connection', 'professional', 'other'] && (
         resource == null
-          ? (isValidId(communityId) && isValidCommunityConnection(d, uid, communityId) && d.createdAt == now())
-          : d.diff(old()).affectedKeys().hasOnly([
+          ? (isValidId(communityId) && isValidCommunityConnection(d, uid, communityId) && cNow())
+          : diffOnly([
               'name', 'communityType', 'description', 'associatedPlaceName',
               'associatedPlaceCountry', 'connectionType', 'humanLabel',
               'notes', 'updatedAt'
@@ -1784,42 +1895,41 @@ service cloud.firestore {
 
     function canWriteUserConsent(uid, consentId) {
       let d = nw();
-      let ex = old();
-      return isOwner(uid) && d.updatedAt == now() && (
+      return isOwner(uid) && uNow() && (
         resource == null
           ? (isValidId(consentId) && isValidConsentRecord(d, uid, consentId)
             && d.status == 'active' && d.revokedAtIso == ''
-            && d.createdAt == now() && exists(uPath(uid)))
-          : (ex.status == 'active' && d.status == 'revoked'
+            && cNow() && exists(uPath(uid)))
+          : (old().status == 'active' && d.status == 'revoked'
             && r2Str(d.revokedAtIso, 10, 40)
-            && d.diff(ex).affectedKeys().hasOnly(['status', 'revokedAtIso', 'updatedAt']))
+            && diffOnly(['status', 'revokedAtIso', 'updatedAt']))
       );
     }
 
     function canWriteUserTrait(uid, traitId) {
       let d = nw();
-      return isOwner(uid) && isSid(d.name) && isValidTraitCategory(d.category) && d.updatedAt == now() && (
+      return isOwner(uid) && isSid(d.name) && isValidTraitCategory(d.category) && uNow() && (
         resource == null
-          ? (isValidId(traitId) && isValidUserTraitDoc(d, uid, traitId) && d.createdAt == now())
-          : d.diff(old()).affectedKeys().hasOnly(['name', 'category', 'updatedAt'])
+          ? (isValidId(traitId) && isValidUserTraitDoc(d, uid, traitId) && cNow())
+          : diffOnly(['name', 'category', 'updatedAt'])
       );
     }
 
     function canWriteUserHighlight(uid, highlightId) {
       let d = nw();
-      return isOwner(uid) && isSid(d.title) && d.period is string && d.detail is string && d.updatedAt == now() && (
+      return isOwner(uid) && isSid(d.title) && d.period is string && d.detail is string && uNow() && (
         resource == null
-          ? (isValidId(highlightId) && isValidUserLifeHighlightDoc(d, uid, highlightId) && d.createdAt == now())
-          : d.diff(old()).affectedKeys().hasOnly(['title', 'period', 'detail', 'updatedAt'])
+          ? (isValidId(highlightId) && isValidUserLifeHighlightDoc(d, uid, highlightId) && cNow())
+          : diffOnly(['title', 'period', 'detail', 'updatedAt'])
       );
     }
 
     function canWriteUserFieldVis(uid, fieldKey) {
       let d = nw();
-      return isValidProfileFieldKey(fieldKey) && isOwner(uid) && isValidFieldVisibilityLevel(d.level) && d.updatedAt == now() && (
+      return isValidProfileFieldKey(fieldKey) && isOwner(uid) && isValidFieldVisibilityLevel(d.level) && uNow() && (
         resource == null
           ? isValidUserFieldVisibilityDoc(d, uid, fieldKey)
-          : d.diff(old()).affectedKeys().hasOnly(['level', 'updatedAt'])
+          : diffOnly(['level', 'updatedAt'])
       );
     }
 
@@ -1852,7 +1962,7 @@ service cloud.firestore {
         allow create: if isValidId(eventId)
           && isOwner(uid)
           && isValidActivityEvent(nw(), uid, eventId)
-          && nw().createdAt == now();
+          && cNow();
         allow delete: if isOwner(uid);
       }
 
@@ -1868,7 +1978,7 @@ service cloud.firestore {
         allow create: if isValidId(blockedUid)
           && isOwner(uid)
           && isValidBlockedRelative(nw(), uid, blockedUid)
-          && nw().createdAt == now();
+          && cNow();
       }
 
       match /consentRecords/{consentId} {
@@ -1911,14 +2021,14 @@ service cloud.firestore {
         allow create: if isOwner(uid) && isSid(targetUid) && targetUid != uid
           && ks(nw(), 4)
           && nw().id == targetUid && nw().ownerUid == uid
-          && nw().targetUid == targetUid && nw().createdAt == now();
+          && nw().targetUid == targetUid && cNow();
       }
 
       match /connectionLabels/{otherUid} {
         allow read, delete: if isOwner(uid);
         allow create, update: if isOwner(uid) && isSid(otherUid) && otherUid != uid && ks(nw(), 4)
           && nw().ownerUid == uid && nw().otherUid == otherUid
-          && nw().label in ['friend', 'colleague', 'neighbour', 'other'] && nw().updatedAt == now();
+          && nw().label in ['friend', 'colleague', 'neighbour', 'other'] && uNow();
       }
 
       match /ignoredConnectionRequests/{requestId} {
@@ -1931,7 +2041,7 @@ service cloud.firestore {
       match /conversationStates/{convId} {
         allow read, delete: if isOwner(uid);
         allow create, update: if isOwner(uid) && ks(nw(), 3)
-          && nnInt(nw().lastReadCount) && nw().muted is bool && nw().updatedAt == now();
+          && nnInt(nw().lastReadCount) && nw().muted is bool && uNow();
       }
     }
 
@@ -2005,7 +2115,7 @@ service cloud.firestore {
         && resource != null
         && ex.visibility in ['shared', 'public']
         && !isBlockedBy(uid, myUid())
-        && d.diff(ex).affectedKeys().hasOnly(['allowedKinUids', 'lastKinInviteId', 'updatedAt'])
+        && diffOnly(['allowedKinUids', 'lastKinInviteId', 'updatedAt'])
         && d.allowedKinUids is list && d.allowedKinUids.size() <= 100
         && onlyAddsSelf(d.allowedKinUids, ex.get('allowedKinUids', []))
         && isSid(d.lastKinInviteId)
@@ -2018,7 +2128,7 @@ service cloud.firestore {
     function canWriteSharedProfile(uid) {
       let d = nw();
       let ex = old();
-      return authed() && d.updatedAt == now() && (
+      return authed() && uNow() && (
         (myUid() == uid && isValidSharedProfile(d, uid) && (
           resource == null
             ? (d.visibility in ['shared', 'public'] && existsAfter(uPath(uid)))
@@ -2031,20 +2141,20 @@ service cloud.firestore {
     function canWriteSharedTrait(uid, traitId) {
       let d = nw();
       return isOwner(uid) && isSid(d.name) && isValidTraitCategory(d.category)
-        && d.visibility in ['kin', 'community'] && d.updatedAt == now() && (
+        && d.visibility in ['kin', 'community'] && uNow() && (
           resource == null
             ? (isValidId(traitId) && isValidSharedTraitDoc(d, uid, traitId) && exists(uPath(uid)))
-            : d.diff(old()).affectedKeys().hasOnly(['name', 'category', 'visibility', 'updatedAt'])
+            : diffOnly(['name', 'category', 'visibility', 'updatedAt'])
         );
     }
 
     function canWriteSharedHighlight(uid, highlightId) {
       let d = nw();
       return isOwner(uid) && isSid(d.title) && d.period is string && d.detail is string
-        && d.visibility in ['kin', 'community'] && d.updatedAt == now() && (
+        && d.visibility in ['kin', 'community'] && uNow() && (
           resource == null
             ? (isValidId(highlightId) && isValidSharedLifeHighlightDoc(d, uid, highlightId) && exists(uPath(uid)))
-            : d.diff(old()).affectedKeys().hasOnly(['title', 'period', 'detail', 'visibility', 'updatedAt'])
+            : diffOnly(['title', 'period', 'detail', 'visibility', 'updatedAt'])
         );
     }
 
@@ -2087,7 +2197,7 @@ service cloud.firestore {
     function isAuthorizedInvitationRecipient(inv, inviteId) {
       return inv.inviterUid != myUid()
         && (
-          (inv.inviteeEmail is string && inv.inviteeEmail != '' && request.auth.token.email is string && inv.inviteeEmail.lower() == request.auth.token.email.lower())
+          isMyEmail(inv.inviteeEmail)
           || (('shareMode' in inv) && inv.shareMode == 'link' && inviteId == ('inv_' + inv.inviteCodeHash))
         );
     }
@@ -2097,7 +2207,7 @@ service cloud.firestore {
       let me = myUid();
       return isValidId(inviteId) && isValidFamilyInvitation(d, inviteId) && ks(d, 27)
         && d.inviterUid == me && d.status == 'pending' && d.acceptedByUid == '' && d.declinedByUid == ''
-        && !('acceptedAt' in d) && !('declinedAt' in d) && d.createdAt == now()
+        && !('acceptedAt' in d) && !('declinedAt' in d) && cNow()
         && exists(uPath(me))
         && ((d.memberId == 'branch_invite' && d.memberNumericId == 0)
           || (d.memberNumericId >= 1
@@ -2151,10 +2261,10 @@ service cloud.firestore {
         || old().inviterUid == myUid()
         || old().get('acceptedByUid', '') == myUid()
         || old().get('declinedByUid', '') == myUid()
-        || (old().inviteeEmail is string && old().inviteeEmail != '' && request.auth.token.email is string && old().inviteeEmail.lower() == request.auth.token.email.lower())
+        || isMyEmail(old().inviteeEmail)
       );
       allow create, update: if authed()
-        && nw().updatedAt == now()
+        && uNow()
         && (resource == null ? canCreateFamilyInvite(inviteId) : canUpdateFamilyInvite(inviteId));
       allow delete: if authed() && old().inviterUid == myUid();
     }
@@ -2170,7 +2280,7 @@ service cloud.firestore {
       return authed()
         && isValidPermissionLevel(d.permissionLevel)
         && isSid(d.ownerName) && isSid(d.granteeName) && isSid(d.branchLabel)
-        && d.updatedAt == now()
+        && uNow()
         && (
           (resource != null && ex.ownerUid == me && d.status in ['active', 'revoked']
             && d.invitationId == ex.invitationId
@@ -2181,7 +2291,7 @@ service cloud.firestore {
             && matchesAcceptedInviteDoc(ga(p1('familyInvitations', d.invitationId)), d.ownerUid, d.branchId, d.permissionLevel)
             && (me in ga(sbPath(d.ownerUid + '__' + d.branchId)).viewerUids)
             && (resource == null
-              ? (isValidBranchPermission(d, permissionId) && permissionId == (d.ownerUid + '__' + d.branchId + '__' + d.granteeUid) && d.createdAt == now())
+              ? (isValidBranchPermission(d, permissionId) && permissionId == (d.ownerUid + '__' + d.branchId + '__' + d.granteeUid) && cNow())
               : (ex.granteeUid == me && ex.status in ['revoked', 'active'] && isSid(d.invitationId) && d.invitationId != ex.invitationId
                 && k.hasOnly(['ownerName', 'granteeName', 'branchLabel', 'permissionLevel', 'status', 'invitationId', 'revokedAt', 'updatedAt']))))
         );
@@ -2254,7 +2364,7 @@ service cloud.firestore {
       let ex = old();
       let me = myUid();
       let k = d.diff(ex).affectedKeys();
-      return authed() && d.updatedByUid == me && d.updatedAt == now()
+      return authed() && d.updatedByUid == me && uNow()
         && isSid(d.firstName) && d.lastName is string
         && isValidGender(d.gender) && d.isLiving is bool
         && isValidRelationshipType(d.relationshipType) && isValidConfidence(d.relationshipConfidence)
@@ -2263,7 +2373,7 @@ service cloud.firestore {
         resource == null
           ? (isValidId(memberId) && isValidSharedBranchMember(d, branchKey, memberId)
             && d.ownerUid == ga(sbPath(branchKey)).ownerUid
-            && d.createdByUid == me && d.createdAt == now() && isSharedBranchContributorAfter(branchKey))
+            && d.createdByUid == me && cNow() && isSharedBranchContributorAfter(branchKey))
           : (isSharedBranchEditor(branchKey)
             && k.hasOnly([
               'linkedUid', 'firstName', 'lastName', 'gender', 'isLiving', 'birthDate', 'deathDate',
@@ -2282,25 +2392,25 @@ service cloud.firestore {
       return isValidId(postId) && authed() && isValidWallPost(d, branchKey, postId)
         && d.authorUid == me
         && (d.mediaType == 'none' || d.storagePath.matches('^' + me + '/[a-zA-Z0-9_-]{1,128}$'))
-        && d.createdAt == now() && d.updatedAt == now()
+        && cNow() && uNow()
         && isWallSingleBranchReady(gd(sbPath(branchKey)), d);
     }
 
     function canCreateWallComment(branchKey, postId, commentId) {
       let d = nw();
       return isValidId(commentId) && isSharedBranchViewer(branchKey) && isValidWallComment(d, branchKey, postId, commentId)
-        && d.authorUid == myUid() && d.createdAt == now() && d.updatedAt == now()
+        && d.authorUid == myUid() && cNow() && uNow()
         && isWallPostAuthorMutualOk(branchKey, postId);
     }
 
     function canWriteWallReaction(branchKey, postId, responderUid) {
       let d = nw();
       return responderUid == myUid() && isSharedBranchViewer(branchKey)
-        && d.updatedAt == now() && isWallPostAuthorMutualOk(branchKey, postId) && (
+        && uNow() && isWallPostAuthorMutualOk(branchKey, postId) && (
           resource == null
-            ? (isValidWallReaction(d, branchKey, postId, responderUid) && d.createdAt == now())
+            ? (isValidWallReaction(d, branchKey, postId, responderUid) && cNow())
             : (d.responderName is string && d.reactionType in ['heart', 'celebrate', 'warmth', 'amen']
-              && d.diff(old()).affectedKeys().hasOnly(['responderName', 'reactionType', 'updatedAt']))
+              && diffOnly(['responderName', 'reactionType', 'updatedAt']))
         );
     }
 
@@ -2354,7 +2464,7 @@ service cloud.firestore {
           allow create: if reporterUid == myUid()
             && isSharedBranchViewer(branchKey)
             && isValidWallReport(nw(), branchKey, postId, reporterUid)
-            && nw().createdAt == now()
+            && cNow()
             && exists(p2('sharedBranches', branchKey, 'wallPosts', postId));
           allow delete: if authed() && canDelWallSub(branchKey, postId, false);
         }
@@ -2406,7 +2516,7 @@ service cloud.firestore {
       let d = nw();
       let me = myUid();
       return isValidId(logId) && authed() && isValidBranchAuditLog(d, logId)
-        && d.actorUid == me && d.createdAt == now() && (
+        && d.actorUid == me && cNow() && (
           d.ownerUid == me
           || (d.invitationId != '' && isActorAuditInvite(ga(p1('familyInvitations', d.invitationId)), d.ownerUid))
           || (d.permissionId != '' && isActorAuditPermission(gd(p1('branchPermissions', d.permissionId)), d.ownerUid))
@@ -2429,7 +2539,7 @@ service cloud.firestore {
         && d.organizerUid == me
         && d.memberUids.size() == 1
         && d.memberUids[0] == me
-        && d.createdAt == now()
+        && cNow()
         && exists(uPath(me));
     }
 
@@ -2471,7 +2581,7 @@ service cloud.firestore {
       allow create, update: if authed()
         && isSid(nw().name) && r2S(nw().description, 1000)
         && nw().memberUids is list && nw().memberUids.size() >= 1 && nw().memberUids.size() <= 50
-        && nw().updatedAt == now()
+        && uNow()
         && (resource == null ? canCreateFamilyGroup(groupId) : canUpdateFamilyGroup(groupId));
       allow delete: if authed() && old().organizerUid == myUid();
 
@@ -2492,7 +2602,7 @@ service cloud.firestore {
         allow create: if isValidId(postId)
           && isValidFamilyGroupPost(nw(), groupId, postId)
           && nw().authorUid == myUid()
-          && nw().createdAt == now()
+          && cNow()
           && isFamilyGroupMember(groupId);
         allow delete: if canDelGroupSub(groupId, old().authorUid);
 
@@ -2501,7 +2611,7 @@ service cloud.firestore {
           allow create: if isValidId(commentId)
             && isValidFamilyGroupComment(nw(), groupId, postId, commentId)
             && nw().authorUid == myUid()
-            && nw().createdAt == now()
+            && cNow()
             && isFamilyGroupMember(groupId)
             && exists(p2('familyGroups', groupId, 'posts', postId));
           allow delete: if canDelGroupSub(groupId, old().authorUid);
@@ -2523,10 +2633,10 @@ service cloud.firestore {
       return isAdmin() && isSid(d.name) && isSid(d.normalizedName)
         && isValidTraitCategory(d.category) && isValidTraitAliasesList(d.aliases)
         && d.active is bool && d.approvedFromSuggestionId is string
-        && d.updatedAt == now() && (
+        && uNow() && (
           resource == null
-            ? (isValidTraitCatalogItem(d, traitId) && d.createdByUid == myUid() && d.createdAt == now())
-            : d.diff(old()).affectedKeys().hasOnly(['name', 'normalizedName', 'category', 'aliases', 'active', 'approvedFromSuggestionId', 'updatedAt'])
+            ? (isValidTraitCatalogItem(d, traitId) && d.createdByUid == myUid() && cNow())
+            : diffOnly(['name', 'normalizedName', 'category', 'aliases', 'active', 'approvedFromSuggestionId', 'updatedAt'])
         );
     }
 
@@ -2602,10 +2712,10 @@ service cloud.firestore {
       let d = nw();
       return responderUid == myUid() && isFamilyEventParticipant(eventId)
         && isSid(d.responderName) && d.status in ['going', 'maybe', 'no']
-        && d.note is string && d.updatedAt == now() && (
+        && d.note is string && uNow() && (
           resource == null
-            ? (isValidFamilyEventRsvp(d, eventId, responderUid) && d.createdAt == now())
-            : d.diff(old()).affectedKeys().hasOnly(['responderName', 'status', 'note', 'updatedAt'])
+            ? (isValidFamilyEventRsvp(d, eventId, responderUid) && cNow())
+            : diffOnly(['responderName', 'status', 'note', 'updatedAt'])
         );
     }
 
@@ -2620,8 +2730,7 @@ service cloud.firestore {
         || (ex.handoverStatus != 'claimed' && (
           ex.guardianUid == me
           || ((me in ex.approvedCloseFamilyUids) && !isBlockedBy(ex.guardianUid, me))
-          || (ex.handoverStatus == 'ready_at_18' && ex.handoverTargetEmail != '' && request.auth.token.email is string
-            && ex.handoverTargetEmail.lower() == request.auth.token.email.lower() && !isBlockedBy(ex.guardianUid, me))
+          || (ex.handoverStatus == 'ready_at_18' && isMyEmail(ex.handoverTargetEmail) && !isBlockedBy(ex.guardianUid, me))
         ))
       );
     }
@@ -2648,7 +2757,7 @@ service cloud.firestore {
       let me = myUid();
       return authed()
         && isValidChildUpdFields(d)
-        && d.updatedAt == now()
+        && uNow()
         && (
           resource == null
             ? (isValidChildProfile(d, childId)
@@ -2660,7 +2769,7 @@ service cloud.firestore {
               && !('claimedAt' in d)
               && !('reviewCompletedAt' in d)
               && d.becomesAdultAt > now()
-              && d.createdAt == now()
+              && cNow()
               && exists(uPath(me)))
             : canUpdateChildProfile(childId, d, old(), me)
         );
@@ -2692,8 +2801,7 @@ service cloud.firestore {
             && d.handoverStatus == 'claimed' && d.claimedByUid == me && d.claimedAt == now()
             && d.guardianUid == '' && d.approvedCloseFamilyUids.size() == 0 && !('reviewCompletedAt' in d)
             && k.hasOnly(['handoverStatus', 'claimedByUid', 'claimedAt', 'guardianUid', 'approvedCloseFamilyUids', 'updatedAt'])
-            && ((ex.handoverTargetEmail != '' && request.auth.token.email is string
-                && ex.handoverTargetEmail.lower() == request.auth.token.email.lower() && !isBlockedBy(ex.guardianUid, me))
+            && ((isMyEmail(ex.handoverTargetEmail) && !isBlockedBy(ex.guardianUid, me))
               || (ex.handoverInviteId != '' && isClaimedHandoverDoc(ga(p1('childHandovers', ex.handoverInviteId))))))
           || (ex.handoverStatus == 'claimed' && ex.claimedByUid == me
             && d.get('reviewCompletedAt', now()) is timestamp
@@ -2729,7 +2837,7 @@ service cloud.firestore {
       let me = myUid();
       return isValidChildHandover(d, handoverId)
         && d.guardianUid == me && d.status == 'pending' && d.claimedByUid == ''
-        && !('claimedAt' in d) && d.becomesAdultAt <= now() && d.createdAt == now()
+        && !('claimedAt' in d) && d.becomesAdultAt <= now() && cNow()
         && exists(uPath(me))
         && isChildReadyForHandover(ga(p1('childProfiles', d.childId)), handoverId);
     }
@@ -2748,8 +2856,7 @@ service cloud.firestore {
           || (ex.status == 'pending' && ex.guardianUid != me
             && ex.becomesAdultAt <= now() && ex.expiresAt > now()
             && !isBlockedBy(ex.guardianUid, me)
-            && ((ex.targetEmail != '' && request.auth.token.email is string && ex.targetEmail.lower() == request.auth.token.email.lower())
-              || (ex.shareMode == 'link' && handoverId == ('chov_' + ex.handoverCodeHash)))
+            && (isMyEmail(ex.targetEmail) || (ex.shareMode == 'link' && handoverId == ('chov_' + ex.handoverCodeHash)))
             && d.status == 'claimed' && d.claimedByUid == me && d.claimedAt == now()
             && k.hasOnly(['status', 'claimedByUid', 'claimedAt', 'updatedAt'])
             && isChildClaimedByActor(ga(p1('childProfiles', ex.childId))))
@@ -2764,8 +2871,7 @@ service cloud.firestore {
         || (resource != null && (
           ex.guardianUid == me || ex.claimedByUid == me
           || (ex.guardianUid != me && !isBlockedBy(ex.guardianUid, me) && (
-            (ex.targetEmail != '' && request.auth.token.email is string && ex.targetEmail.lower() == request.auth.token.email.lower())
-            || (ex.shareMode == 'link' && handoverId == ('chov_' + ex.handoverCodeHash))
+            isMyEmail(ex.targetEmail) || (ex.shareMode == 'link' && handoverId == ('chov_' + ex.handoverCodeHash))
           ))
         ))
       );
@@ -2773,20 +2879,9 @@ service cloud.firestore {
 
     match /childHandovers/{handoverId} {
       allow get: if canGetChildHandover(handoverId);
-      allow list: if (
-          authed()
-          && (
-            old().guardianUid == myUid()
-            || old().claimedByUid == myUid()
-            || (
-              old().targetEmail != ''
-              && request.auth.token.email is string
-              && old().targetEmail.lower() == request.auth.token.email.lower()
-            )
-          )
-        );
+      allow list: if authed() && (old().guardianUid == myUid() || old().claimedByUid == myUid() || isMyEmail(old().targetEmail));
       allow create, update: if authed()
-        && nw().updatedAt == now()
+        && uNow()
         && (resource == null ? canCreateChildHandover(handoverId) : canUpdateChildHandover(handoverId));
       allow delete: if authed() && (old().guardianUid == myUid() || old().claimedByUid == myUid());
     }
@@ -2794,7 +2889,7 @@ service cloud.firestore {
     function canWriteFamilyMember(uid, memberId) {
       let d = nw();
       let me = myUid();
-      return authed() && d.updatedAt == now()
+      return authed() && uNow()
         && (
           (me == uid && isSid(d.firstName) && isSid(d.lastName) && d.otherNames is string
             && isValidGender(d.gender) && d.isLiving is bool
@@ -2803,7 +2898,7 @@ service cloud.firestore {
             && d.originPlaceName is string && d.originPlaceCountry is string && (
             resource == null
               ? (isValidId(memberId) && isValidFamilyMemberRecord(d, uid, memberId)
-                && d.createdAt == now() && exists(uPath(uid)))
+                && cNow() && exists(uPath(uid)))
               : canUpdateFamilyMemberOwner(d, old())
           ))
           || (resource != null && canClaimFamilyMemberInvite(d, old(), me))
@@ -2819,7 +2914,7 @@ service cloud.firestore {
 
     function canClaimFamilyMemberInvite(d, ex, me) {
       return ex.linkedUid == '' && ex.pendingInviteId != '' && ex.get('isMinorChild', false) != true && ex.get('childProfileId', '') == ''
-        && d.linkedUid == me && d.diff(ex).affectedKeys().hasOnly(['linkedUid', 'updatedAt'])
+        && d.linkedUid == me && diffOnly(['linkedUid', 'updatedAt'])
         && isAcceptedInviteByMe(ga(p1('familyInvitations', ex.pendingInviteId)));
     }
 
@@ -2832,10 +2927,10 @@ service cloud.firestore {
           resource == null
             ? (isValidId(storyId) && isValidFamilyStoryRecord(d, uid, storyId)
               && (d.mediaType == 'text' || (d.fileSize >= 1 && d.storagePath != ''))
-              && d.createdAt == now() && exists(uPath(uid))
+              && cNow() && exists(uPath(uid))
               && (d.get('narratorMode', 'self') != 'elder_dictation'
                 || isActiveElderConsentForStory(ga(p2('users', uid, 'consentRecords', d.elderConsentId)), uid, storyId)))
-            : (d.visibility in ['private', 'family'] && d.diff(old()).affectedKeys().hasOnly(['visibility'])
+            : (d.visibility in ['private', 'family'] && diffOnly(['visibility'])
               && (d.visibility == 'family' || !existsAfter(p1('sharedFamilyStories', storyId))))
         );
     }
@@ -2843,29 +2938,29 @@ service cloud.firestore {
     function canWriteSharedFamilyStory(storyId) {
       let d = nw();
       let me = myUid();
-      return authed() && d.updatedAt == now()
+      return authed() && uNow()
         && (
           resource == null
-            ? (isValidId(storyId) && isValidSharedFamilyStory(d, storyId) && d.ownerUid == me && d.createdAt == now()
+            ? (isValidId(storyId) && isValidSharedFamilyStory(d, storyId) && d.ownerUid == me && cNow()
               && exists(uPath(me)) && isValidSharedStoryParentDoc(me, storyId, d.storagePath)
               && (d.get('narratorMode', 'self') != 'elder_dictation'
                 || isActiveElderConsentForStory(ga(p2('users', me, 'consentRecords', d.elderConsentId)), me, storyId)))
             : (old().ownerUid == me && isSid(d.ownerName)
               && d.allowedUids is list && d.allowedUids.size() >= 1 && d.allowedUids.size() <= 50
               && d.allowedUids[0] is string && (old().ownerUid in d.allowedUids)
-              && d.diff(old()).affectedKeys().hasOnly(['allowedUids', 'ownerName', 'updatedAt']))
+              && diffOnly(['allowedUids', 'ownerName', 'updatedAt']))
         );
     }
 
     function canWriteSharedBranch(branchKey) {
       let d = nw();
       let me = myUid();
-      return authed() && d.updatedAt == now()
+      return authed() && uNow()
         && (
           resource == null
             ? (isValidId(branchKey) && isValidSharedBranch(d, branchKey) && d.ownerUid == me
               && d.viewerUids.size() == 0 && d.contributorUids.size() == 0 && d.editorUids.size() == 0
-              && d.createdAt == now() && exists(uPath(me)))
+              && cNow() && exists(uPath(me)))
             : canUpdateSharedBranch(d, old(), me)
         );
     }
@@ -2889,12 +2984,12 @@ service cloud.firestore {
     function canWriteFamilyGroupInvite(inviteId) {
       let d = nw();
       let me = myUid();
-      return authed() && d.updatedAt == now()
+      return authed() && uNow()
         && (
           resource == null
             ? (isValidFamilyGroupInvitation(d, inviteId) && inviteId == (d.groupId + '__' + d.inviteeUid)
               && d.inviterUid == me && d.inviteeUid != me && !isBlockedBy(d.inviteeUid, me) && !isBlockedBy(me, d.inviteeUid)
-              && d.status == 'pending' && !('acceptedAt' in d) && d.invitedAt == now() && d.createdAt == now()
+              && d.status == 'pending' && !('acceptedAt' in d) && d.invitedAt == now() && cNow()
               && exists(uPath(me))
               && ga(fgPath(d.groupId)).organizerUid == me)
             : canUpdateFamilyGroupInvite(d, old(), me)
@@ -2926,17 +3021,17 @@ service cloud.firestore {
     function canWriteTraitSuggestion(suggestionId) {
       let d = nw();
       let me = myUid();
-      return authed() && isValidTraitCategory(d.category) && d.updatedAt == now()
+      return authed() && isValidTraitCategory(d.category) && uNow()
         && (
           resource == null
             ? (isValidId(suggestionId) && isValidTraitSuggestion(d, suggestionId)
               && d.submittedByUid == me && d.status == 'pending'
               && d.matchedTraitId == '' && d.matchedTraitName == '' && d.adminNote == '' && d.reviewedByUid == ''
-              && !('reviewedAt' in d) && d.createdAt == now() && exists(uPath(me)))
+              && !('reviewedAt' in d) && cNow() && exists(uPath(me)))
             : (hasAdminClaim() && d.status in ['pending', 'approved', 'merged', 'rejected']
               && d.matchedTraitId is string && d.matchedTraitName is string && d.adminNote is string
               && d.reviewedByUid == me && d.reviewedAt == now()
-              && d.diff(old()).affectedKeys().hasOnly(['category', 'status', 'matchedTraitId', 'matchedTraitName', 'adminNote', 'reviewedByUid', 'reviewedAt', 'updatedAt']))
+              && diffOnly(['category', 'status', 'matchedTraitId', 'matchedTraitName', 'adminNote', 'reviewedByUid', 'reviewedAt', 'updatedAt']))
         );
     }
 
@@ -2945,7 +3040,7 @@ service cloud.firestore {
       let me = myUid();
       return isValidId(suggestionId) && authed() && isValidKinProfileSuggestion(d, suggestionId)
         && d.suggesterUid == me && d.status == 'pending' && d.reviewNote == '' && !('reviewedAt' in d)
-        && d.createdAt == now() && d.updatedAt == now()
+        && cNow() && uNow()
         && exists(uPath(me))
         && isEligibleKinMemberForSuggestion(gd(p2('users', me, 'familyMembers', d.targetMemberId)), d.targetUid)
         && (
@@ -2962,7 +3057,7 @@ service cloud.firestore {
       let ex = old();
       let me = myUid();
       let k = d.diff(ex).affectedKeys();
-      return authed() && d.updatedAt == now()
+      return authed() && uNow()
         && (
           (ex.targetUid != '' && ex.targetUid == me && ex.status == 'pending'
             && d.status in ['accepted', 'rejected'] && d.reviewNote is string && ('reviewedAt' in d) && d.reviewedAt == now()
@@ -2981,10 +3076,10 @@ service cloud.firestore {
       return authed() && isValidFamilyEventType(d.eventType) && isSid(d.title) && isValidIsoDateRequired(d.date)
         && d.place is string && r2S(d.description, 1500)
         && d.recurrence in ['none', 'yearly'] && isValidIsoDateOrEmpty(d.sourceDate)
-        && d.participantUids is list && d.participantUids.size() >= 1 && d.participantUids.size() <= 60 && d.updatedAt == now()
+        && d.participantUids is list && d.participantUids.size() >= 1 && d.participantUids.size() <= 60 && uNow()
         && (
           resource == null
-            ? (isValidId(eventId) && isValidFamilyEvent(d, eventId) && d.creatorUid == me && d.createdAt == now()
+            ? (isValidId(eventId) && isValidFamilyEvent(d, eventId) && d.creatorUid == me && cNow()
               && exists(uPath(me))
               && (d.branchOwnerUid == me || isSharedBranchEventContrib(d.branchKey, d.branchOwnerUid))
               && ((d.isAutoGenerated == false && d.sourceKind == 'manual' && !eventId.matches('^auto_.*'))
@@ -2998,7 +3093,7 @@ service cloud.firestore {
     function canUpdateFamilyEvent(d, ex, me) {
       return (ex.creatorUid in d.participantUids) && (ex.branchOwnerUid in d.participantUids)
         && (ex.creatorUid == me || ex.branchOwnerUid == me || isSharedBranchEditor(ex.branchKey))
-        && d.diff(ex).affectedKeys().hasOnly(['eventType', 'title', 'date', 'place', 'description', 'recurrence', 'sourceDate', 'participantUids', 'updatedAt']);
+        && diffOnly(['eventType', 'title', 'date', 'place', 'description', 'recurrence', 'sourceDate', 'participantUids', 'updatedAt']);
     }
 
     // ---------------------------------------------------------
@@ -3029,14 +3124,17 @@ service cloud.firestore {
       match /stewardActions/{actionId} {
         allow read: if authed() && (
           isPlaceApprover()
+          || (r2AdmAct(communityId))
           || (r2MyConf(communityId) && (r2MyStew(communityId) || (old().actionType == 'appoint_steward' && old().targetId == myUid())))
         );
         allow create, update: if r2WriteAct(communityId, actionId);
       }
 
       match /verifications/{verificationId} {
-        allow read: if authed() && r2MyConf(communityId)
-          && (r2IsCommActive(communityId) || r2IsStewAny(communityId, myUid()) || old().subjectUid == myUid() || old().createdByUid == myUid());
+        allow read: if authed() && (
+          (r2AdmAct(communityId))
+          || (r2MyConf(communityId) && (r2IsCommActive(communityId) || r2IsStewAny(communityId, myUid()) || old().subjectUid == myUid() || old().createdByUid == myUid()))
+        );
         allow create, update: if r2WriteVerif(communityId, verificationId);
         allow delete: if authed() && r2MyConf(communityId) && old().createdByUid == myUid() && old().tier == 'self-reported';
       }
@@ -3063,7 +3161,7 @@ service cloud.firestore {
       }
 
       match /disputes/{disputeId} {
-        allow read: if authed() && r2MyConf(communityId);
+        allow read: if authed() && (r2MyConf(communityId) || (r2AdmAct(communityId)));
         allow create, update: if r2WriteDispute(communityId, disputeId);
       }
 
@@ -3107,12 +3205,12 @@ service cloud.firestore {
       let d = nw();
       let me = myUid();
       let cp = r2Comm(cid);
-      return authed() && d.updatedAt == now()
+      return authed() && uNow()
         && (d.status != 'pending' || (resource != null && old().status == 'pending') || r2InvOk(cid, d))
         && (!(resource == null || (old().status in ['left', 'declined'] && d.status == 'pending')) || r2MemConsentReset(d))
         && (
           resource == null
-            ? (memberUid == me && r2ValidMem(d, cid, memberUid) && d.createdAt == now()
+            ? (memberUid == me && r2ValidMem(d, cid, memberUid) && cNow()
               && exists(uPath(memberUid))
               && ((!exists(cp) && ga(cp).creatorUid == me && d.status == 'confirmed' && d.approvedByStewardUids == [me])
                 || (exists(cp) && d.status == 'pending' && d.approvedByStewardUids.size() == 0)))
@@ -3160,10 +3258,10 @@ service cloud.firestore {
       let me = myUid();
       let isConfMe = r2IsConfirmed(cid, me);
       let isStewMe = r2IsStewardOnly(cid, me);
-      return authed() && d.updatedAt == now()
+      return authed() && uNow()
         && (
           resource == null
-            ? (r2ValidStew(d, cid, stewardUid) && d.status == 'active' && d.createdAt == now() && (
+            ? (r2ValidStew(d, cid, stewardUid) && d.status == 'active' && cNow() && (
                 (stewardUid == me && d.role == 'founding_steward' && d.appointedByUid == me && d.coApprovedByUid == '' && !exists(r2Comm(cid)) && ga(r2Comm(cid)).creatorUid == me)
                 || (isConfMe && r2IsConfirmed(cid, stewardUid) && (isStewMe || stewardUid == me || isPlaceApprover())
                   && d.role in ['steward', 'elder_advisor', 'field_agent']
@@ -3201,10 +3299,10 @@ service cloud.firestore {
       let d = nw();
       let me = myUid();
       let isPa = isPlaceApprover();
-      return authed() && (isPa || r2IsConfirmed(cid, me)) && d.updatedAt == now()
+      return authed() && (isPa || r2IsConfirmed(cid, me)) && uNow()
         && (
           resource == null
-            ? (isValidId(actionId) && r2ValidAct(d, cid, actionId) && d.initiatorStewardUid == me && d.approverStewardUids == [me] && d.rejectedByUid == '' && d.createdAt == now() && r2ActCreateRoleOk(cid, d))
+            ? (isValidId(actionId) && r2ValidAct(d, cid, actionId) && d.initiatorStewardUid == me && d.approverStewardUids == [me] && d.rejectedByUid == '' && cNow() && r2ActCreateRoleOk(cid, d))
             : r2UpdAct(cid, d, old(), me, isPa)
         );
     }
@@ -3226,13 +3324,13 @@ service cloud.firestore {
     function r2WriteRes(cid, resourceId) {
       let d = nw();
       let me = myUid();
-      return authed() && d.updatedAt == now()
+      return authed() && uNow()
         && (
           (resource != null && isPlaceApprover()
             && d.status in ['published', 'returned']
             && d.approvedByUid == (d.status == 'published' ? me : '')
             && r2S(d.reviewNote, 400)
-            && d.diff(old()).affectedKeys().hasOnly(['status', 'approvedByUid', 'reviewNote', 'updatedAt']))
+            && diffOnly(['status', 'approvedByUid', 'reviewNote', 'updatedAt']))
           || (r2IsConfirmed(cid, me) && r2IsStewardOnly(cid, me) && r2ValidResBody(d)
             && (d.involvesLandOrLeaders
               ? (d.status == 'waiting_approval' && d.approvedByUid == '')
@@ -3240,7 +3338,7 @@ service cloud.firestore {
             && (resource == null
               ? (isValidId(resourceId)
                 && d.id == resourceId && posInt(d.numericId) && d.communityId == cid
-                && d.reviewNote == '' && d.createdAt == now() && d.createdByUid == me && r2Str(d.createdByName, 1, 120))
+                && d.reviewNote == '' && cNow() && d.createdByUid == me && r2Str(d.createdByName, 1, 120))
               : !d.diff(old()).affectedKeys().hasAny(['id', 'numericId', 'communityId', 'createdByUid', 'createdByName', 'createdAt'])))
         );
     }
@@ -3249,7 +3347,7 @@ service cloud.firestore {
       let d = nw();
       let me = myUid();
       let isStew = r2IsStewardOnly(cid, me);
-      return authed() && r2IsConfirmed(cid, me) && d.updatedAt == now()
+      return authed() && r2IsConfirmed(cid, me) && uNow()
         && (resource == null
           ? (isValidId(pollId) && isStew && ks(d, 15)
             && d.id == pollId && posInt(d.numericId) && d.communityId == cid
@@ -3258,7 +3356,7 @@ service cloud.firestore {
             && d.options is list && d.options.size() >= 2 && d.options.size() <= 6
             && d.options[0] is map && d.options[0].keys().hasOnly(['id', 'label', 'votes'])
             && d.createdByUid == me && r2Str(d.createdByName, 1, 120)
-            && d.closedByUid == '' && d.closedAtIso == '' && d.createdAt == now())
+            && d.closedByUid == '' && d.closedAtIso == '' && cNow())
           : r2UpdPoll(cid, pollId, d, old(), me, isStew));
     }
 
@@ -3278,7 +3376,7 @@ service cloud.firestore {
       return authed() && voterUid == myUid() && r2IsConfirmed(cid, voterUid)
         && ks(d, 8) && d.id == voterUid && posInt(d.numericId) && d.communityId == cid && d.pollId == pollId
         && d.voterUid == voterUid && r2Str(d.optionId, 1, 64)
-        && d.createdAt == now() && d.updatedAt == now()
+        && cNow() && uNow()
         && pd.status == 'open' && ga(pp).totalVotes == pd.totalVotes + 1;
     }
 
@@ -3295,7 +3393,7 @@ service cloud.firestore {
 
     function r2DiscCreateOk(d, cid) {
       let c = ga(r2Comm(cid));
-      return !exists(r2Comm(cid)) && d.createdAt == now() && d.keys().size() <= 15
+      return !exists(r2Comm(cid)) && cNow() && d.keys().size() <= 15
         && d.keys().hasOnly([
           'id', 'numericId', 'communityId', 'name', 'communityKind', 'country',
           'region', 'district', 'village', 'status', 'searchTerms',
@@ -3309,13 +3407,13 @@ service cloud.firestore {
     function r2WriteComm(cid) {
       let d = nw();
       let me = myUid();
-      return authed() && r2ValidCommBase(d) && d.updatedAt == now()
+      return authed() && r2ValidCommBase(d) && uNow()
         && (
           resource == null
             ? (isValidId(cid) && r2ValidComm(d, cid)
               && d.creatorUid == me && d.status == 'forming'
               && d.residentDisplayCount == null && d.extendedDisplayCount == null
-              && d.stewardCount == 1 && d.lastGovernanceActionId == '' && d.createdAt == now()
+              && d.stewardCount == 1 && d.lastGovernanceActionId == '' && cNow()
               && exists(uPath(me))
               && ga(r2Mem(cid, me)).status == 'confirmed'
               && ga(r2Stew(cid, me)).status == 'active'
@@ -3348,7 +3446,7 @@ service cloud.firestore {
     function r2WriteCnt(cid) {
       let d = nw();
       let me = myUid();
-      return authed() && nnInt(d.residentConfirmedCount) && nnInt(d.extendedConfirmedCount) && d.updatedAt == now()
+      return authed() && nnInt(d.residentConfirmedCount) && nnInt(d.extendedConfirmedCount) && uNow()
         && (
           resource == null
             ? (ks(d, 5) && d.id == 'summary' && d.communityId == cid
@@ -3361,7 +3459,7 @@ service cloud.firestore {
     function r2UpdCnt(cid, d, ex, me) {
       let rc = d.residentConfirmedCount - ex.residentConfirmedCount;
       let ec = d.extendedConfirmedCount - ex.extendedConfirmedCount;
-      return d.diff(ex).affectedKeys().hasOnly(['residentConfirmedCount', 'extendedConfirmedCount', 'updatedAt'])
+      return diffOnly(['residentConfirmedCount', 'extendedConfirmedCount', 'updatedAt'])
         && r2IsConfirmed(cid, me)
         && (
           (ga(r2Mem(cid, me)).status == 'left' && r2CntDelta(d, ex, gd(r2Mem(cid, me)).memberType, -1))
@@ -3372,10 +3470,10 @@ service cloud.firestore {
     function r2WriteVerif(cid, vid) {
       let d = nw();
       let me = myUid();
-      return authed() && r2IsConfirmed(cid, me) && d.updatedAt == now()
+      return authed() && r2IsConfirmed(cid, me) && uNow()
         && (
           resource == null
-            ? (isValidId(vid) && r2ValidVerif(d, cid, vid) && d.createdByUid == me && (d.subjectUid == '' || d.subjectUid == me) && d.createdAt == now())
+            ? (isValidId(vid) && r2ValidVerif(d, cid, vid) && d.createdByUid == me && (d.subjectUid == '' || d.subjectUid == me) && cNow())
             : r2UpdVerif(cid, vid, d, old(), me)
         );
     }
@@ -3398,7 +3496,7 @@ service cloud.firestore {
       let me = myUid();
       let isStew = r2IsStewardOnly(cid, me);
       let authFields = r2NoticeAuthorFields(d);
-      return authed() && r2IsConfirmed(cid, me) && d.updatedAt == now()
+      return authed() && r2IsConfirmed(cid, me) && uNow()
         && (resource == null
           ? (isValidId(nid) && r2NoticeCreateOk(d, cid, nid, isStew, authFields))
           : r2UpdNotice(cid, nid, d, old(), me, isStew, authFields));
@@ -3426,12 +3524,12 @@ service cloud.firestore {
     function r2WriteDispute(cid, did) {
       let d = nw();
       let me = myUid();
-      return authed() && r2IsConfirmed(cid, me) && d.updatedAt == now()
+      return authed() && r2IsConfirmed(cid, me) && uNow()
         && (
           resource == null
             ? (isValidId(did) && r2ValidDispute(d, cid, did) && d.raisedByUid == me
               && d.status in ['open', 'contested'] && d.stewardDecision == '' && d.outcome == 'pending'
-              && d.stewardActionId == '' && d.stewardApproverUids.size() == 0 && d.auditTrail[0].actorUid == me && d.createdAt == now())
+              && d.stewardActionId == '' && d.stewardApproverUids.size() == 0 && d.auditTrail[0].actorUid == me && cNow())
             : r2UpdDispute(cid, did, d, old(), me)
         );
     }
@@ -3453,11 +3551,11 @@ service cloud.firestore {
 
     function r2WriteHerit(cid, lid) {
       let d = nw();
-      return authed() && r2MyConf(cid) && d.updatedAt == now()
+      return authed() && r2MyConf(cid) && uNow()
         && (
           resource == null
-            ? (isValidId(lid) && r2ValidHerit(d, cid, lid) && d.createdByUid == myUid() && d.createdAt == now())
-            : (d.diff(old()).affectedKeys().hasOnly(['tier', 'verificationId', 'updatedAt'])
+            ? (isValidId(lid) && r2ValidHerit(d, cid, lid) && d.createdByUid == myUid() && cNow())
+            : (diffOnly(['tier', 'verificationId', 'updatedAt'])
               && d.verificationId != '' && r2HeritVerifOk(cid, lid, d))
         );
     }
@@ -3465,31 +3563,31 @@ service cloud.firestore {
     function r2WriteInvite(cid, inviteId) {
       let d = nw();
       let me = myUid();
-      return authed() && d.updatedAt == now() && d.active is bool
+      return authed() && uNow() && d.active is bool
         && r2IsConfirmed(cid, me) && r2IsStewardOnly(cid, me)
         && (resource == null
           ? (isValidId(inviteId) && ks(d, 9)
             && d.id == inviteId && posInt(d.numericId) && d.communityId == cid
             && d.memberTypeDefault in ['resident', 'extended'] && d.createdByUid == me
-            && r2Str(d.createdByName, 1, 120) && d.active == true && d.createdAt == now())
-          : d.diff(old()).affectedKeys().hasOnly(['active', 'updatedAt']));
+            && r2Str(d.createdByName, 1, 120) && d.active == true && cNow())
+          : diffOnly(['active', 'updatedAt']));
     }
 
     function r2WriteDisc(cid) {
       let d = nw();
-      return authed() && d.updatedAt == now() && r2DiscMatchesComm(d, cid) && !('creatorUid' in d)
+      return authed() && uNow() && r2DiscMatchesComm(d, cid) && !('creatorUid' in d)
         && (
           resource == null
             ? r2DiscCreateOk(d, cid)
             : ((hasAdminClaim() || r2MyStew(cid))
-              && d.diff(old()).affectedKeys().hasOnly(['name', 'region', 'district', 'village', 'status', 'searchTerms', 'photoUrl', 'joinMode', 'creatorUid', 'updatedAt']))
+              && diffOnly(['name', 'region', 'district', 'village', 'status', 'searchTerms', 'photoUrl', 'joinMode', 'creatorUid', 'updatedAt']))
         );
     }
 
     function r2WritePub(cid) {
       let d = nw();
       let me = myUid();
-      return authed() && d.updatedAt == now() && r2PubOk(d, cid) && r2IsConfirmed(cid, me)
+      return authed() && uNow() && r2PubOk(d, cid) && r2IsConfirmed(cid, me)
         && (r2IsStewardOnly(cid, me) || (resource != null && ga(r2Mem(cid, me)).status == 'left'));
     }
 
@@ -3508,6 +3606,14 @@ service cloud.firestore {
       allow list: if authed() && old().personUid == myUid();
     }
 
+    match /{path=**}/facts/{factId} {
+      allow list: if authed() && isPlaceApprover();
+    }
+
+    match /{path=**}/resources/{resourceId} {
+      allow list: if authed() && isPlaceApprover();
+    }
+
     // ---------------------------------------------------------
     // Discover: Places, Place Facts, Public Opportunities,
     // Opportunity Enquiries, Discoverable People & Connections
@@ -3516,8 +3622,7 @@ service cloud.firestore {
     function dTrust(v) { return v in ['official_record', 'open_data', 'estimated', 'community_verified']; }
     function dAsk(v) { return v in ['needs_support', 'open_to_investment', 'skills_wanted', 'partnership']; }
     function dPlaceApprDoc(p) {
-      return hasAdminClaim()
-        || (request.auth.token.email is string && p.approverEmail is string && request.auth.token.email.lower() == p.approverEmail.lower());
+      return isPlaceApprover() || isMyEmail(p.approverEmail);
     }
     function dPlaceAppr(pid) {
       return dPlaceApprDoc(gd(p1('places', pid)));
@@ -3532,12 +3637,12 @@ service cloud.firestore {
 
     function dWriteEnq(cid, eid) {
       let d = nw();
-      return authed() && d.updatedAt == now() && (
+      return authed() && uNow() && (
         resource == null
           ? (isSid(eid) && ks(d, 11) && d.id == eid && d.communityId == cid && isSid(d.opportunityId)
             && r2Str(d.opportunityTitle, 1, 160) && d.senderUid == myUid()
             && r2Str(d.senderName, 1, 120) && d.persona in ['member', 'diaspora', 'partner']
-            && r2S(d.note, 1000) && d.status == 'sent' && d.createdAt == now()
+            && r2S(d.note, 1000) && d.status == 'sent' && cNow()
             && exists(p1('communities', cid)))
           : (dMgrComm(cid) && (old().status != 'closed' || isAdmin())
             && d.status in ['sent', 'reviewed', 'closed']
@@ -3552,13 +3657,13 @@ service cloud.firestore {
       let isStub = resource == null && d.approvedByUid == '' && d.summary == '' && d.photoUrl == ''
         && d.alternateNames.size() == 0 && d.spotlightEligible == false && d.communityId == ''
         && d.approverEmail == 'samsonossai4life@gmail.com';
-      return authed() && d.updatedAt == now()
+      return authed() && uNow()
         && r2Str(d.name, 1, 120) && r2Str(d.country, 1, 100) && r2S(d.summary, 1200)
         && dPlacePhotoOk(d.photoUrl) && dList(d.alternateNames, 6, 120)
         && isValidEmail(d.approverEmail) && d.spotlightEligible is bool
         && (isStub || (d.approvedByUid == myUid() && (isAppr || (resource != null && cid != '' && r2MyStew(cid) && d.approverEmail == old().approverEmail && d.communityId == old().communityId))))
         && (resource == null
-          ? (isSid(pid) && ks(d, 14) && d.id == pid && r2S(d.district, 120) && r2S(d.region, 120) && r2S(d.communityId, 128) && d.createdAt == now())
+          ? (isSid(pid) && ks(d, 14) && d.id == pid && r2S(d.district, 120) && r2S(d.region, 120) && r2S(d.communityId, 128) && cNow())
           : diffOnly(['name', 'district', 'region', 'country', 'summary', 'photoUrl', 'alternateNames', 'approverEmail', 'communityId', 'spotlightEligible', 'approvedByUid', 'updatedAt']));
     }
 
@@ -3571,13 +3676,13 @@ service cloud.firestore {
       let verOk = d.trustLabel == 'community_verified'
         ? (canPub && d.status == 'approved' && d.verifiedByUid == myUid() && r2Str(d.verifiedByName, 1, 120))
         : (d.verifiedByUid == '' && d.verifiedByName == '');
-      return authed() && d.updatedAt == now() && dFactCat(d.category)
+      return authed() && uNow() && dFactCat(d.category)
         && r2S(d.title, 120) && r2Str(d.summary, 1, 1000)
         && r2S(d.source, 200) && r2S(d.licence, 120) && r2S(d.retrievedAt, 40)
         && d.confidence in ['high', 'medium', 'low'] && dTrust(d.trustLabel) && verOk && (
         resource == null
           ? (isSid(pid) && isSid(fid) && ks(d, 18) && d.id == fid && d.placeId == pid
-            && r2S(d.correctionOfFactId, 128) && d.submittedByUid == myUid() && d.createdAt == now()
+            && r2S(d.correctionOfFactId, 128) && d.submittedByUid == myUid() && cNow()
             && exists(p1('places', pid))
             && ((d.status == 'pending' && d.approvedByUid == '') || (d.status == 'approved' && d.approvedByUid == myUid() && canPub)))
           : (canPub && d.status in ['pending', 'approved', 'rejected']
@@ -3588,13 +3693,13 @@ service cloud.firestore {
 
     function dWriteOpp(oid) {
       let d = nw();
-      return authed() && d.approvedByUid == myUid() && d.updatedAt == now()
+      return authed() && d.approvedByUid == myUid() && uNow()
         && r2Str(d.title, 1, 160) && r2Str(d.description, 1, 2500) && dAsk(d.askType) && dTrust(d.trustLabel)
         && d.status in ['published', 'archived']
         && (resource == null
           ? (isSid(oid) && ks(d, 18) && d.id == oid && isSid(d.communityId) && r2Str(d.communityName, 1, 140)
             && isSid(d.resourceId) && r2Str(d.placeName, 1, 120) && r2S(d.district, 120) && r2S(d.region, 120)
-            && r2Str(d.country, 1, 100) && r2S(d.contactName, 120) && r2S(d.contactDetails, 300) && d.createdAt == now()
+            && r2Str(d.country, 1, 100) && r2S(d.contactName, 120) && r2S(d.contactDetails, 300) && cNow()
             && exists(p2('communities', d.communityId, 'resources', d.resourceId))
             && dMgrComm(d.communityId))
           : (dMgrComm(old().communityId)
@@ -3603,7 +3708,7 @@ service cloud.firestore {
 
     function dWriteDiscPerson(uid) {
       let d = nw();
-      return isOwner(uid) && d.updatedAt == now() && r2Str(d.displayName, 1, 120) && d.enabled is bool
+      return isOwner(uid) && uNow() && r2Str(d.displayName, 1, 120) && d.enabled is bool
         && (resource == null
           ? (ks(d, 9) && d.uid == uid && isValidAvatarUrl(d.avatarUrl)
             && dList(d.placeNames, 10, 120) && dList(d.placeKeys, 10, 200)
@@ -3621,13 +3726,13 @@ service cloud.firestore {
     function dWriteConnReq(rid) {
       let d = nw();
       let me = myUid();
-      return authed() && d.updatedAt == now() && (
+      return authed() && uNow() && (
         resource == null
           ? (isSid(rid)
             && (ks(d, 9) || (ks(d, 10) && r2S(d.message, 280)))
             && d.id == rid && d.fromUid == me && isSid(d.toUid) && d.toUid != me
             && rid == (me + '__' + d.toUid) && r2Str(d.fromName, 1, 120) && r2Str(d.toName, 1, 120)
-            && r2Str(d.reason, 1, 160) && d.status == 'pending' && d.createdAt == now()
+            && r2Str(d.reason, 1, 160) && d.status == 'pending' && cNow()
             && dCanReqTo(me, d.toUid))
           : (
             (old().status == 'pending' && diffOnly(['status', 'updatedAt'])
@@ -3650,7 +3755,7 @@ service cloud.firestore {
         && d.id == pairId && isSid(d.uidA) && isSid(d.uidB) && d.uidA < d.uidB
         && pairId == (d.uidA + '__' + d.uidB) && d.memberUids == [d.uidA, d.uidB]
         && (me in d.memberUids) && r2Str(d.nameA, 1, 120) && r2Str(d.nameB, 1, 120)
-        && isSid(d.requestId) && r2Str(d.reason, 1, 160) && d.createdAt == now()
+        && isSid(d.requestId) && r2Str(d.reason, 1, 160) && cNow()
         && exists(rp) && req.toUid == me
         && ((req.fromUid == d.uidA && req.toUid == d.uidB) || (req.fromUid == d.uidB && req.toUid == d.uidA))
         && ga(rp).status == 'accepted';
@@ -3709,7 +3814,7 @@ service cloud.firestore {
         && nw().verificationStatus in ['verified', 'pending', 'unverified']
         && r2S(nw().placeOfOriginName, 120) && r2S(nw().placeOfOriginCountry, 100)
         && nw().discoverable is bool && dList(nw().allowedFamilyUids, 100, 128)
-        && nw().updatedAt == now();
+        && uNow();
       allow delete: if isOwner(uid);
 
       match /sections/{sectionKey} {
@@ -3725,7 +3830,7 @@ service cloud.firestore {
           && r2S(nw().bio, 1000) && dList(nw().languages, 12, 40)
           && r2S(nw().originPlace, 160) && r2S(nw().originCountry, 100) && r2S(nw().currentCity, 120)
           && r2S(nw().work, 160) && r2S(nw().school, 160)
-          && dList(nw().items, 30, 240) && nw().updatedAt == now();
+          && dList(nw().items, 30, 240) && uNow();
       }
     }
 
@@ -3772,7 +3877,7 @@ service cloud.firestore {
       let d = nw();
       let me = myUid();
       let p = cId.split('__');
-      return authed() && r2S(cId, 264) && d.updatedAt == now()
+      return authed() && r2S(cId, 264) && uNow()
         && d.memberUids is list && d.memberUids.size() <= 50
         && d.participantNames is map && d.participantNames.keys().size() <= 50
         && ((resource == null && d.kind == 'group') || msgCanAccess(cId, resource == null ? null : old()))
@@ -3780,7 +3885,7 @@ service cloud.firestore {
           ? ((ks(d, 12) || (ks(d, 13) && ('contextCommunityId' in d) && r2S(d.contextCommunityId, 128)))
             && r2S(d.name, 120) && r2S(d.photoUrl, 300) && r2S(d.adminUid, 128)
             && r2S(d.lastMessageText, 200) && r2S(d.lastMessageSenderUid, 128)
-            && d.lastMessageAt == now() && d.createdAt == now() && nnInt(d.messageCount) && d.messageCount <= 1
+            && d.lastMessageAt == now() && cNow() && nnInt(d.messageCount) && d.messageCount <= 1
             && ((d.kind == 'direct' && d.memberUids.size() == 2 && d.memberUids[0] < d.memberUids[1]
                 && cId == ('dm__' + d.memberUids[0] + '__' + d.memberUids[1])
                 && msgPeerOk(me, d.memberUids[0] == me ? d.memberUids[1] : d.memberUids[0], ('contextCommunityId' in d) ? d.contextCommunityId : ''))
@@ -3796,7 +3901,7 @@ service cloud.firestore {
         && r2Str(d.senderName, 1, 120) && r2S(d.senderAvatarUrl, 300)
         && r2S(d.text, 2000) && r2S(d.attachmentUrl, 300) && d.attachmentType in ['', 'photo']
         && (d.text != '' || (d.attachmentType == 'photo' && d.attachmentUrl != ''))
-        && d.createdAt == now() && c.updatedAt == now() && c.lastMessageSenderUid == myUid();
+        && cNow() && c.updatedAt == now() && c.lastMessageSenderUid == myUid();
     }
 
     match /conversations/{convId} {

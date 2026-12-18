@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState, useEffect, useMemo } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from './AuthContext.tsx';
 import {
   Users,
@@ -45,6 +45,10 @@ import {
 } from '../lib/offline-sync.ts';
 
 import type { FamilySubView } from '../lib/workspace-routes.ts';
+import {
+  filterFamilyTreeGraph,
+  getFamilyTreeFilterOptions,
+} from '../lib/family-tree-list.ts';
 
 const FamilyTreeCanvas = lazy(() =>
   import('./FamilyTreeCanvas.tsx').then((m) => ({ default: m.FamilyTreeCanvas })),
@@ -110,7 +114,15 @@ interface FamilyViewProps {
   onClearExternalSearch?: () => void;
   onSearchEverywhere?: (q: string) => void;
   openSuggestionsNonce?: number;
-  requestedWallAction?: { type: 'stories' | 'events'; nonce: number } | null;
+  requestedWallAction?: { type: 'stories' | 'events'; promptId?: string; nonce: number } | null;
+  onConsumeWallAction?: () => void;
+  requestedAddMember?: {
+    anchorPersonId: number;
+    relationshipType: RelationshipType;
+    promptHint?: string;
+    nonce: number;
+  } | null;
+  onConsumeAddMember?: () => void;
 }
 
 export const FamilyView: React.FC<FamilyViewProps> = ({
@@ -127,6 +139,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
   onSearchEverywhere,
   openSuggestionsNonce = 0,
   requestedWallAction = null,
+  onConsumeWallAction,
+  requestedAddMember = null,
+  onConsumeAddMember,
 }) => {
   const { currentUser, idToken, refreshOverview, userOverview } = useAuth();
   const { t } = useTranslation();
@@ -162,6 +177,18 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
       setShowSuggestionsModal(true);
     }
   }, [openSuggestionsNonce]);
+
+  const lastHandledAddMemberNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!requestedAddMember || requestedAddMember.nonce <= lastHandledAddMemberNonceRef.current) {
+      return;
+    }
+    lastHandledAddMemberNonceRef.current = requestedAddMember.nonce;
+    openAddModalFor(requestedAddMember.anchorPersonId, requestedAddMember.relationshipType, {
+      promptHint: requestedAddMember.promptHint,
+    });
+    onConsumeAddMember?.();
+  }, [requestedAddMember, onConsumeAddMember]);
   const [loading, setLoading] = useState(true);
   const isCurrentUserMinor = isUnder18Ymd(userOverview?.profile.birthDate);
 
@@ -680,13 +707,44 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     return surname ? `${surname} branch` : 'Your branch';
   }, [treeData?.self.lastName, userOverview?.profile.lastName]);
 
+  const treeFilterOptions = useMemo(
+    () => (treeData ? getFamilyTreeFilterOptions(treeData) : []),
+    [treeData],
+  );
+
+  const lineageTreeFilterOptions = useMemo(
+    () => treeFilterOptions.filter((o) => o.group === 'lineage'),
+    [treeFilterOptions],
+  );
+
+  const statusTreeFilterOptions = useMemo(
+    () => treeFilterOptions.filter((o) => o.group === 'status'),
+    [treeFilterOptions],
+  );
+
   const activeSharedBranch = useMemo(
     () =>
-      selectedBranchKey !== 'own'
+      selectedBranchKey !== 'own' && !selectedBranchKey.startsWith('group:')
         ? sharedBranches.find((b) => b.branchKey === selectedBranchKey) || null
         : null,
     [selectedBranchKey, sharedBranches],
   );
+
+  const effectiveTreeFilterKey = useMemo(() => {
+    if (selectedBranchKey === 'own') return 'own';
+    if (activeSharedBranch) return selectedBranchKey;
+    if (treeFilterOptions.some((o) => o.key === selectedBranchKey)) {
+      return selectedBranchKey;
+    }
+    return 'own';
+  }, [selectedBranchKey, activeSharedBranch, treeFilterOptions]);
+
+  const filteredTreeResult = useMemo(
+    () => (treeData ? filterFamilyTreeGraph(treeData, effectiveTreeFilterKey) : null),
+    [treeData, effectiveTreeFilterKey],
+  );
+
+  const totalTreePeopleCount = treeData ? treeData.nodes.length : 0;
 
   const suggestedEditsBanner =
     pendingSuggestionsCount > 0 ? (
@@ -846,6 +904,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 externalSearchQuery={externalSearchQuery}
                 topBanner={suggestedEditsBanner}
                 requestedWallAction={requestedWallAction}
+                onConsumeWallAction={onConsumeWallAction}
               />
             </Suspense>
           ) : subView === 'traits' ? (
@@ -863,27 +922,46 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
             ) : null
           ) : subView === 'tree' ? (
             <div className="space-y-3">
-              {/* Top-left branch selector pill + Top-right 3-way Chart / Lineage / List toggle */}
+              {/* Top-left tree grouping & branch filter + Top-right 3-way Chart / Lineage / List toggle */}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                {sharedBranches.length > 0 ? (
-                  <select
-                    aria-label="Choose family branch"
-                    value={selectedBranchKey}
-                    onChange={(e) => setSelectedBranchKey(e.target.value)}
-                    className="min-h-11 min-w-0 flex-1 sm:flex-initial max-w-full rounded-full border border-gs-border bg-gs-surface px-3.5 py-2 text-[13px] font-semibold text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                  >
-                    <option value="own">{ownBranchLabel}</option>
-                    {sharedBranches.map((b) => (
-                      <option key={b.branchKey} value={b.branchKey}>
-                        {b.branchLabel}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="inline-flex min-h-11 max-w-full items-center rounded-full border border-gs-border bg-gs-surface px-3.5 py-2 text-[13px] font-semibold leading-tight text-gs-text break-words">
-                    {ownBranchLabel}
-                  </span>
-                )}
+                <select
+                  aria-label="Filter family tree"
+                  value={effectiveTreeFilterKey}
+                  onChange={(e) => setSelectedBranchKey(e.target.value)}
+                  className="min-h-11 min-w-0 flex-1 sm:flex-initial max-w-full rounded-full border border-gs-border bg-gs-surface px-3.5 py-2 text-[13px] font-semibold text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                >
+                  <option value="own">
+                    All family · {ownBranchLabel}
+                    {totalTreePeopleCount > 0 ? ` (${totalTreePeopleCount})` : ''}
+                  </option>
+                  {lineageTreeFilterOptions.length > 0 && (
+                    <optgroup label="Family groupings">
+                      {lineageTreeFilterOptions.map((opt) => (
+                        <option key={opt.key} value={opt.key}>
+                          {opt.label} ({opt.count})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {statusTreeFilterOptions.length > 0 && (
+                    <optgroup label="By status">
+                      {statusTreeFilterOptions.map((opt) => (
+                        <option key={opt.key} value={opt.key}>
+                          {opt.label} ({opt.count})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {sharedBranches.length > 0 && (
+                    <optgroup label="Shared with you">
+                      {sharedBranches.map((b) => (
+                        <option key={b.branchKey} value={b.branchKey}>
+                          {b.branchLabel}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
 
                 <div
                   role="group"
@@ -917,6 +995,25 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   })}
                 </div>
               </div>
+
+              {filteredTreeResult?.isFiltered && filteredTreeResult.activeOption && !activeSharedBranch && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-gs-border bg-gs-surface px-3.5 py-2 text-[12px]">
+                  <span className="min-w-0 truncate text-gs-muted">
+                    Showing{' '}
+                    <strong className="font-semibold text-gs-text">
+                      {filteredTreeResult.tree.nodes.length}
+                    </strong>{' '}
+                    of {totalTreePeopleCount} · {filteredTreeResult.activeOption.label}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBranchKey('own')}
+                    className="min-h-9 shrink-0 rounded-full px-2.5 text-[12px] font-semibold text-gs-green hover:bg-gs-green-tint transition focus-visible:outline-2 focus-visible:outline-gs-green"
+                  >
+                    Show all
+                  </button>
+                </div>
+              )}
 
               {loading ? (
                 <div className="bg-gs-surface rounded-2xl border border-gs-border p-12 text-center space-y-2.5">
@@ -994,7 +1091,10 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   }
                 >
                   <FamilyTreeCanvas
-                    tree={treeData}
+                    tree={filteredTreeResult ? filteredTreeResult.tree : treeData}
+                    sourceTree={treeData}
+                    activeFilterKey={effectiveTreeFilterKey}
+                    activeFilterLabel={filteredTreeResult?.activeOption?.label || null}
                     layoutStyle={treeViewMode}
                     externalSearchQuery={externalSearchQuery}
                     onSelectNode={(node) => setSelectedNode(node)}
@@ -1369,15 +1469,17 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
         </div>
       )}
 
-      {/* Floating CTA ONLY on Members and Tree */}
+      {/* Floating CTA ONLY on Members and Tree — compact rounded square on mobile, labeled pill on desktop */}
       {!selectedNode && (subView === 'overview' || subView === 'tree') && (
         <button
           type="button"
+          aria-label="Add family member"
+          title="Add family member"
           onClick={() => openAddModalFor(0, 'parent')}
-          className="fixed right-4 bottom-20 md:bottom-6 z-30 inline-flex h-[52px] items-center gap-2 rounded-[26px] bg-gs-green px-5 text-[15px] font-bold text-white shadow-lg hover:opacity-95 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+          className="fixed right-4 bottom-20 md:bottom-6 z-30 inline-flex h-12 w-12 md:h-[52px] md:w-auto items-center justify-center md:gap-2 rounded-2xl md:rounded-[26px] bg-gs-green md:px-5 text-[15px] font-bold text-white shadow-lg hover:opacity-95 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
         >
           <Plus className="w-5 h-5 shrink-0" aria-hidden="true" />
-          <span>Add family member</span>
+          <span className="hidden md:inline">Add family member</span>
         </button>
       )}
 

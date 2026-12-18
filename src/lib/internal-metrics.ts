@@ -169,7 +169,7 @@ function handleMetricWriteError(error: unknown, operationType: OperationType, pa
   }
 }
 
-async function incrementSummaryCounters(deltas: {
+export interface SummaryMetricDeltas {
   totalUsers?: number;
   usersWithHomePlace?: number;
   returningUsers?: number;
@@ -182,88 +182,260 @@ async function incrementSummaryCounters(deltas: {
   directoryListings?: number;
   disputesOpened?: number;
   disputesClosed?: number;
-}): Promise<void> {
+  accountDeletions?: number;
+  dataExports?: number;
+  consentRevocations?: number;
+  places?: number;
+  placeFactsApproved?: number;
+  placeFactsPending?: number;
+  placeFactsDisputed?: number;
+  communityResourcesPublished?: number;
+  communityResourcesPending?: number;
+  publicOpportunities?: number;
+  opportunityEnquiries?: number;
+  pendingJoinRequests?: number;
+  communityNotices?: number;
+  communityPollsOpen?: number;
+  communityPollsTotal?: number;
+  heritageLinks?: number;
+  communityInvites?: number;
+  verificationsSelfReported?: number;
+  verificationsCommunityConfirmed?: number;
+  verificationsVerified?: number;
+  stories?: number;
+  sharedStories?: number;
+  wallPosts?: number;
+  familyEvents?: number;
+  familyGroups?: number;
+  childProfiles?: number;
+  childHandovers?: number;
+  branchPermissions?: number;
+  discoverableProfiles?: number;
+  connectionRequestsSent?: number;
+  connectionsActive?: number;
+  conversations?: number;
+}
+
+export interface WeeklyMetricDeltas {
+  activeFamilies?: number;
+  returningUsers?: number;
+  invitationsSent?: number;
+  invitationsAccepted?: number;
+  stewardsAppointed?: number;
+  joinRequestsApproved?: number;
+  directoryListings?: number;
+  disputesOpened?: number;
+  disputesClosed?: number;
+  stories?: number;
+  wallPosts?: number;
+  familyEvents?: number;
+  connectionsActive?: number;
+  conversations?: number;
+  placeFactsSubmitted?: number;
+  communityNotices?: number;
+  dataExports?: number;
+  accountDeletions?: number;
+}
+
+const SUMMARY_DELTA_FIELD_MAP: Array<[keyof SummaryMetricDeltas, string]> = [
+  ['communitiesForming', 'communitiesFormingCount'],
+  ['communitiesActive', 'communitiesActiveCount'],
+  ['stewardsAppointed', 'stewardsAppointedCount'],
+  ['joinRequestsApproved', 'joinRequestsApprovedCount'],
+  ['directoryListings', 'directoryListingsCount'],
+  ['disputesOpened', 'disputesOpenedCount'],
+  ['disputesClosed', 'disputesClosedCount'],
+  ['accountDeletions', 'accountDeletionsCount'],
+  ['dataExports', 'dataExportsCount'],
+  ['consentRevocations', 'consentRevocationsCount'],
+  ['places', 'placesCount'],
+  ['placeFactsApproved', 'placeFactsApprovedCount'],
+  ['placeFactsPending', 'placeFactsPendingCount'],
+  ['placeFactsDisputed', 'placeFactsDisputedCount'],
+  ['communityResourcesPublished', 'communityResourcesPublishedCount'],
+  ['communityResourcesPending', 'communityResourcesPendingCount'],
+  ['publicOpportunities', 'publicOpportunitiesCount'],
+  ['opportunityEnquiries', 'opportunityEnquiriesCount'],
+  ['pendingJoinRequests', 'pendingJoinRequestsCount'],
+  ['communityNotices', 'communityNoticesCount'],
+  ['communityPollsOpen', 'communityPollsOpenCount'],
+  ['communityPollsTotal', 'communityPollsTotalCount'],
+  ['heritageLinks', 'heritageLinksCount'],
+  ['communityInvites', 'communityInvitesCount'],
+  ['verificationsSelfReported', 'verificationsSelfReportedCount'],
+  ['verificationsCommunityConfirmed', 'verificationsCommunityConfirmedCount'],
+  ['verificationsVerified', 'verificationsVerifiedCount'],
+  ['stories', 'storiesCount'],
+  ['sharedStories', 'sharedStoriesCount'],
+  ['wallPosts', 'wallPostsCount'],
+  ['familyEvents', 'familyEventsCount'],
+  ['familyGroups', 'familyGroupsCount'],
+  ['childProfiles', 'childProfilesCount'],
+  ['childHandovers', 'childHandoversCount'],
+  ['branchPermissions', 'branchPermissionsCount'],
+  ['discoverableProfiles', 'discoverableProfilesCount'],
+  ['connectionRequestsSent', 'connectionRequestsSentCount'],
+  ['connectionsActive', 'connectionsActiveCount'],
+  ['conversations', 'conversationsCount'],
+];
+
+const WEEKLY_DELTA_FIELD_MAP: Array<[keyof WeeklyMetricDeltas, string]> = [
+  ['stewardsAppointed', 'stewardsAppointedCount'],
+  ['joinRequestsApproved', 'joinRequestsApprovedCount'],
+  ['directoryListings', 'directoryListingsCount'],
+  ['disputesOpened', 'disputesOpenedCount'],
+  ['disputesClosed', 'disputesClosedCount'],
+  ['stories', 'storiesCount'],
+  ['wallPosts', 'wallPostsCount'],
+  ['familyEvents', 'familyEventsCount'],
+  ['connectionsActive', 'connectionsActiveCount'],
+  ['conversations', 'conversationsCount'],
+  ['placeFactsSubmitted', 'placeFactsSubmittedCount'],
+  ['communityNotices', 'communityNoticesCount'],
+  ['dataExports', 'dataExportsCount'],
+  ['accountDeletions', 'accountDeletionsCount'],
+];
+
+async function incrementSummaryCounters(deltas: SummaryMetricDeltas): Promise<void> {
   const path = 'internalMetricSummary/global';
+  const payload: Record<string, unknown> = {
+    id: 'global',
+    totalUsersCount: increment(deltas.totalUsers ?? 0),
+    usersWithHomePlaceCount: increment(deltas.usersWithHomePlace ?? 0),
+    returningUsersCount: increment(deltas.returningUsers ?? 0),
+    invitationsSentCount: increment(deltas.invitationsSent ?? 0),
+    invitationsAcceptedCount: increment(deltas.invitationsAccepted ?? 0),
+    updatedAt: serverTimestamp(),
+  };
+
+  let hasNegativeDelta = false;
+  for (const [key, field] of SUMMARY_DELTA_FIELD_MAP) {
+    const val = deltas[key];
+    if (typeof val === 'number' && val !== 0) {
+      if (val < 0) hasNegativeDelta = true;
+      payload[field] = increment(val);
+    }
+  }
+  if ((deltas.totalUsers ?? 0) < 0 || (deltas.usersWithHomePlace ?? 0) < 0) {
+    hasNegativeDelta = true;
+  }
+
   try {
-    await setDoc(
-      doc(db, 'internalMetricSummary', 'global'),
-      {
+    if (!hasNegativeDelta) {
+      await setDoc(doc(db, 'internalMetricSummary', 'global'), payload, { merge: true });
+      return;
+    }
+
+    // Clamp decrements at 0 in a transaction so rules nnInt() never rejects a decrement on 0
+    const summaryRef = doc(db, 'internalMetricSummary', 'global');
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(summaryRef);
+      const prev = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
+      const next: Record<string, unknown> = {
         id: 'global',
-        totalUsersCount: increment(deltas.totalUsers ?? 0),
-        usersWithHomePlaceCount: increment(deltas.usersWithHomePlace ?? 0),
-        returningUsersCount: increment(deltas.returningUsers ?? 0),
-        invitationsSentCount: increment(deltas.invitationsSent ?? 0),
-        invitationsAcceptedCount: increment(deltas.invitationsAccepted ?? 0),
-        ...(deltas.communitiesForming
-          ? { communitiesFormingCount: increment(deltas.communitiesForming) }
-          : {}),
-        ...(deltas.communitiesActive
-          ? { communitiesActiveCount: increment(deltas.communitiesActive) }
-          : {}),
-        ...(deltas.stewardsAppointed
-          ? { stewardsAppointedCount: increment(deltas.stewardsAppointed) }
-          : {}),
-        ...(deltas.joinRequestsApproved
-          ? { joinRequestsApprovedCount: increment(deltas.joinRequestsApproved) }
-          : {}),
-        ...(deltas.directoryListings
-          ? { directoryListingsCount: increment(deltas.directoryListings) }
-          : {}),
-        ...(deltas.disputesOpened ? { disputesOpenedCount: increment(deltas.disputesOpened) } : {}),
-        ...(deltas.disputesClosed ? { disputesClosedCount: increment(deltas.disputesClosed) } : {}),
+        totalUsersCount: Math.max(0, Math.trunc(Number(prev.totalUsersCount || 0)) + (deltas.totalUsers ?? 0)),
+        usersWithHomePlaceCount: Math.max(
+          0,
+          Math.trunc(Number(prev.usersWithHomePlaceCount || 0)) + (deltas.usersWithHomePlace ?? 0),
+        ),
+        returningUsersCount: Math.max(
+          0,
+          Math.trunc(Number(prev.returningUsersCount || 0)) + (deltas.returningUsers ?? 0),
+        ),
+        invitationsSentCount: Math.max(
+          0,
+          Math.trunc(Number(prev.invitationsSentCount || 0)) + (deltas.invitationsSent ?? 0),
+        ),
+        invitationsAcceptedCount: Math.max(
+          0,
+          Math.trunc(Number(prev.invitationsAcceptedCount || 0)) + (deltas.invitationsAccepted ?? 0),
+        ),
         updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
+      };
+      for (const [key, field] of SUMMARY_DELTA_FIELD_MAP) {
+        const val = deltas[key];
+        if (typeof val === 'number' && val !== 0) {
+          next[field] = Math.max(0, Math.trunc(Number(prev[field] || 0)) + val);
+        }
+      }
+      tx.set(summaryRef, next, { merge: true });
+    });
   } catch (error) {
     handleMetricWriteError(error, OperationType.WRITE, path);
   }
 }
 
 async function incrementWeeklyCounters(
-  deltas: {
-    activeFamilies?: number;
-    returningUsers?: number;
-    invitationsSent?: number;
-    invitationsAccepted?: number;
-    stewardsAppointed?: number;
-    joinRequestsApproved?: number;
-    directoryListings?: number;
-    disputesOpened?: number;
-    disputesClosed?: number;
-  },
+  deltas: WeeklyMetricDeltas,
   weekInfo: IsoWeekInfo = getUtcIsoWeekInfo(),
 ): Promise<void> {
   const path = `internalWeeklyMetrics/${weekInfo.weekId}`;
+  const payload: Record<string, unknown> = {
+    id: weekInfo.weekId,
+    weekKey: weekInfo.weekKey,
+    weekStartIso: weekInfo.weekStartIso,
+    weekEndIso: weekInfo.weekEndIso,
+    activeFamiliesCount: increment(deltas.activeFamilies ?? 0),
+    returningUsersCount: increment(deltas.returningUsers ?? 0),
+    invitationsSentCount: increment(deltas.invitationsSent ?? 0),
+    invitationsAcceptedCount: increment(deltas.invitationsAccepted ?? 0),
+    updatedAt: serverTimestamp(),
+  };
+  for (const [key, field] of WEEKLY_DELTA_FIELD_MAP) {
+    const val = deltas[key];
+    if (typeof val === 'number' && val > 0) {
+      payload[field] = increment(val);
+    }
+  }
   try {
-    await setDoc(
-      doc(db, 'internalWeeklyMetrics', weekInfo.weekId),
-      {
-        id: weekInfo.weekId,
-        weekKey: weekInfo.weekKey,
-        weekStartIso: weekInfo.weekStartIso,
-        weekEndIso: weekInfo.weekEndIso,
-        activeFamiliesCount: increment(deltas.activeFamilies ?? 0),
-        returningUsersCount: increment(deltas.returningUsers ?? 0),
-        invitationsSentCount: increment(deltas.invitationsSent ?? 0),
-        invitationsAcceptedCount: increment(deltas.invitationsAccepted ?? 0),
-        ...(deltas.stewardsAppointed
-          ? { stewardsAppointedCount: increment(deltas.stewardsAppointed) }
-          : {}),
-        ...(deltas.joinRequestsApproved
-          ? { joinRequestsApprovedCount: increment(deltas.joinRequestsApproved) }
-          : {}),
-        ...(deltas.directoryListings
-          ? { directoryListingsCount: increment(deltas.directoryListings) }
-          : {}),
-        ...(deltas.disputesOpened ? { disputesOpenedCount: increment(deltas.disputesOpened) } : {}),
-        ...(deltas.disputesClosed ? { disputesClosedCount: increment(deltas.disputesClosed) } : {}),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
+    await setDoc(doc(db, 'internalWeeklyMetrics', weekInfo.weekId), payload, { merge: true });
   } catch (error) {
     handleMetricWriteError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function recordEngagementMetricFs(
+  summaryDeltas: SummaryMetricDeltas,
+  weeklyDeltas?: WeeklyMetricDeltas,
+): Promise<void> {
+  if (isCurrentUserExcludedFromMetrics()) return;
+  const tasks: Array<Promise<void>> = [incrementSummaryCounters(summaryDeltas)];
+  if (weeklyDeltas && Object.keys(weeklyDeltas).length > 0) {
+    tasks.push(incrementWeeklyCounters(weeklyDeltas));
+  }
+  await Promise.all(tasks);
+}
+
+export async function recordModerationTicketFs(input: {
+  targetKind: 'wall_post' | 'community_notice';
+  targetId: string;
+  scopeCode: string;
+  scopeName: string;
+  reason: string;
+  reporterNote?: string;
+  reporterUid: string;
+}): Promise<void> {
+  const nowMs = Date.now();
+  const reportId = `mod_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const path = `moderationReports/${reportId}`;
+  try {
+    await setDoc(doc(db, 'moderationReports', reportId), {
+      id: reportId,
+      targetKind: input.targetKind,
+      targetId: input.targetId.slice(0, 128),
+      scopeCode: input.scopeCode.slice(0, 64) || 'SCOPE',
+      scopeName: (input.scopeName || '').slice(0, 120),
+      reason: (input.reason || 'other').slice(0, 120),
+      reporterNote: (input.reporterNote || '').slice(0, 400),
+      reporterUid: input.reporterUid.slice(0, 128),
+      status: 'open',
+      reviewedByUid: '',
+      resolutionNote: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleMetricWriteError(error, OperationType.CREATE, path);
   }
 }
 
@@ -386,26 +558,19 @@ export async function recordAccountDeletedMetricFs(
 ): Promise<void> {
   if (isCurrentUserExcludedFromMetrics()) return;
   const scope = hashScopeKey(uid);
-  const userCounted = readLocalMarker(`gs_m_usr_${scope}`) === '1';
-  const homeCounted = hadHomePlace && readLocalMarker(`gs_m_hp_${scope}`) === '1';
-
   removeLocalMarker(`gs_m_usr_${scope}`);
   removeLocalMarker(`gs_m_hp_${scope}`);
   removeLocalMarker(`gs_m_fam_${scope}`);
   removeLocalMarker(`gs_m_ret_${scope}`);
 
-  if (!userCounted && !homeCounted) return;
-
-  const path = 'internalMetricSummary/global';
-  try {
-    await updateDoc(doc(db, 'internalMetricSummary', 'global'), {
-      ...(userCounted ? { totalUsersCount: increment(-1) } : {}),
-      ...(homeCounted ? { usersWithHomePlaceCount: increment(-1) } : {}),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleMetricWriteError(error, OperationType.UPDATE, path);
-  }
+  await Promise.all([
+    incrementSummaryCounters({
+      totalUsers: -1,
+      usersWithHomePlace: hadHomePlace ? -1 : 0,
+      accountDeletions: 1,
+    }),
+    incrementWeeklyCounters({ accountDeletions: 1 }),
+  ]);
 }
 
 export async function recordCommunityProposedMetricFs(): Promise<void> {
@@ -533,6 +698,15 @@ function mapWeeklyDoc(
     directoryListingsCount: Math.max(0, Number(raw?.directoryListingsCount || 0)),
     disputesOpenedCount: Math.max(0, Number(raw?.disputesOpenedCount || 0)),
     disputesClosedCount: Math.max(0, Number(raw?.disputesClosedCount || 0)),
+    storiesCount: Math.max(0, Number(raw?.storiesCount || 0)),
+    wallPostsCount: Math.max(0, Number(raw?.wallPostsCount || 0)),
+    familyEventsCount: Math.max(0, Number(raw?.familyEventsCount || 0)),
+    connectionsActiveCount: Math.max(0, Number(raw?.connectionsActiveCount || 0)),
+    conversationsCount: Math.max(0, Number(raw?.conversationsCount || 0)),
+    placeFactsSubmittedCount: Math.max(0, Number(raw?.placeFactsSubmittedCount || 0)),
+    communityNoticesCount: Math.max(0, Number(raw?.communityNoticesCount || 0)),
+    dataExportsCount: Math.max(0, Number(raw?.dataExportsCount || 0)),
+    accountDeletionsCount: Math.max(0, Number(raw?.accountDeletionsCount || 0)),
     updatedAt: raw?.updatedAt ? safeTimestampToIso(raw.updatedAt) : new Date(0).toISOString(),
   };
 }
@@ -549,6 +723,9 @@ export async function reconcileInternalMetricsBaselineFs(input: {
   currentWeekInvitationsAcceptedBaseline: number;
   communitiesFormingBaseline?: number;
   communitiesActiveBaseline?: number;
+  placesBaseline?: number;
+  publicOpportunitiesBaseline?: number;
+  discoverableProfilesBaseline?: number;
 }): Promise<void> {
   const weekInfo = getUtcIsoWeekInfo();
   const summaryRef = doc(db, 'internalMetricSummary', 'global');
@@ -600,22 +777,35 @@ export async function reconcileInternalMetricsBaselineFs(input: {
         Number(prevSummary.communitiesActiveCount ?? -1) !== nextActive);
 
     if (summaryNeedsWrite) {
-      await setDoc(summaryRef, {
-        id: 'global',
-        totalUsersCount: nextTotalUsers,
-        usersWithHomePlaceCount: nextUsersWithHome,
-        returningUsersCount: nextReturningTotal,
-        invitationsSentCount: nextSentTotal,
-        invitationsAcceptedCount: nextAcceptedTotal,
-        communitiesFormingCount: nextForming,
-        communitiesActiveCount: nextActive,
-        stewardsAppointedCount: curStewardsTotal,
-        joinRequestsApprovedCount: curApprovedTotal,
-        directoryListingsCount: curDirectoryTotal,
-        disputesOpenedCount: curDisputesOpenTotal,
-        disputesClosedCount: curDisputesClosedTotal,
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(
+        summaryRef,
+        {
+          id: 'global',
+          totalUsersCount: nextTotalUsers,
+          usersWithHomePlaceCount: nextUsersWithHome,
+          returningUsersCount: nextReturningTotal,
+          invitationsSentCount: nextSentTotal,
+          invitationsAcceptedCount: nextAcceptedTotal,
+          communitiesFormingCount: nextForming,
+          communitiesActiveCount: nextActive,
+          stewardsAppointedCount: curStewardsTotal,
+          joinRequestsApprovedCount: curApprovedTotal,
+          directoryListingsCount: curDirectoryTotal,
+          disputesOpenedCount: curDisputesOpenTotal,
+          disputesClosedCount: curDisputesClosedTotal,
+          ...(typeof input.placesBaseline === 'number'
+            ? { placesCount: Math.max(0, Math.trunc(input.placesBaseline)) }
+            : {}),
+          ...(typeof input.publicOpportunitiesBaseline === 'number'
+            ? { publicOpportunitiesCount: Math.max(0, Math.trunc(input.publicOpportunitiesBaseline)) }
+            : {}),
+          ...(typeof input.discoverableProfilesBaseline === 'number'
+            ? { discoverableProfilesCount: Math.max(0, Math.trunc(input.discoverableProfilesBaseline)) }
+            : {}),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
     }
 
     const nextWeekActive = Math.max(
@@ -648,22 +838,26 @@ export async function reconcileInternalMetricsBaselineFs(input: {
       Number(prevWeek.invitationsAcceptedCount || 0) !== nextWeekAccepted;
 
     if (weekNeedsWrite) {
-      await setDoc(weekRef, {
-        id: weekInfo.weekId,
-        weekKey: weekInfo.weekKey,
-        weekStartIso: weekInfo.weekStartIso,
-        weekEndIso: weekInfo.weekEndIso,
-        activeFamiliesCount: nextWeekActive,
-        returningUsersCount: nextWeekReturning,
-        invitationsSentCount: nextWeekSent,
-        invitationsAcceptedCount: nextWeekAccepted,
-        stewardsAppointedCount: curWeekStewards,
-        joinRequestsApprovedCount: curWeekApproved,
-        directoryListingsCount: curWeekDirectory,
-        disputesOpenedCount: curWeekDisputesOpen,
-        disputesClosedCount: curWeekDisputesClosed,
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(
+        weekRef,
+        {
+          id: weekInfo.weekId,
+          weekKey: weekInfo.weekKey,
+          weekStartIso: weekInfo.weekStartIso,
+          weekEndIso: weekInfo.weekEndIso,
+          activeFamiliesCount: nextWeekActive,
+          returningUsersCount: nextWeekReturning,
+          invitationsSentCount: nextWeekSent,
+          invitationsAcceptedCount: nextWeekAccepted,
+          stewardsAppointedCount: curWeekStewards,
+          joinRequestsApprovedCount: curWeekApproved,
+          directoryListingsCount: curWeekDirectory,
+          disputesOpenedCount: curWeekDisputesOpen,
+          disputesClosedCount: curWeekDisputesClosed,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
     }
   } catch (error) {
     handleMetricWriteError(error, OperationType.WRITE, 'internalMetricSummary/global');
@@ -703,20 +897,53 @@ export async function getInternalMetricsFs(weekCount: number = 8): Promise<Inter
   const homePlaceSharePercent =
     totalUsersCount > 0 ? Math.round((usersWithHomePlaceCount / totalUsersCount) * 100) : 0;
 
+  const n = (k: string): number => Math.max(0, Number(summaryRaw?.[k] || 0));
   const summary: InternalMetricSummaryRecord = {
     id: 'global',
     totalUsersCount,
     usersWithHomePlaceCount,
-    returningUsersCount: Math.max(0, Number(summaryRaw?.returningUsersCount || 0)),
-    invitationsSentCount: Math.max(0, Number(summaryRaw?.invitationsSentCount || 0)),
-    invitationsAcceptedCount: Math.max(0, Number(summaryRaw?.invitationsAcceptedCount || 0)),
-    communitiesFormingCount: Math.max(0, Number(summaryRaw?.communitiesFormingCount || 0)),
-    communitiesActiveCount: Math.max(0, Number(summaryRaw?.communitiesActiveCount || 0)),
-    stewardsAppointedCount: Math.max(0, Number(summaryRaw?.stewardsAppointedCount || 0)),
-    joinRequestsApprovedCount: Math.max(0, Number(summaryRaw?.joinRequestsApprovedCount || 0)),
-    directoryListingsCount: Math.max(0, Number(summaryRaw?.directoryListingsCount || 0)),
-    disputesOpenedCount: Math.max(0, Number(summaryRaw?.disputesOpenedCount || 0)),
-    disputesClosedCount: Math.max(0, Number(summaryRaw?.disputesClosedCount || 0)),
+    returningUsersCount: n('returningUsersCount'),
+    invitationsSentCount: n('invitationsSentCount'),
+    invitationsAcceptedCount: n('invitationsAcceptedCount'),
+    communitiesFormingCount: n('communitiesFormingCount'),
+    communitiesActiveCount: n('communitiesActiveCount'),
+    stewardsAppointedCount: n('stewardsAppointedCount'),
+    joinRequestsApprovedCount: n('joinRequestsApprovedCount'),
+    directoryListingsCount: n('directoryListingsCount'),
+    disputesOpenedCount: n('disputesOpenedCount'),
+    disputesClosedCount: n('disputesClosedCount'),
+    accountDeletionsCount: n('accountDeletionsCount'),
+    dataExportsCount: n('dataExportsCount'),
+    consentRevocationsCount: n('consentRevocationsCount'),
+    placesCount: n('placesCount'),
+    placeFactsApprovedCount: n('placeFactsApprovedCount'),
+    placeFactsPendingCount: n('placeFactsPendingCount'),
+    placeFactsDisputedCount: n('placeFactsDisputedCount'),
+    communityResourcesPublishedCount: n('communityResourcesPublishedCount'),
+    communityResourcesPendingCount: n('communityResourcesPendingCount'),
+    publicOpportunitiesCount: n('publicOpportunitiesCount'),
+    opportunityEnquiriesCount: n('opportunityEnquiriesCount'),
+    pendingJoinRequestsCount: n('pendingJoinRequestsCount'),
+    communityNoticesCount: n('communityNoticesCount'),
+    communityPollsOpenCount: n('communityPollsOpenCount'),
+    communityPollsTotalCount: n('communityPollsTotalCount'),
+    heritageLinksCount: n('heritageLinksCount'),
+    communityInvitesCount: n('communityInvitesCount'),
+    verificationsSelfReportedCount: n('verificationsSelfReportedCount'),
+    verificationsCommunityConfirmedCount: n('verificationsCommunityConfirmedCount'),
+    verificationsVerifiedCount: n('verificationsVerifiedCount'),
+    storiesCount: n('storiesCount'),
+    sharedStoriesCount: n('sharedStoriesCount'),
+    wallPostsCount: n('wallPostsCount'),
+    familyEventsCount: n('familyEventsCount'),
+    familyGroupsCount: n('familyGroupsCount'),
+    childProfilesCount: n('childProfilesCount'),
+    childHandoversCount: n('childHandoversCount'),
+    branchPermissionsCount: n('branchPermissionsCount'),
+    discoverableProfilesCount: n('discoverableProfilesCount'),
+    connectionRequestsSentCount: n('connectionRequestsSentCount'),
+    connectionsActiveCount: n('connectionsActiveCount'),
+    conversationsCount: n('conversationsCount'),
     updatedAt: summaryRaw?.updatedAt ? safeTimestampToIso(summaryRaw.updatedAt) : new Date(0).toISOString(),
   };
 

@@ -16,6 +16,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase.ts';
+import { recordEngagementMetricFs } from './internal-metrics.ts';
 import {
   getUserFamilyFs,
   getUserFamilyGroupsFs,
@@ -368,6 +369,7 @@ export async function createGroupConversationFs(params: {
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `conversations/${convId}`);
   }
+  void recordEngagementMetricFs({ conversations: 1 }, { conversations: 1 });
 
   const currentMemberUids = [...initialMemberUids];
   const currentParticipantNames: Record<string, string> = { ...initialParticipantNames };
@@ -515,6 +517,9 @@ export async function sendChatMessageFs(params: {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `conversations/${params.convId}/messages/${msgId}`);
+  }
+  if (!params.existingConv) {
+    void recordEngagementMetricFs({ conversations: 1 }, { conversations: 1 });
   }
 }
 

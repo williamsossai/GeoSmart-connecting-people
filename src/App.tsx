@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from
 import { AuthProvider, useAuth } from './components/AuthContext.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { Navigation } from './components/Navigation.tsx';
-import { HomeOverview } from './components/HomeOverview.tsx';
+import { HomeOverview, type HomeAddFamilyRequest } from './components/HomeOverview.tsx';
 import { WorkspaceNavigation } from './components/WorkspaceNavigation.tsx';
 import {
   InvitationNotificationsProvider,
@@ -130,12 +130,6 @@ const AdminConsole = lazy(() =>
 const OnboardingModal = lazy(() =>
   import('./components/OnboardingModal.tsx').then((m) => ({ default: m.OnboardingModal })),
 );
-const EditProfileModal = lazy(() =>
-  import('./components/EditProfileModal.tsx').then((m) => ({ default: m.EditProfileModal })),
-);
-const SettingsModal = lazy(() =>
-  import('./components/SettingsModal.tsx').then((m) => ({ default: m.SettingsModal })),
-);
 const DeleteAccountModal = lazy(() =>
   import('./components/DeleteAccountModal.tsx').then((m) => ({ default: m.DeleteAccountModal })),
 );
@@ -232,8 +226,6 @@ const MainAppContent: React.FC = () => {
 
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-  const [isEditProfileModalOpen, setIsEditProfileModalOpen] = useState(false);
-  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [verificationNotice, setVerificationNotice] = useState<string | null>(null);
   const [verificationBusy, setVerificationBusy] = useState(false);
   const [handoverReviewProfile, setHandoverReviewProfile] = useState<ChildProfileRecord | null>(null);
@@ -277,8 +269,12 @@ const MainAppContent: React.FC = () => {
   const [openFamilySuggestionsNonce, setOpenFamilySuggestionsNonce] = useState(0);
   const [requestedWallAction, setRequestedWallAction] = useState<{
     type: 'stories' | 'events';
+    promptId?: string;
     nonce: number;
   } | null>(null);
+  const [requestedAddFamilyMember, setRequestedAddFamilyMember] = useState<
+    (HomeAddFamilyRequest & { nonce: number }) | null
+  >(null);
 
   // Unified Notifications state (real Firestore sources, newest first)
   const [notificationItems, setNotificationItems] = useState<AppNotificationItem[]>([]);
@@ -1256,8 +1252,6 @@ const MainAppContent: React.FC = () => {
   const hideMobileBottomBar =
     isViewingChat ||
     (isDeeperScreen && !keepBottomBarOnDeeperScreen) ||
-    isEditProfileModalOpen ||
-    isSettingsModalOpen ||
     isDeleteModalOpen ||
     Boolean(handoverReviewProfile) ||
     Boolean(userOverview && !userOverview.user.onboardingCompleted);
@@ -1407,6 +1401,7 @@ const MainAppContent: React.FC = () => {
                 onOpenPlaceTarget={openPlacePage}
               />
               <HomeOverview
+                isActive={!isOverlayActive && workspaceRoute.section === 'overview'}
                 onNavigate={(tab, familyView) => navigateTo(tab, familyView)}
                 onOpenPlace={openPlacePage}
                 onOpenCommunityWorkspace={(communityId, tab) => {
@@ -1425,6 +1420,35 @@ const MainAppContent: React.FC = () => {
                   });
                 }}
                 onOpenHandoverReview={(profile) => setHandoverReviewProfile(profile)}
+                onOpenAddFamilyMember={(request) => {
+                  setRequestedAddFamilyMember({
+                    ...request,
+                    nonce: Date.now(),
+                  });
+                  navigateTo('family', 'tree');
+                }}
+                onOpenStoryPrompt={(promptId) => {
+                  setRequestedWallAction({
+                    type: 'stories',
+                    promptId,
+                    nonce: Date.now(),
+                  });
+                  navigateTo('family', 'wall');
+                }}
+                onOpenFamilyStories={() => {
+                  setRequestedWallAction({
+                    type: 'stories',
+                    nonce: Date.now(),
+                  });
+                  navigateTo('family', 'wall');
+                }}
+                onOpenFamilyEvents={() => {
+                  setRequestedWallAction({
+                    type: 'events',
+                    nonce: Date.now(),
+                  });
+                  navigateTo('family', 'wall');
+                }}
               />
             </section>
           )}
@@ -1434,7 +1458,10 @@ const MainAppContent: React.FC = () => {
               <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>
                 <FamilyView
                   activeSubView={workspaceRoute.familyView}
-                  onSubViewChange={(view) => navigateTo('family', view)}
+                  onSubViewChange={(view) => {
+                    setRequestedWallAction(null);
+                    navigateTo('family', view);
+                  }}
                   onNavigateToPlaces={openMyPlaces}
                   onOpenPlace={openPlacePage}
                   onOpenMessages={(chatTarget) => openMessages(chatTarget)}
@@ -1450,6 +1477,9 @@ const MainAppContent: React.FC = () => {
                   onSearchEverywhere={handleSearchEverywhere}
                   openSuggestionsNonce={openFamilySuggestionsNonce}
                   requestedWallAction={requestedWallAction}
+                  onConsumeWallAction={() => setRequestedWallAction(null)}
+                  requestedAddMember={requestedAddFamilyMember}
+                  onConsumeAddMember={() => setRequestedAddFamilyMember(null)}
                 />
               </Suspense>
             </section>
@@ -1523,8 +1553,6 @@ const MainAppContent: React.FC = () => {
                   onOpenPlace={openPlacePage}
                   onOpenPrivacyOverview={openPrivacyOverview}
                   onOpenPrivacySection={openPrivacySection}
-                  onOpenPrivacyDashboard={() => setIsSettingsModalOpen(true)}
-                  onOpenEditProfile={() => setIsEditProfileModalOpen(true)}
                   openTraitsSignal={openProfileTraitsNonce}
                   initialPreviewMode={profilePreviewMode}
                   onExitPreview={() => setProfilePreviewMode('owner')}
@@ -1782,33 +1810,7 @@ const MainAppContent: React.FC = () => {
         hidden={hideMobileBottomBar}
       />
 
-      {/* Existing Profile & Account Modals (preserved) */}
-      {isEditProfileModalOpen && (
-        <Suspense fallback={null}>
-          <EditProfileModal
-            isOpen={isEditProfileModalOpen}
-            onClose={() => setIsEditProfileModalOpen(false)}
-          />
-        </Suspense>
-      )}
-
-      {isSettingsModalOpen && (
-        <Suspense fallback={null}>
-          <SettingsModal
-            isOpen={isSettingsModalOpen}
-            onClose={() => setIsSettingsModalOpen(false)}
-            onOpenEditProfile={() => {
-              setIsSettingsModalOpen(false);
-              setIsEditProfileModalOpen(true);
-            }}
-            onOpenDeleteAccount={() => {
-              setIsSettingsModalOpen(false);
-              setIsDeleteModalOpen(true);
-            }}
-          />
-        </Suspense>
-      )}
-
+      {/* Account Deletion Modal */}
       {isDeleteModalOpen && (
         <Suspense fallback={null}>
           <DeleteAccountModal

@@ -150,7 +150,8 @@ interface FamilyWallViewProps {
   externalSearchQuery?: string;
   embedded?: boolean;
   members?: FamilyMemberWithPerson[];
-  requestedWallAction?: { type: 'stories' | 'events'; nonce: number } | null;
+  requestedWallAction?: { type: 'stories' | 'events'; promptId?: string; nonce: number } | null;
+  onConsumeWallAction?: () => void;
 }
 
 export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
@@ -160,6 +161,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
   embedded = false,
   members = [],
   requestedWallAction = null,
+  onConsumeWallAction,
 }) => {
   const { currentUser, idToken, userOverview } = useAuth();
   const [branches, setBranches] = useState<AccessibleWallBranch[]>([]);
@@ -186,6 +188,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
   const [storiesSheetComposerKind, setStoriesSheetComposerKind] = useState<
     'story' | 'voice_note' | 'photo' | 'video'
   >('story');
+  const [storiesSheetPromptId, setStoriesSheetPromptId] = useState<string | null>(null);
 
   // Story inline media & actions
   const [storyMediaMap, setStoryMediaMap] = useState<Record<number, string>>({});
@@ -283,19 +286,32 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
     };
   }, []);
 
+  const lastHandledWallActionNonceRef = useRef<number>(0);
   useEffect(() => {
     if (!requestedWallAction) return;
+    if (requestedWallAction.nonce <= lastHandledWallActionNonceRef.current) return;
+    lastHandledWallActionNonceRef.current = requestedWallAction.nonce;
     if (requestedWallAction.type === 'stories') {
       setEventsSheetOpen(false);
-      setStoriesSheetOpen(false);
       setFilterTab('stories');
+      if (requestedWallAction.promptId) {
+        setStoriesSheetPromptId(requestedWallAction.promptId);
+        setStoriesSheetComposerKind('story');
+        setStoriesSheetOpenComposer(true);
+        setStoriesSheetOpen(true);
+      } else {
+        setStoriesSheetPromptId(null);
+        setStoriesSheetOpen(false);
+      }
     } else if (requestedWallAction.type === 'events') {
+      setStoriesSheetPromptId(null);
       setStoriesSheetOpen(false);
       setFilterTab('events');
       setEventsSheetInitialCreate(false);
       setEventsSheetOpen(true);
     }
-  }, [requestedWallAction]);
+    onConsumeWallAction?.();
+  }, [requestedWallAction, onConsumeWallAction]);
 
   useEffect(() => {
     const onOffline = () => setIsOffline(true);
@@ -2491,6 +2507,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                 type="button"
                 onClick={() => {
                   setStoriesSheetOpen(false);
+                  setStoriesSheetPromptId(null);
                   void loadStories();
                 }}
                 aria-label="Back to updates"
@@ -2511,6 +2528,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                 }
               >
                 <PersonMemoriesPanel
+                  key={storiesSheetPromptId || 'default-stories-sheet'}
                   variant="page"
                   showPrompts
                   members={members}
@@ -2521,6 +2539,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                   }
                   initialOpenComposer={storiesSheetOpenComposer}
                   initialComposerKind={storiesSheetComposerKind}
+                  initialPromptId={storiesSheetPromptId}
                   onStoriesChanged={(next) => setStories(next)}
                 />
               </Suspense>

@@ -22,6 +22,7 @@ import type {
   PlaceTarget,
   PlaceWithConnection,
   Release2CommunityKind,
+  WorkspaceTab,
 } from '../types.ts';
 import {
   CommunityPage,
@@ -32,7 +33,6 @@ import {
   CommunityManagement,
   type CommunityManagementSection,
 } from './CommunityManagement.tsx';
-import type { WorkspaceTab } from './CommunityWorkspace.tsx';
 import {
   createCommunityNoticeFs,
   getCommunityWorkspaceFs,

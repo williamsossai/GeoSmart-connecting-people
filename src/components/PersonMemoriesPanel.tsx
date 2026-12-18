@@ -98,6 +98,8 @@ interface PersonMemoriesPanelProps {
   initialOpenComposer?: boolean;
   /** Optional: pre-select the composer kind when opening directly */
   initialComposerKind?: ComposerKind;
+  /** Optional: pre-select a specific gentle prompt ID when opening directly */
+  initialPromptId?: string | null;
 }
 
 export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
@@ -112,11 +114,13 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   headerAction,
   initialOpenComposer = false,
   initialComposerKind = 'voice_note',
+  initialPromptId = null,
 }) => {
   const { currentUser, idToken } = useAuth();
   const { t } = useTranslation();
   const isPersonLocked = typeof lockedPersonNumericId === 'number';
   const MEMORY_DRAFT_KEY = `memory-composer-${isPersonLocked ? lockedPersonNumericId : 'hub'}`;
+  const initialPromptItem = initialPromptId ? getPromptById(initialPromptId) : null;
 
   interface MemoryComposerDraft {
     composerKind: ComposerKind;
@@ -144,18 +148,22 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
 
   // Composer state
-  const [composerOpen, setComposerOpen] = useState(initialOpenComposer);
-  const [composerKind, setComposerKind] = useState<ComposerKind>(initialComposerKind);
+  const [composerOpen, setComposerOpen] = useState(
+    Boolean(initialOpenComposer || initialPromptItem),
+  );
+  const [composerKind, setComposerKind] = useState<ComposerKind>(
+    initialPromptItem ? 'story' : initialComposerKind,
+  );
   const [selectedPersonId, setSelectedPersonId] = useState<number>(
     isPersonLocked ? lockedPersonNumericId! : 0,
   );
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(initialPromptItem ? initialPromptItem.question.slice(0, 120) : '');
   const [description, setDescription] = useState('');
   const [languageChoice, setLanguageChoice] = useState<string>('');
   const [customLanguage, setCustomLanguage] = useState<string>('');
   const [visibility, setVisibility] = useState<'private' | 'family'>('private');
   const [consentConfirmed, setConsentConfirmed] = useState(false);
-  const [selectedPrompt, setSelectedPrompt] = useState<FamilyPromptItem | null>(null);
+  const [selectedPrompt, setSelectedPrompt] = useState<FamilyPromptItem | null>(initialPromptItem);
   const [narratorMode, setNarratorMode] = useState<StoryNarratorMode>('self');
   const [elderPersonNumericId, setElderPersonNumericId] = useState<number>(0);
   const [elderManualName, setElderManualName] = useState('');

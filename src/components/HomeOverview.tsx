@@ -1,46 +1,90 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronRight, MapPin, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { CalendarDays, ChevronRight, MapPin, X } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 import {
   getAccessibleWallBranchesFs,
   getCommunityWorkspaceFs,
+  getFamilyStoriesFs,
+  getUserFamilyTreeFs,
   getUserPlacesFs,
   listBranchWallPostsFs,
+  listFamilyEventsFs,
   listIncomingChildHandoversFs,
   listMyClaimedChildProfilesFs,
   listMyCommunityMembershipsFs,
+  listPlaceFactsFs,
+  listPublicOpportunitiesFs,
+  listPublicPlacesFs,
+  listSkippedPromptIdsFs,
   searchCommunityDiscoveriesFs,
+  skipFamilyPromptFs,
 } from '../lib/firestore-repo.ts';
 import {
   doesPrimaryHomePlaceMatchCommunity,
   resolvePrimaryHomePlace,
 } from '../lib/community-search.ts';
+import {
+  FAMILY_PROMPT_CATEGORY_LABELS,
+  getPromptOfTheWeek,
+} from '../lib/family-prompts.ts';
+import {
+  buildFamilyTreeNudges,
+  loadDismissedTreeNudgeIds,
+  saveDismissedTreeNudgeId,
+} from '../lib/family-tree-nudges.ts';
 import type { FamilySubView, WorkspaceSection } from '../lib/workspace-routes.ts';
-import type { WorkspaceTab } from './CommunityWorkspace.tsx';
+import type { CommunityPageTab } from './CommunityPage.tsx';
 import type {
   AccessibleWallBranch,
   ChildHandoverSummary,
   ChildProfileRecord,
   CommunityDiscovery,
   CommunityMembershipSummary,
+  CommunityTrustLabel,
+  FamilyEventRecord,
+  FamilyStorySummary,
+  FamilyTreeGraph,
+  PlaceFactRecord,
   PlaceTarget,
   PlaceWithConnection,
+  PublicOpportunityRecord,
+  PublicPlaceRecord,
+  RelationshipType,
+  WorkspaceTab,
 } from '../types.ts';
 
+export interface HomeAddFamilyRequest {
+  anchorPersonId: number;
+  relationshipType: RelationshipType;
+  promptHint?: string;
+}
+
 interface HomeOverviewProps {
+  isActive?: boolean;
   onNavigate: (tab: WorkspaceSection, familyView?: FamilySubView) => void;
   onOpenPlace?: (target: PlaceTarget) => void;
-  onOpenCommunityWorkspace?: (communityId: string, tab?: WorkspaceTab) => void;
+  onOpenCommunityWorkspace?: (
+    communityId: string,
+    tab?: WorkspaceTab | CommunityPageTab,
+  ) => void;
   onJoinCommunity?: (community: CommunityDiscovery) => void;
   onOpenHandoverReview?: (profile: ChildProfileRecord) => void;
+  onOpenAddFamilyMember?: (request: HomeAddFamilyRequest) => void;
+  onOpenStoryPrompt?: (promptId: string) => void;
+  onOpenFamilyStories?: () => void;
+  onOpenFamilyEvents?: () => void;
 }
 
 interface HomeFeedItem {
   id: string;
-  sourceKind: 'family' | 'community';
+  sourceKind: 'family' | 'family_story' | 'community' | 'place';
+  badgeLabel: string;
+  trustLabel?: string;
   sourceLabel: string;
   communityId?: string;
+  communityTab?: WorkspaceTab | CommunityPageTab;
+  placeTarget?: PlaceTarget;
   authorName: string;
   title?: string;
   body: string;
@@ -49,10 +93,46 @@ interface HomeFeedItem {
 }
 
 interface NextStepPrompt {
+  id: string;
+  eyebrow: string;
   title: string;
   body: string;
   ctaLabel: string;
   onAction: () => void;
+  onSkip?: () => void;
+  canCycle?: boolean;
+}
+
+function getTodayYmd(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getEventBadgeParts(ymd?: string | null): { month: string; day: string } | null {
+  if (!ymd) return null;
+  const parts = ymd.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  if (Number.isNaN(dt.getTime())) return null;
+  return {
+    month: dt.toLocaleDateString(undefined, { month: 'short' }).toUpperCase(),
+    day: String(dt.getDate()),
+  };
+}
+
+function formatTrustLabel(label?: CommunityTrustLabel | null): string | undefined {
+  if (label === 'official_record') return 'Official record';
+  if (label === 'open_data') return 'Open data';
+  if (label === 'estimated') return 'Estimated';
+  if (label === 'community_verified') return 'Community verified';
+  return undefined;
+}
+
+function normalizePlaceToken(value?: string | null): string {
+  return (value || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function getTimeGreeting(firstName: string): string {
@@ -109,11 +189,16 @@ function formatDiscoveryLocation(community: CommunityDiscovery): string {
 }
 
 export const HomeOverview: React.FC<HomeOverviewProps> = ({
+  isActive = true,
   onNavigate,
   onOpenPlace,
   onOpenCommunityWorkspace,
   onJoinCommunity,
   onOpenHandoverReview,
+  onOpenAddFamilyMember,
+  onOpenStoryPrompt,
+  onOpenFamilyStories,
+  onOpenFamilyEvents,
 }) => {
   const { currentUser, emailVerificationRequired, userOverview } = useAuth();
 
@@ -122,6 +207,15 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
   const [pendingHandovers, setPendingHandovers] = useState<ChildHandoverSummary[]>([]);
   const [unreviewedProfiles, setUnreviewedProfiles] = useState<ChildProfileRecord[]>([]);
+
+  const [familyTree, setFamilyTree] = useState<FamilyTreeGraph | null>(null);
+  const [familyStories, setFamilyStories] = useState<FamilyStorySummary[]>([]);
+  const [upcomingEvents, setUpcomingEvents] = useState<FamilyEventRecord[]>([]);
+  const [skippedPromptIds, setSkippedPromptIds] = useState<string[]>([]);
+  const [dismissedTreeNudgeIds, setDismissedTreeNudgeIds] = useState<string[]>([]);
+  const [engagementIndex, setEngagementIndex] = useState(0);
+  const [skippingPrompt, setSkippingPrompt] = useState(false);
+  const [nextStepError, setNextStepError] = useState<string | null>(null);
 
   const [accessibleBranches, setAccessibleBranches] = useState<AccessibleWallBranch[]>([]);
   const [myMemberships, setMyMemberships] = useState<CommunityMembershipSummary[]>([]);
@@ -132,6 +226,12 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   const [composeModalOpen, setComposeModalOpen] = useState(false);
 
   const uid = currentUser?.uid || '';
+
+  useEffect(() => {
+    setDismissedTreeNudgeIds(loadDismissedTreeNudgeIds(uid));
+    setEngagementIndex(0);
+    setNextStepError(null);
+  }, [uid]);
 
   useEffect(() => {
     if (!composeModalOpen) return;
@@ -148,6 +248,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
       setFeedLoaded(true);
       return;
     }
+    if (!isActive) return;
 
     let cancelled = false;
 
@@ -160,6 +261,12 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           branches,
           memberships,
           allDiscoveries,
+          loadedTree,
+          loadedStories,
+          loadedSkippedPrompts,
+          loadedEvents,
+          publicPlaces,
+          publicOpportunities,
         ] = await Promise.all([
           getUserPlacesFs(uid).catch(() => [] as PlaceWithConnection[]),
           listIncomingChildHandoversFs(uid).catch(() => [] as ChildHandoverSummary[]),
@@ -167,6 +274,12 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           getAccessibleWallBranchesFs(uid).catch(() => [] as AccessibleWallBranch[]),
           listMyCommunityMembershipsFs(uid).catch(() => [] as CommunityMembershipSummary[]),
           searchCommunityDiscoveriesFs().catch(() => [] as CommunityDiscovery[]),
+          getUserFamilyTreeFs(uid).catch(() => null),
+          getFamilyStoriesFs(uid).catch(() => [] as FamilyStorySummary[]),
+          listSkippedPromptIdsFs(uid).catch(() => [] as string[]),
+          listFamilyEventsFs(uid).catch(() => [] as FamilyEventRecord[]),
+          listPublicPlacesFs().catch(() => [] as PublicPlaceRecord[]),
+          listPublicOpportunitiesFs().catch(() => [] as PublicOpportunityRecord[]),
         ]);
 
         if (cancelled) return;
@@ -178,6 +291,17 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
         setAccessibleBranches(branches);
         setMyMemberships(memberships);
         setDiscoveries(allDiscoveries);
+        setFamilyTree(loadedTree);
+        const safeStories = Array.isArray(loadedStories) ? loadedStories : [];
+        setFamilyStories(safeStories);
+        setSkippedPromptIds(Array.isArray(loadedSkippedPrompts) ? loadedSkippedPrompts : []);
+
+        const todayYmd = getTodayYmd();
+        const nextUpcoming = (Array.isArray(loadedEvents) ? loadedEvents : [])
+          .filter((ev) => Boolean(ev.date) && ev.date >= todayYmd)
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .slice(0, 2);
+        setUpcomingEvents(nextUpcoming);
 
         // Load real family wall updates (deduplicated across branches)
         const branchPostsList = await Promise.all(
@@ -186,7 +310,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           ),
         );
 
-        // Load real notices from active confirmed communities
+        // Load real notices, open polls, and published resources from active confirmed communities
         const activeConfirmed = memberships.filter(
           (m) => m.membership.status === 'confirmed' && m.community?.status === 'active',
         );
@@ -196,10 +320,32 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           ),
         );
 
+        // Load approved facts for the user's primary home place (if matched to a public place record)
+        const resolvedPrimary = resolvePrimaryHomePlace(
+          loadedPlaces,
+          userOverview?.user?.primaryHomePlaceId || null,
+        );
+        const primaryName = resolvedPrimary
+          ? resolvedPrimary.villageLocality || resolvedPrimary.townCity || resolvedPrimary.name
+          : '';
+        const primaryNorm = normalizePlaceToken(primaryName);
+        const matchedPublicPlace = primaryNorm
+          ? publicPlaces.find(
+              (p) =>
+                normalizePlaceToken(p.name) === primaryNorm ||
+                (p.alternateNames || []).some((alt) => normalizePlaceToken(alt) === primaryNorm),
+            ) || null
+          : null;
+
+        const approvedPlaceFacts = matchedPublicPlace
+          ? await listPlaceFactsFs(matchedPublicPlace.id).catch(() => [] as PlaceFactRecord[])
+          : [];
+
         if (cancelled) return;
 
         const itemsByKey = new Map<string, HomeFeedItem>();
 
+        // 1. Family branch wall posts
         for (const postList of branchPostsList) {
           for (const post of postList) {
             const key = `family:${post.id}`;
@@ -214,9 +360,16 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                   ? 'Shared a family voice note.'
                   : '');
             if (!body) continue;
+            const badgeLabel =
+              post.mediaType === 'photo'
+                ? 'Family photo'
+                : post.mediaType === 'audio'
+                  ? 'Family voice note'
+                  : 'Family update';
             itemsByKey.set(key, {
               id: key,
               sourceKind: 'family',
+              badgeLabel,
               sourceLabel: 'Family',
               authorName: post.authorName || 'Family member',
               body,
@@ -226,12 +379,58 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           }
         }
 
+        // 2. Family stories & Prompt-of-the-week answers (owner private + explicitly shared family stories)
+        const ownerFallbackName =
+          `${userOverview?.person?.firstName || ''} ${userOverview?.person?.lastName || ''}`.trim() ||
+          userOverview?.user?.displayName ||
+          'You';
+        for (const story of safeStories.slice(0, 8)) {
+          const key = `story:${story.storyId || story.id}`;
+          if (itemsByKey.has(key)) continue;
+          const createdAtIso = story.createdAt || '';
+          const createdAtMs = Date.parse(createdAtIso) || 0;
+          const isPromptAnswer = Boolean(story.promptId || story.promptQuestion);
+          const mediaFallback =
+            story.mediaType === 'audio'
+              ? 'Recorded a family voice story.'
+              : story.mediaType === 'photo'
+                ? 'Shared a family photo story.'
+                : story.mediaType === 'video'
+                  ? 'Shared a family video story.'
+                  : '';
+          const title = (isPromptAnswer ? story.promptQuestion || story.title : story.title)?.trim();
+          const body = story.description?.trim() || mediaFallback || title || '';
+          if (!body) continue;
+          const badgeLabel = isPromptAnswer
+            ? 'Prompt answer'
+            : story.mediaType === 'audio'
+              ? 'Voice story'
+              : story.mediaType === 'photo'
+                ? 'Photo story'
+                : 'Family story';
+          itemsByKey.set(key, {
+            id: key,
+            sourceKind: 'family_story',
+            badgeLabel,
+            sourceLabel: story.visibility === 'private' ? 'Only you' : 'Family',
+            authorName: story.isOwner
+              ? ownerFallbackName
+              : story.ownerName || 'Family member',
+            title: title || undefined,
+            body,
+            createdAtIso,
+            createdAtMs,
+          });
+        }
+
+        // 3. Active confirmed community notices, open polls, and published resources
         for (const ws of workspaces) {
           if (!ws) continue;
           const commName = ws.community.name || 'Community';
+
           for (const notice of ws.notices) {
             if (notice.status !== 'published' || notice.moderationState === 'removed') continue;
-            const key = `community:${ws.community.id}:${notice.id}`;
+            const key = `community:notice:${ws.community.id}:${notice.id}`;
             const createdAtIso = notice.createdAt || notice.updatedAt || '';
             const createdAtMs = Date.parse(createdAtIso) || 0;
             const body = notice.text?.trim() || notice.title?.trim() || '';
@@ -239,8 +438,10 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
             itemsByKey.set(key, {
               id: key,
               sourceKind: 'community',
+              badgeLabel: notice.pinned ? 'Pinned notice' : 'Community update',
               sourceLabel: commName,
               communityId: ws.community.id,
+              communityTab: 'updates',
               authorName: notice.authorName || commName,
               title: notice.title?.trim() || undefined,
               body,
@@ -248,11 +449,133 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               createdAtMs,
             });
           }
+
+          for (const poll of ws.polls || []) {
+            if (poll.status !== 'open') continue;
+            const key = `community:poll:${ws.community.id}:${poll.id}`;
+            const createdAtIso = poll.createdAt || poll.updatedAt || '';
+            const createdAtMs = Date.parse(createdAtIso) || 0;
+            const choicesCount = poll.options?.length || 0;
+            const body =
+              poll.description?.trim() ||
+              (poll.totalVotes > 0
+                ? `${choicesCount} choices · ${poll.totalVotes} ${poll.totalVotes === 1 ? 'vote' : 'votes'}`
+                : `${choicesCount} choices — tap to share your view`);
+            itemsByKey.set(key, {
+              id: key,
+              sourceKind: 'community',
+              badgeLabel: 'Open poll',
+              sourceLabel: commName,
+              communityId: ws.community.id,
+              communityTab: 'about',
+              authorName: poll.createdByName || commName,
+              title: poll.question?.trim() || 'Community poll',
+              body,
+              createdAtIso,
+              createdAtMs,
+            });
+          }
+
+          for (const resource of (ws.resources || []).slice(0, 4)) {
+            if (resource.status !== 'published') continue;
+            const key = `community:resource:${ws.community.id}:${resource.id}`;
+            const createdAtIso = resource.createdAt || resource.updatedAt || '';
+            const createdAtMs = Date.parse(createdAtIso) || 0;
+            const body = resource.description?.trim() || resource.title?.trim() || '';
+            if (!body) continue;
+            itemsByKey.set(key, {
+              id: key,
+              sourceKind: 'community',
+              badgeLabel:
+                resource.resourceKind === 'opportunity'
+                  ? 'Opportunity'
+                  : resource.resourceKind === 'contact'
+                    ? 'Community contact'
+                    : 'Resource',
+              trustLabel: formatTrustLabel(resource.trustLabel),
+              sourceLabel: commName,
+              communityId: ws.community.id,
+              communityTab: 'resources',
+              authorName: resource.createdByName || commName,
+              title: resource.title?.trim() || undefined,
+              body,
+              createdAtIso,
+              createdAtMs,
+            });
+          }
+        }
+
+        // 4. Up to 2 approved highlights from the user's primary home place
+        if (resolvedPrimary && primaryName) {
+          const primaryTarget: PlaceTarget = {
+            placeId: matchedPublicPlace?.id,
+            name: primaryName,
+            district: resolvedPrimary.districtLga || matchedPublicPlace?.district || undefined,
+            region: resolvedPrimary.stateRegion || matchedPublicPlace?.region || undefined,
+            country: resolvedPrimary.country || matchedPublicPlace?.country || undefined,
+          };
+          const placeHighlights: HomeFeedItem[] = [];
+
+          const matchingOpps = publicOpportunities
+            .filter(
+              (opp) =>
+                opp.status === 'published' &&
+                (normalizePlaceToken(opp.placeName) === primaryNorm ||
+                  (resolvedPrimary.districtLga &&
+                    normalizePlaceToken(opp.district) ===
+                      normalizePlaceToken(resolvedPrimary.districtLga))),
+            )
+            .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+
+          for (const opp of matchingOpps.slice(0, 2)) {
+            const createdAtIso = opp.createdAt || opp.updatedAt || '';
+            const createdAtMs = Date.parse(createdAtIso) || 0;
+            placeHighlights.push({
+              id: `place:opp:${opp.id}`,
+              sourceKind: 'place',
+              badgeLabel: opp.askType === 'needs_support' ? 'Community need' : 'Place opportunity',
+              trustLabel: formatTrustLabel(opp.trustLabel),
+              sourceLabel: primaryName,
+              placeTarget: primaryTarget,
+              authorName: opp.communityName || primaryName,
+              title: opp.title?.trim() || undefined,
+              body: opp.description?.trim() || opp.title?.trim() || '',
+              createdAtIso,
+              createdAtMs,
+            });
+          }
+
+          const sortedFacts = [...approvedPlaceFacts]
+            .filter((f) => f.status === 'approved' && Boolean(f.summary?.trim() || f.title?.trim()))
+            .sort((a, b) => (Date.parse(b.updatedAt || b.createdAt) || 0) - (Date.parse(a.updatedAt || a.createdAt) || 0));
+
+          for (const fact of sortedFacts.slice(0, 2)) {
+            if (placeHighlights.length >= 2) break;
+            const createdAtIso = fact.updatedAt || fact.createdAt || '';
+            const createdAtMs = Date.parse(createdAtIso) || 0;
+            placeHighlights.push({
+              id: `place:fact:${fact.id}`,
+              sourceKind: 'place',
+              badgeLabel: fact.category === 'needs' ? 'Community need' : 'Place highlight',
+              trustLabel: formatTrustLabel(fact.trustLabel),
+              sourceLabel: primaryName,
+              placeTarget: primaryTarget,
+              authorName: primaryName,
+              title: fact.title?.trim() || undefined,
+              body: fact.summary?.trim() || fact.title?.trim() || '',
+              createdAtIso,
+              createdAtMs,
+            });
+          }
+
+          for (const ph of placeHighlights) {
+            itemsByKey.set(ph.id, ph);
+          }
         }
 
         const merged = Array.from(itemsByKey.values())
           .sort((a, b) => b.createdAtMs - a.createdAtMs)
-          .slice(0, 10);
+          .slice(0, 14);
 
         setFeedItems(merged);
         setFeedLoaded(true);
@@ -276,6 +599,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     };
   }, [
     uid,
+    isActive,
     emailVerificationRequired,
     userOverview?.stats.familyCount,
     userOverview?.stats.placesCount,
@@ -336,9 +660,104 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     return ranked.slice(0, 2);
   }, [discoveries, myMemberships, primaryPlace]);
 
+  const handleDismissTreeNudge = useCallback(
+    (nudgeId: string) => {
+      if (!uid) return;
+      setNextStepError(null);
+      const updated = saveDismissedTreeNudgeId(uid, nudgeId);
+      setDismissedTreeNudgeIds(updated);
+      setEngagementIndex(0);
+    },
+    [uid],
+  );
+
+  const handleSkipWeeklyPrompt = useCallback(
+    async (promptId: string) => {
+      if (!uid || skippingPrompt) return;
+      setSkippingPrompt(true);
+      setNextStepError(null);
+      try {
+        await skipFamilyPromptFs(uid, promptId);
+        setSkippedPromptIds((prev) => (prev.includes(promptId) ? prev : [...prev, promptId]));
+      } catch {
+        setNextStepError("We couldn't skip that right now. Check your connection and try again.");
+      } finally {
+        setSkippingPrompt(false);
+      }
+    },
+    [uid, skippingPrompt],
+  );
+
+  const engagementSteps = useMemo<NextStepPrompt[]>(() => {
+    const steps: NextStepPrompt[] = [];
+
+    const activeTreeNudges = buildFamilyTreeNudges(familyTree).filter(
+      (n) => !dismissedTreeNudgeIds.includes(n.id),
+    );
+    for (const nudge of activeTreeNudges) {
+      steps.push({
+        id: nudge.id,
+        eyebrow: nudge.eyebrow,
+        title: nudge.title,
+        body: nudge.body,
+        ctaLabel: nudge.ctaLabel,
+        onAction: () => {
+          if (onOpenAddFamilyMember) {
+            onOpenAddFamilyMember({
+              anchorPersonId: nudge.anchorPersonId,
+              relationshipType: nudge.relationshipType,
+              promptHint: nudge.promptHint,
+            });
+          } else {
+            onNavigate('family', 'tree');
+          }
+        },
+        onSkip: () => handleDismissTreeNudge(nudge.id),
+      });
+    }
+
+    const answeredPromptIds = familyStories
+      .filter((s) => s.isOwner && Boolean(s.promptId))
+      .map((s) => String(s.promptId));
+    const excludedPrompts = new Set<string>([...skippedPromptIds, ...answeredPromptIds]);
+    const weeklyPrompt = getPromptOfTheWeek(excludedPrompts);
+    if (weeklyPrompt) {
+      const categoryLabel = FAMILY_PROMPT_CATEGORY_LABELS[weeklyPrompt.category] || 'Family story';
+      steps.push({
+        id: `weekly_prompt_${weeklyPrompt.id}`,
+        eyebrow: `Prompt of the week · ${categoryLabel}`,
+        title: weeklyPrompt.question,
+        body: weeklyPrompt.helper,
+        ctaLabel: 'Answer prompt',
+        onAction: () => {
+          if (onOpenStoryPrompt) {
+            onOpenStoryPrompt(weeklyPrompt.id);
+          } else {
+            onNavigate('family', 'wall');
+          }
+        },
+        onSkip: () => void handleSkipWeeklyPrompt(weeklyPrompt.id),
+      });
+    }
+
+    return steps;
+  }, [
+    familyTree,
+    dismissedTreeNudgeIds,
+    familyStories,
+    skippedPromptIds,
+    onOpenAddFamilyMember,
+    onOpenStoryPrompt,
+    onNavigate,
+    handleDismissTreeNudge,
+    handleSkipWeeklyPrompt,
+  ]);
+
   const nextStep: NextStepPrompt | null = useMemo(() => {
     if (unreviewedProfiles.length > 0 && onOpenHandoverReview) {
       return {
+        id: 'handover_review',
+        eyebrow: 'Next step',
         title: 'Review your childhood record',
         body: 'Inspect every field and decide who can keep viewing it.',
         ctaLabel: 'Review record',
@@ -347,6 +766,8 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     }
     if (pendingHandovers.length > 0) {
       return {
+        id: 'handover_claim',
+        eyebrow: 'Next step',
         title: 'Claim your childhood record',
         body: `${pendingHandovers[0].guardianName} prepared custody handover for you.`,
         ctaLabel: 'Review handover',
@@ -358,6 +779,8 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     }
     if (!primaryPlace) {
       return {
+        id: 'setup_place',
+        eyebrow: 'Next step',
         title: 'Add your place of origin',
         body: 'Find relatives and neighbours from your home town.',
         ctaLabel: 'Add place',
@@ -366,6 +789,8 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     }
     if (stats.familyCount === 0) {
       return {
+        id: 'setup_family',
+        eyebrow: 'Next step',
         title: 'Add your first family member',
         body: 'Start building your family tree with a parent, sibling or child.',
         ctaLabel: 'Add family member',
@@ -374,6 +799,8 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     }
     if (stats.communitiesCount === 0) {
       return {
+        id: 'setup_community',
+        eyebrow: 'Next step',
         title: 'Join a community',
         body: 'Connect with people from your home town or heritage group.',
         ctaLabel: 'Find a community',
@@ -382,10 +809,19 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     }
     if (!userOverview?.profile?.bio?.trim()) {
       return {
+        id: 'setup_bio',
+        eyebrow: 'Next step',
         title: 'Tell your family about yourself',
         body: 'Add a short introduction so relatives and connections recognise you.',
         ctaLabel: 'Edit profile',
         onAction: () => onNavigate('profile'),
+      };
+    }
+    if (engagementSteps.length > 0) {
+      const active = engagementSteps[engagementIndex % engagementSteps.length];
+      return {
+        ...active,
+        canCycle: engagementSteps.length > 1,
       };
     }
     return null;
@@ -397,6 +833,8 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     stats.familyCount,
     stats.communitiesCount,
     userOverview?.profile?.bio,
+    engagementSteps,
+    engagementIndex,
     onOpenHandoverReview,
     onNavigate,
   ]);
@@ -420,14 +858,14 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
         {getTimeGreeting(firstName)}
       </h1>
 
-      {/* 2. Next step card (one at a time, hidden when nothing left) */}
+      {/* 2. Next step card (one at a time: setup -> family-tree balance nudge -> prompt of the week) */}
       {nextStep && (
         <section
-          aria-label="Next step"
+          aria-label={nextStep.eyebrow}
           className="flex flex-col gap-1.5 rounded-2xl bg-gs-green p-4 text-white"
         >
           <span className="text-[12px] font-bold uppercase tracking-[0.06em] text-gs-on-green-label">
-            Next step
+            {nextStep.eyebrow}
           </span>
           <h2 className="text-[18px] font-bold leading-snug text-white">
             {nextStep.title}
@@ -435,13 +873,42 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           <p className="text-[14px] leading-[1.4] text-gs-on-green-body">
             {nextStep.body}
           </p>
-          <button
-            type="button"
-            onClick={nextStep.onAction}
-            className="mt-1.5 inline-flex min-h-11 items-center justify-center self-start rounded-[22px] bg-gs-surface px-5 text-[15px] font-bold text-gs-green transition hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-          >
-            {nextStep.ctaLabel}
-          </button>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={nextStep.onAction}
+              className="inline-flex min-h-11 items-center justify-center rounded-[22px] bg-gs-surface px-5 text-[15px] font-bold text-gs-green transition hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              {nextStep.ctaLabel}
+            </button>
+            {nextStep.canCycle && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNextStepError(null);
+                  setEngagementIndex((i) => i + 1);
+                }}
+                className="inline-flex min-h-11 items-center justify-center rounded-[22px] px-3.5 text-[14px] font-semibold text-gs-on-green-body transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                Another
+              </button>
+            )}
+            {nextStep.onSkip && (
+              <button
+                type="button"
+                disabled={skippingPrompt}
+                onClick={nextStep.onSkip}
+                className="inline-flex min-h-11 items-center justify-center rounded-[22px] px-3.5 text-[14px] font-semibold text-gs-on-green-body transition hover:bg-white/10 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                {skippingPrompt ? 'Skipping...' : 'Skip'}
+              </button>
+            )}
+          </div>
+          {nextStepError && (
+            <p className="mt-1 text-[13px] font-medium text-gs-on-green-body" role="alert">
+              {nextStepError}
+            </p>
+          )}
         </section>
       )}
 
@@ -499,7 +966,87 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
         </span>
       </button>
 
-      {/* 5. Activity feed (family and community updates from real data) */}
+      {/* 4b. Coming up (upcoming family events — hidden when there are none) */}
+      {upcomingEvents.length > 0 && (
+        <section
+          aria-label="Coming up"
+          className="rounded-2xl border border-gs-border bg-gs-surface p-3.5"
+        >
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <CalendarDays className="h-4 w-4 shrink-0 text-gs-green" aria-hidden="true" />
+              <h2 className="text-[14px] font-bold text-gs-text truncate">Coming up</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenFamilyEvents) {
+                  onOpenFamilyEvents();
+                } else {
+                  onNavigate('family', 'wall');
+                }
+              }}
+              className="inline-flex min-h-11 items-center rounded-full px-3 text-[13px] font-semibold text-gs-green hover:bg-gs-green-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green shrink-0"
+            >
+              All events
+            </button>
+          </div>
+          <div className="flex flex-col gap-2">
+            {upcomingEvents.map((ev) => {
+              const badge = getEventBadgeParts(ev.date);
+              const metaParts = [
+                ev.place?.trim() || '',
+                ev.counts?.going > 0 ? `${ev.counts.going} going` : '',
+                ev.myRsvp === 'going'
+                  ? 'You’re going'
+                  : ev.myRsvp === 'maybe'
+                    ? 'You answered maybe'
+                    : '',
+              ].filter(Boolean);
+              return (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => {
+                    if (onOpenFamilyEvents) {
+                      onOpenFamilyEvents();
+                    } else {
+                      onNavigate('family', 'wall');
+                    }
+                  }}
+                  className="flex min-h-11 w-full items-center gap-3 rounded-xl border border-gs-border bg-gs-bg p-2.5 text-left transition hover:bg-gs-field/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                >
+                  {badge ? (
+                    <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl bg-gs-green-tint text-gs-green">
+                      <span className="text-[10px] font-bold leading-none tracking-wide">
+                        {badge.month}
+                      </span>
+                      <span className="mt-0.5 text-[15px] font-bold leading-none">
+                        {badge.day}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gs-green-tint text-gs-green">
+                      <CalendarDays className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[14px] font-bold text-gs-text">
+                      {ev.title}
+                    </div>
+                    <div className="truncate text-[12px] text-gs-muted">
+                      {metaParts.length > 0 ? metaParts.join(' · ') : ev.branchLabel || 'Family event'}
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-gs-muted" aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 5. Activity feed (family posts, stories, prompt answers, community updates/polls, and approved place highlights) */}
       {!feedLoaded ? (
         <div
           aria-label="Loading updates"
@@ -522,25 +1069,47 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               key={item.id}
               type="button"
               onClick={() => {
-                if (item.sourceKind === 'family') {
+                if (item.sourceKind === 'family_story') {
+                  if (onOpenFamilyStories) {
+                    onOpenFamilyStories();
+                  } else {
+                    onNavigate('family', 'wall');
+                  }
+                } else if (item.sourceKind === 'family') {
                   onNavigate('family', 'wall');
+                } else if (item.sourceKind === 'place') {
+                  if (item.placeTarget && onOpenPlace) {
+                    onOpenPlace(item.placeTarget);
+                  } else {
+                    onNavigate('place');
+                  }
                 } else if (item.communityId && onOpenCommunityWorkspace) {
-                  onOpenCommunityWorkspace(item.communityId, 'notices');
+                  onOpenCommunityWorkspace(item.communityId, item.communityTab || 'updates');
                 } else {
                   onNavigate('community');
                 }
               }}
               className="w-full rounded-2xl border border-gs-border bg-gs-surface p-3.5 text-left transition hover:bg-gs-field/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
             >
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-start gap-2.5">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-[12px] font-bold text-gs-green">
                   {getInitials(item.authorName)}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[15px] font-bold text-gs-text">
-                    {item.authorName}
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="truncate text-[15px] font-bold text-gs-text">
+                      {item.authorName}
+                    </span>
+                    <span className="inline-flex items-center rounded-full bg-gs-green-tint px-2 py-0.5 text-[11px] font-semibold text-gs-green">
+                      {item.badgeLabel}
+                    </span>
+                    {item.trustLabel && (
+                      <span className="inline-flex items-center rounded-full border border-gs-border bg-gs-bg px-2 py-0.5 text-[11px] font-medium text-gs-muted">
+                        {item.trustLabel}
+                      </span>
+                    )}
                   </div>
-                  <div className="truncate text-[12px] text-gs-muted">
+                  <div className="mt-0.5 truncate text-[12px] text-gs-muted">
                     {item.sourceLabel} · {formatRelativeTime(item.createdAtIso)}
                   </div>
                 </div>

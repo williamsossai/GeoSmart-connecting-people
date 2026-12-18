@@ -7,6 +7,8 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  serverTimestamp,
+  setDoc,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -59,11 +61,65 @@ export interface FirestoreErrorInfo {
   };
 }
 
+const recentErrorWriteTimestamps = new Map<string, number>();
+
+function inferSafeErrorCode(error: unknown): string {
+  const code = (error as { code?: unknown })?.code;
+  if (typeof code === 'string' && code.trim()) {
+    return code.trim().slice(0, 64);
+  }
+  const msg = error instanceof Error ? error.message : String(error || '');
+  const lower = msg.toLowerCase();
+  if (lower.includes('permission') || lower.includes('insufficient')) return 'permission-denied';
+  if (lower.includes('unavailable') || lower.includes('offline')) return 'unavailable';
+  if (lower.includes('resource-exhausted') || lower.includes('quota')) return 'resource-exhausted';
+  if (lower.includes('not-found')) return 'not-found';
+  return 'firestore-error';
+}
+
+function inferSafeModuleFromPath(path: string | null): string {
+  if (!path) return 'firestore';
+  const seg = path.split('/').filter(Boolean)[0] || 'firestore';
+  return seg.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) || 'firestore';
+}
+
+function recordSafeSystemErrorAsync(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+): void {
+  try {
+    if (!auth.currentUser || !auth.currentUser.emailVerified) return;
+    if (path && path.startsWith('systemErrors')) return;
+    const code = inferSafeErrorCode(error);
+    const mod = inferSafeModuleFromPath(path);
+    const throttleKey = `${code}::${operationType}::${mod}`;
+    const nowMs = Date.now();
+    const lastMs = recentErrorWriteTimestamps.get(throttleKey) || 0;
+    if (nowMs - lastMs < 60_000) return;
+    recentErrorWriteTimestamps.set(throttleKey, nowMs);
+
+    const errorId = `err_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    void setDoc(doc(db, 'systemErrors', errorId), {
+      id: errorId,
+      code,
+      operationType,
+      module: mod,
+      createdAt: serverTimestamp(),
+    }).catch(() => {
+      // Never recurse or block core flows if error telemetry fails
+    });
+  } catch {
+    // Ignore telemetry failures
+  }
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null,
 ): never {
+  recordSafeSystemErrorAsync(error, operationType, path);
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
