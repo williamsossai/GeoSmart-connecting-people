@@ -1,1 +1,73 @@
 @import "tailwindcss";
+
+:root {
+  --gs-green: #1F6B4F;
+  --gs-green-tint: #E6F0EB;
+  --gs-on-green-label: #D5E8DF;
+  --gs-on-green-body: #E6F0EB;
+  --gs-bg: #FAF8F3;
+  --gs-surface: #FFFFFF;
+  --gs-border: #E4DFD3;
+  --gs-field: #EFEBE2;
+  --gs-text: #1B1F1D;
+  --gs-muted: #5E655F;
+  --gs-ochre: #B45309;
+  --gs-success-fg: #1B6B3A;
+  --gs-success-bg: #E3F2E8;
+  --gs-warning-fg: #7A3B06;
+  --gs-warning-bg: #FBEBD9;
+  --gs-error-fg: #B3261E;
+  --gs-error-bg: #FBE9E7;
+}
+
+@theme {
+  --color-gs-green: var(--gs-green);
+  --color-gs-green-tint: var(--gs-green-tint);
+  --color-gs-on-green-label: var(--gs-on-green-label);
+  --color-gs-on-green-body: var(--gs-on-green-body);
+  --color-gs-bg: var(--gs-bg);
+  --color-gs-surface: var(--gs-surface);
+  --color-gs-border: var(--gs-border);
+  --color-gs-field: var(--gs-field);
+  --color-gs-text: var(--gs-text);
+  --color-gs-muted: var(--gs-muted);
+  --color-gs-ochre: var(--gs-ochre);
+  --color-gs-success-fg: var(--gs-success-fg);
+  --color-gs-success-bg: var(--gs-success-bg);
+  --color-gs-warning-fg: var(--gs-warning-fg);
+  --color-gs-warning-bg: var(--gs-warning-bg);
+  --color-gs-error-fg: var(--gs-error-fg);
+  --color-gs-error-bg: var(--gs-error-bg);
+}
+
+input::placeholder {
+  color: var(--gs-muted);
+  opacity: 1;
+}
+
+html[data-text-size="small"] {
+  font-size: 14px;
+}
+
+html[data-text-size="medium"] {
+  font-size: 16px;
+}
+
+html[data-text-size="large"] {
+  font-size: 18px;
+}
+
+.gs-two-col-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 390px) {
+  .gs-two-col-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+html[data-text-size="large"] .gs-two-col-cards {
+  grid-template-columns: minmax(0, 1fr);
+}

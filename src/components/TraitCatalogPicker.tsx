@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Lock, Plus, Search, Sparkles, X } from 'lucide-react';
+import { AlertCircle, Check, Lock, Plus, Search, Sparkles, X } from 'lucide-react';
 import type {
   TraitCatalogEntry,
   TraitCategory,
@@ -34,7 +34,7 @@ interface TraitCatalogPickerProps {
 
 export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
   uid,
-  value,
+  value = [],
   onChange,
   disabled = false,
   compact = false,
@@ -190,10 +190,10 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
           {value.map((trait) => (
             <span
               key={trait.id}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50/70 pl-2.5 pr-1 py-1 text-xs font-medium text-[#05224C]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-gs-green/30 bg-gs-green-tint pl-2.5 pr-1 py-1 text-xs font-medium text-gs-green"
             >
               <span>{trait.name}</span>
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-sky-700/90">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-gs-muted">
                 {TRAIT_CATEGORY_LABELS[trait.category]}
               </span>
               {!disabled && (
@@ -201,7 +201,7 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
                   type="button"
                   aria-label={`Remove ${trait.name}`}
                   onClick={() => removeTrait(trait.id)}
-                  className="inline-flex min-h-7 min-w-7 items-center justify-center rounded-md text-slate-500 hover:bg-white hover:text-red-700 transition"
+                  className="inline-flex min-h-7 min-w-7 items-center justify-center rounded-md text-gs-muted hover:bg-gs-surface hover:text-gs-error-fg transition"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -212,13 +212,13 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
       )}
 
       {maxLimitReached && (
-        <p className="text-xs font-medium text-amber-800">{t('traits.maxReached')}</p>
+        <p className="text-xs font-medium text-gs-warning-fg">{t('traits.maxReached')}</p>
       )}
 
       {/* Search & term input */}
       <div className="flex flex-col sm:flex-row gap-2">
         <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-gs-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             maxLength={80}
@@ -238,14 +238,14 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
             }}
             placeholder={t('traits.searchPlaceholder')}
             aria-label={t('traits.heading')}
-            className="w-full min-h-11 pl-9 pr-8 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+            className="w-full min-h-11 pl-9 pr-8 py-2 text-sm bg-gs-field text-gs-text border border-gs-border rounded-lg focus:ring-2 focus:ring-gs-green focus:outline-none"
           />
           {searchTerm && (
             <button
               type="button"
               onClick={() => setSearchTerm('')}
               aria-label={t('common.close')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gs-muted hover:text-gs-text"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -264,10 +264,10 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
           role="tab"
           aria-selected={activeCategory === 'all'}
           onClick={() => setActiveCategory('all')}
-          className={`min-h-9 px-2.5 py-1 rounded-lg border text-xs font-semibold transition ${
+          className={`min-h-11 px-3 py-1.5 rounded-full border text-xs font-semibold transition ${
             activeCategory === 'all'
-              ? 'bg-[#05224C] border-[#05224C] text-white'
-              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+              ? 'bg-gs-green border-gs-green text-gs-surface'
+              : 'bg-gs-surface border-gs-border text-gs-muted hover:bg-gs-bg hover:text-gs-text'
           }`}
         >
           {t('traits.allCategories')}
@@ -279,10 +279,10 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
             role="tab"
             aria-selected={activeCategory === category}
             onClick={() => setActiveCategory(category)}
-            className={`min-h-9 px-2.5 py-1 rounded-lg border text-xs font-semibold transition ${
+            className={`min-h-11 px-3 py-1.5 rounded-full border text-xs font-semibold transition ${
               activeCategory === category
-                ? 'bg-[#05224C] border-[#05224C] text-white'
-                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                ? 'bg-gs-green border-gs-green text-gs-surface'
+                : 'bg-gs-surface border-gs-border text-gs-muted hover:bg-gs-bg hover:text-gs-text'
             }`}
           >
             {TRAIT_CATEGORY_LABELS[category]}
@@ -292,9 +292,9 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
 
       {/* Exact or Alias match callout */}
       {directMatch && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="rounded-xl border border-gs-success-fg/25 bg-gs-success-bg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-emerald-950">
+            <p className="text-xs font-semibold text-gs-success-fg">
               {directMatch.matchedVia === 'alias'
                 ? t('traits.aliasMatchTitle', {
                     term: trimmedSearch,
@@ -307,7 +307,7 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
                   })}
             </p>
             {directMatch.matchedVia === 'alias' && (
-              <p className="text-[11px] text-emerald-800 mt-0.5">
+              <p className="text-[11px] text-gs-success-fg/90 mt-0.5">
                 {t('traits.aliasMatchHint', { alias: directMatch.matchedTerm })}
               </p>
             )}
@@ -319,7 +319,7 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
               addCatalogEntry(directMatch.entry);
               setSearchTerm('');
             }}
-            className="min-h-10 px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 shrink-0"
+            className="min-h-11 px-4 py-1.5 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 shrink-0"
           >
             {isSelectedEntry(directMatch.entry) ? (
               <>
@@ -338,24 +338,24 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
 
       {/* Unmatched custom term -> Private Pending Catalog Suggestion */}
       {showSuggestPrompt && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2.5">
+        <div className="rounded-xl border border-gs-warning-fg/25 bg-gs-warning-bg p-3 space-y-2.5">
           <div className="space-y-0.5">
-            <p className="text-xs font-semibold text-amber-950 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            <p className="text-xs font-semibold text-gs-warning-fg flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-gs-ochre shrink-0" />
               <span>{t('traits.noMatchTitle', { term: trimmedSearch })}</span>
             </p>
-            <p className="text-[11px] text-amber-900 leading-relaxed">
+            <p className="text-[11px] text-gs-warning-fg/90 leading-relaxed">
               {t('traits.noMatchBody')}
             </p>
           </div>
           <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-            <label className="flex items-center gap-2 text-xs font-medium text-amber-950">
+            <label className="flex items-center gap-2 text-xs font-medium text-gs-warning-fg">
               <span>{t('traits.chooseCategoryLabel')}:</span>
               <select
                 value={suggestCategory}
                 disabled={disabled || submittingSuggestion}
                 onChange={(e) => setSuggestCategory(e.target.value as TraitCategory)}
-                className="min-h-10 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                className="min-h-11 rounded-lg border border-gs-border bg-gs-surface px-2.5 py-1.5 text-xs font-semibold text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
               >
                 {TRAIT_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -368,7 +368,7 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
               type="button"
               disabled={disabled || submittingSuggestion}
               onClick={() => void handleSuggestOrMatch()}
-              className="min-h-10 px-3.5 py-1.5 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 sm:ml-auto"
+              className="min-h-11 px-4 py-1.5 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 sm:ml-auto"
             >
               <Lock className="w-3.5 h-3.5" />
               <span>
@@ -382,20 +382,25 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
       {feedback && (
         <div
           role={feedback.kind === 'error' ? 'alert' : 'status'}
-          className={`rounded-lg border px-3 py-2 text-xs ${
+          className={`rounded-lg border px-3 py-2 text-xs flex items-start gap-2 ${
             feedback.kind === 'error'
-              ? 'border-red-200 bg-red-50 text-red-800'
-              : 'border-sky-200 bg-sky-50 text-sky-900'
+              ? 'border-gs-error-fg/25 bg-gs-error-bg text-gs-error-fg'
+              : 'border-gs-success-fg/25 bg-gs-success-bg text-gs-success-fg'
           }`}
         >
-          {feedback.text}
+          {feedback.kind === 'error' ? (
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          ) : (
+            <Check className="w-4 h-4 shrink-0 mt-0.5" />
+          )}
+          <span>{feedback.text}</span>
         </div>
       )}
 
       {/* Catalog choices grid */}
-      <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 space-y-2.5">
+      <div className="rounded-xl border border-gs-border bg-gs-bg p-3 space-y-2.5">
         {visibleCatalogEntries.length === 0 ? (
-          <p className="text-xs text-slate-500 py-1">{t('traits.emptyCatalogFilter')}</p>
+          <p className="text-xs text-gs-muted py-1">{t('traits.emptyCatalogFilter')}</p>
         ) : (
           <div className="flex flex-wrap gap-1.5">
             {visibleCatalogEntries.map((entry) => {
@@ -406,22 +411,22 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
                   type="button"
                   disabled={disabled || (maxLimitReached && !selected)}
                   onClick={() => (selected ? removeTrait(entry.id) : addCatalogEntry(entry))}
-                  className={`min-h-10 sm:min-h-9 px-2.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition ${
+                  className={`min-h-11 px-3 py-1.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition ${
                     selected
-                      ? 'bg-[#05224C] border-[#05224C] text-white'
-                      : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                      ? 'bg-gs-green border-gs-green text-gs-surface'
+                      : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-green-tint/60'
                   } disabled:opacity-50`}
                 >
                   {selected ? (
                     <Check className="w-3.5 h-3.5 shrink-0" />
                   ) : (
-                    <Plus className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                    <Plus className="w-3.5 h-3.5 shrink-0 text-gs-muted" />
                   )}
                   <span>{entry.name}</span>
                   {activeCategory === 'all' && (
                     <span
                       className={`text-[10px] ${
-                        selected ? 'text-sky-200' : 'text-slate-400'
+                        selected ? 'text-gs-on-green-label' : 'text-gs-muted'
                       }`}
                     >
                       · {TRAIT_CATEGORY_LABELS[entry.category]}
@@ -439,7 +444,7 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
             <button
               type="button"
               onClick={() => setShowAllCatalog((prev) => !prev)}
-              className="text-xs font-semibold text-sky-700 hover:text-[#05224C]"
+              className="min-h-11 px-2 text-xs font-semibold text-gs-green hover:underline"
             >
               {showAllCatalog
                 ? 'Show fewer catalog traits'
@@ -450,12 +455,12 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
 
       {/* Private Pending / Reviewed Suggestions (Strictly Owner & Admin Only) */}
       {mySuggestions.length > 0 && (
-        <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
-            <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+        <div className="rounded-xl border border-gs-border bg-gs-surface p-3 space-y-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-gs-muted">
+            <Lock className="w-3.5 h-3.5 text-gs-muted shrink-0" />
             <span>{t('traits.mySuggestionsHeading')}</span>
           </div>
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-gs-border">
             {mySuggestions.slice(0, 8).map((sug) => {
               const matchedCatalogItem =
                 sug.matchedTraitId
@@ -476,19 +481,19 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
                   className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0">
-                    <span className="font-semibold text-slate-800">{sug.term}</span>
-                    <span className="mx-1.5 text-slate-300">·</span>
-                    <span className="text-slate-500">
+                    <span className="font-semibold text-gs-text">{sug.term}</span>
+                    <span className="mx-1.5 text-gs-border">·</span>
+                    <span className="text-gs-muted">
                       {TRAIT_CATEGORY_LABELS[sug.category]}
                     </span>
-                    <span className="mx-1.5 text-slate-300">·</span>
+                    <span className="mx-1.5 text-gs-border">·</span>
                     <span
                       className={`font-medium ${
                         sug.status === 'pending'
-                          ? 'text-amber-700'
+                          ? 'text-gs-warning-fg'
                           : sug.status === 'rejected'
-                            ? 'text-slate-500'
-                            : 'text-emerald-700'
+                            ? 'text-gs-muted'
+                            : 'text-gs-success-fg'
                       }`}
                     >
                       {statusText}
@@ -499,7 +504,7 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
                       <button
                         type="button"
                         onClick={() => addCatalogEntry(matchedCatalogItem)}
-                        className="min-h-8 px-2 py-1 rounded-md border border-emerald-300 bg-emerald-50 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                        className="min-h-11 px-3 py-1 rounded-full border border-gs-success-fg/30 bg-gs-success-bg text-[11px] font-semibold text-gs-success-fg hover:opacity-90"
                       >
                         + {matchedCatalogItem.name}
                       </button>
@@ -507,7 +512,7 @@ export const TraitCatalogPicker: React.FC<TraitCatalogPickerProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleWithdrawSuggestion(sug.id)}
-                      className="min-h-8 px-2 py-1 rounded-md text-[11px] font-medium text-slate-500 hover:bg-slate-100 hover:text-red-700"
+                      className="min-h-11 px-3 py-1 rounded-full text-[11px] font-medium text-gs-muted hover:bg-gs-error-bg hover:text-gs-error-fg"
                     >
                       {t('traits.withdrawSuggestion')}
                     </button>

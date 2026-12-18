@@ -61,48 +61,52 @@ interface CommunityHeritageMapProps {
 
 const LINK_KIND_META: Record<
   HeritageLinkKind,
-  { label: string; stroke: string; dot: string; textClass: string; desc: string }
+  { label: string; stroke: string; dot: string; dotClass: string; textClass: string; desc: string }
 > = {
   ancestral_origin: {
     label: 'Ancestral origin',
-    stroke: '#b45309',
-    dot: '#d97706',
-    textClass: 'text-amber-900',
+    stroke: 'var(--gs-ochre)',
+    dot: 'var(--gs-ochre)',
+    dotClass: 'bg-gs-ochre',
+    textClass: 'text-gs-warning-fg',
     desc: 'Where founding families or lineages trace roots from',
   },
   sister_community: {
     label: 'Sister community',
-    stroke: '#0369a1',
-    dot: '#0284c7',
-    textClass: 'text-sky-900',
+    stroke: 'var(--gs-green)',
+    dot: 'var(--gs-green)',
+    dotClass: 'bg-gs-green',
+    textClass: 'text-gs-green',
     desc: 'Related community with shared dialect, clan, or history',
   },
   diaspora_branch: {
     label: 'Diaspora branch',
-    stroke: '#047857',
-    dot: '#059669',
-    textClass: 'text-emerald-900',
+    stroke: 'var(--gs-text)',
+    dot: 'var(--gs-text)',
+    dotClass: 'bg-gs-text',
+    textClass: 'text-gs-text',
     desc: 'Ward or town association connecting families abroad or in cities',
   },
   historical_route: {
     label: 'Historical migration',
-    stroke: '#4338ca',
-    dot: '#4f46e5',
-    textClass: 'text-indigo-900',
+    stroke: 'var(--gs-muted)',
+    dot: 'var(--gs-muted)',
+    dotClass: 'bg-gs-muted',
+    textClass: 'text-gs-muted',
     desc: 'Historic community migration path recorded at ward or town scale',
   },
 };
 
 const TIER_LABELS: Record<CommunityVerificationTier, string> = {
   'self-reported': 'Self-reported',
-  'community-confirmed': 'Community-confirmed',
+  'community-confirmed': 'Community verified',
   verified: 'Verified',
 };
 
 function formatTierClass(tier: CommunityVerificationTier): string {
-  if (tier === 'verified') return 'text-emerald-800';
-  if (tier === 'community-confirmed') return 'text-sky-800';
-  return 'text-slate-700';
+  if (tier === 'verified') return 'text-gs-success-fg';
+  if (tier === 'community-confirmed') return 'text-gs-green';
+  return 'text-gs-muted';
 }
 
 function formatOriginPlaceLine(link: DisplayHeritageLink): string {
@@ -350,7 +354,7 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
       const nextCount = (verif?.confirmedByUids.length ?? 0) + 1;
       await onRefresh?.(
         nextCount >= 2 && link.tier !== 'verified'
-          ? `Added your vouch for ${link.originPlaceName}. It is now Community-confirmed.`
+          ? `Added your vouch for ${link.originPlaceName}. It is now Community verified.`
           : `Added your vouch for ${link.originPlaceName} (${nextCount} of 2 needed).`,
       );
     } catch (err) {
@@ -380,16 +384,17 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
 
   return (
     <div className="space-y-4">
-      <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-2xs space-y-4">
+      <section className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-5 space-y-4">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-          <div className="space-y-1">
-            <h2 className="text-base sm:text-lg font-bold text-[#05224C] flex items-center gap-2">
-              <Globe2 className="w-5 h-5 shrink-0" />
-              <span>Community Heritage Map</span>
+          <div className="space-y-1 min-w-0">
+            <h2 className="text-[16px] sm:text-[18px] font-bold text-gs-text flex items-center gap-2">
+              <Globe2 className="w-5 h-5 text-gs-green shrink-0" />
+              <span>Heritage map</span>
             </h2>
-            <p className="text-xs sm:text-sm text-slate-600">
-              Shows origin and diaspora connections at <span className="font-semibold text-slate-800">community or ward level only</span>—never individual homes, street addresses, or personal locations.
+            <p className="text-[13px] text-gs-muted leading-relaxed">
+              Shows origin and diaspora connections at{' '}
+              <span className="font-semibold text-gs-text">community or ward level only</span> — never individual homes, street addresses, or personal locations.
             </p>
           </div>
           {!readOnly && currentUid && communityId && (
@@ -399,28 +404,28 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                 resetAddForm();
                 setShowAddModal(true);
               }}
-              className="min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition"
+              className="min-h-11 px-4 py-2 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-4 h-4" aria-hidden="true" />
               <span>Add origin link</span>
             </button>
           )}
         </div>
 
         {/* Privacy Guardrail Notice */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 flex items-start gap-2.5">
-          <ShieldCheck className="w-4 h-4 text-[#05224C] shrink-0 mt-0.5" />
+        <div className="rounded-xl border border-gs-border bg-gs-bg p-3 text-[12px] text-gs-muted flex items-start gap-2.5">
+          <ShieldCheck className="w-4 h-4 text-gs-green shrink-0 mt-0.5" aria-hidden="true" />
           <span>
-            Privacy protection: Coordinates are rounded to regional community/ward centroids (~11 km grid). Street addresses, compound numbers, postal codes, and personal coordinates are strictly blocked.
+            Locations are rounded to regional community or ward areas (~11 km grid). Street addresses, house numbers, and personal coordinates are blocked.
           </span>
         </div>
 
         {actionErr && (
           <div
             role="alert"
-            className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900 flex items-start gap-2"
+            className="rounded-xl border border-gs-error-fg/20 bg-gs-error-bg p-3 text-[12px] text-gs-error-fg flex items-start gap-2"
           >
-            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
             <span>{actionErr}</span>
           </div>
         )}
@@ -434,10 +439,10 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                 key={vp.id}
                 type="button"
                 onClick={() => setViewportId(vp.id)}
-                className={`min-h-10 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
+                className={`min-h-11 px-3 py-1.5 rounded-xl border text-[12px] font-semibold transition ${
                   active
-                    ? 'bg-[#05224C] text-white border-[#05224C]'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    ? 'bg-gs-green text-gs-surface border-gs-green'
+                    : 'bg-gs-surface text-gs-text border-gs-border hover:bg-gs-bg'
                 }`}
               >
                 {vp.label}
@@ -447,14 +452,14 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
         </div>
 
         {/* Interactive SVG Heritage Cartography */}
-        <div className="rounded-2xl border border-slate-200 bg-[#e8f1f8] overflow-hidden">
+        <div className="rounded-2xl border border-gs-border bg-gs-green-tint overflow-hidden">
           <svg
             viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
             role="img"
             aria-label={`Community and ward-level heritage map for ${communityName}`}
             className="w-full h-auto block select-none"
           >
-            <rect x={0} y={0} width={SVG_WIDTH} height={SVG_HEIGHT} fill="#e8f1f8" />
+            <rect x={0} y={0} width={SVG_WIDTH} height={SVG_HEIGHT} fill="var(--gs-green-tint)" />
 
             {/* Subtle Graticule */}
             {graticuleLat.map((lat) => {
@@ -467,8 +472,8 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                   y1={p1.y}
                   x2={SVG_WIDTH}
                   y2={p2.y}
-                  stroke="#cbd5e1"
-                  strokeWidth={0.6}
+                  stroke="var(--gs-border)"
+                  strokeWidth={0.8}
                   strokeDasharray="3 4"
                 />
               );
@@ -483,8 +488,8 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                   y1={0}
                   x2={p2.x}
                   y2={SVG_HEIGHT}
-                  stroke="#cbd5e1"
-                  strokeWidth={0.6}
+                  stroke="var(--gs-border)"
+                  strokeWidth={0.8}
                   strokeDasharray="3 4"
                 />
               );
@@ -495,8 +500,9 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
               <path
                 key={poly.id}
                 d={poly.d}
-                fill="#f8fafc"
-                stroke="#94a3b8"
+                fill="var(--gs-bg)"
+                stroke="var(--gs-muted)"
+                strokeOpacity={0.45}
                 strokeWidth={1.1}
                 strokeLinejoin="round"
               />
@@ -557,7 +563,7 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                     cy={origin.y}
                     r={isSelected ? 6.5 : 5}
                     fill={meta.dot}
-                    stroke="#ffffff"
+                    stroke="var(--gs-surface)"
                     strokeWidth={1.8}
                   />
                   <text
@@ -566,8 +572,8 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                     textAnchor="middle"
                     fontSize={11}
                     fontWeight={isSelected ? 700 : 600}
-                    fill="#0f172a"
-                    stroke="#ffffff"
+                    fill="var(--gs-text)"
+                    stroke="var(--gs-surface)"
                     strokeWidth={3}
                     paintOrder="stroke"
                   >
@@ -586,15 +592,15 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                   cx={destinationPoint.x}
                   cy={destinationPoint.y}
                   r={14}
-                  fill="#05224C"
-                  fillOpacity={0.16}
+                  fill="var(--gs-green)"
+                  fillOpacity={0.18}
                 />
                 <circle
                   cx={destinationPoint.x}
                   cy={destinationPoint.y}
                   r={7.5}
-                  fill="#05224C"
-                  stroke="#ffffff"
+                  fill="var(--gs-green)"
+                  stroke="var(--gs-surface)"
                   strokeWidth={2}
                 />
                 <text
@@ -603,8 +609,8 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                   textAnchor="middle"
                   fontSize={12}
                   fontWeight={700}
-                  fill="#05224C"
-                  stroke="#ffffff"
+                  fill="var(--gs-green)"
+                  stroke="var(--gs-surface)"
                   strokeWidth={3.5}
                   paintOrder="stroke"
                 >
@@ -613,36 +619,33 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
               </g>
             )}
           </svg>
-          <div className="px-3.5 py-2.5 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+          <div className="px-3.5 py-2.5 bg-gs-surface border-t border-gs-border flex flex-wrap items-center justify-between gap-2 text-[11px] text-gs-muted">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[#05224C]">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#05224C] inline-block" />
+              <span className="inline-flex items-center gap-1.5 font-semibold text-gs-green">
+                <span className="w-2.5 h-2.5 rounded-full bg-gs-green inline-block" />
                 <span>{communityName} ({communityLocationLabel || 'Home area'})</span>
               </span>
               {(Object.keys(LINK_KIND_META) as HeritageLinkKind[]).map((k) => (
                 <span key={k} className="inline-flex items-center gap-1.5">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full inline-block"
-                    style={{ backgroundColor: LINK_KIND_META[k].dot }}
-                  />
+                  <span className={`w-2.5 h-2.5 rounded-full inline-block ${LINK_KIND_META[k].dotClass}`} />
                   <span>{LINK_KIND_META[k].label}</span>
                 </span>
               ))}
             </div>
-            <span>Solid line: confirmed/verified · Dashed: self-reported</span>
+            <span>Solid line: verified · Dashed: self-reported</span>
           </div>
         </div>
 
         {/* Filters */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">
-              Filter by connection type
+            <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+              Connection type
             </label>
             <select
               value={kindFilter}
               onChange={(e) => setKindFilter(e.target.value as 'all' | HeritageLinkKind)}
-              className="w-full min-h-11 px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-xl bg-white"
+              className="w-full min-h-11 px-3 py-2 text-[13px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
             >
               <option value="all">All connection types ({links.length})</option>
               {(Object.keys(LINK_KIND_META) as HeritageLinkKind[]).map((k) => (
@@ -654,17 +657,17 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">
-              Filter by verification tier
+            <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+              Verification level
             </label>
             <select
               value={tierFilter}
               onChange={(e) => setTierFilter(e.target.value as 'all' | CommunityVerificationTier)}
-              className="w-full min-h-11 px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-xl bg-white"
+              className="w-full min-h-11 px-3 py-2 text-[13px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
             >
-              <option value="all">All verification tiers</option>
+              <option value="all">All verification levels</option>
               <option value="verified">Verified</option>
-              <option value="community-confirmed">Community-confirmed</option>
+              <option value="community-confirmed">Community verified</option>
               <option value="self-reported">Self-reported</option>
             </select>
           </div>
@@ -672,17 +675,17 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
 
         {/* Origin Link List */}
         {filteredLinks.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center space-y-2">
-            <Compass className="w-7 h-7 text-slate-400 mx-auto" />
-            <p className="text-sm font-bold text-slate-800">
+          <div className="rounded-xl border border-gs-border bg-gs-bg p-6 text-center space-y-2">
+            <Compass className="w-7 h-7 text-gs-muted mx-auto" />
+            <p className="text-[14px] font-semibold text-gs-text">
               {links.length === 0
-                ? 'No heritage origin links mapped yet'
-                : 'No origin links match the selected filters'}
+                ? 'No origin links added yet'
+                : 'No origin links match these filters'}
             </p>
-            <p className="text-xs text-slate-600 max-w-md mx-auto">
+            <p className="text-[13px] text-gs-muted max-w-md mx-auto">
               {readOnly
-                ? 'This community has not published ward or community-level heritage links here.'
-                : 'Members can add ancestral origins, sister communities, diaspora branches, or migration routes strictly at ward or community level.'}
+                ? 'This community has not published ward or community-level origin links here.'
+                : 'Members can map ancestral origins, sister communities, diaspora branches, or migration routes at community or ward level.'}
             </p>
           </div>
         ) : (
@@ -727,39 +730,36 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                 <article
                   key={link.id}
                   onClick={() => setSelectedLinkId(link.id)}
-                  className={`rounded-xl border p-4 transition cursor-pointer space-y-2.5 ${
+                  className={`rounded-2xl border p-4 transition cursor-pointer space-y-2.5 ${
                     isSelected
-                      ? 'border-[#05224C] bg-sky-50/40 ring-1 ring-[#05224C]'
-                      : 'border-slate-200 bg-white hover:bg-slate-50/60'
+                      ? 'border-gs-green bg-gs-green-tint/40'
+                      : 'border-gs-border bg-gs-surface hover:bg-gs-bg/60'
                   }`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                     <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full inline-block shrink-0"
-                          style={{ backgroundColor: meta.dot }}
-                        />
-                        <span className={`font-bold ${meta.textClass}`}>{meta.label}</span>
-                        <span className="text-slate-400">·</span>
-                        <span className="font-semibold text-slate-700">
+                      <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                        <span className={`w-2.5 h-2.5 rounded-full inline-block shrink-0 ${meta.dotClass}`} />
+                        <span className={`font-semibold ${meta.textClass}`}>{meta.label}</span>
+                        <span className="text-gs-muted">·</span>
+                        <span className="text-gs-muted">
                           {link.originLevel === 'ward' ? 'Ward level' : 'Community level'}
                         </span>
-                        <span className="text-slate-400">·</span>
-                        <span className={`font-bold ${formatTierClass(link.tier)}`}>
+                        <span className="text-gs-muted">·</span>
+                        <span className={`font-semibold ${formatTierClass(link.tier)}`}>
                           {TIER_LABELS[link.tier]}
                         </span>
                       </div>
 
-                      <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                      <h3 className="text-[15px] font-bold text-gs-text">
                         {link.originWardOrArea
                           ? `${link.originWardOrArea}, ${link.originPlaceName}`
                           : link.originPlaceName}{' '}
-                        <span className="font-normal text-slate-600">({link.originCountry})</span>
+                        <span className="font-normal text-gs-muted">({link.originCountry})</span>
                       </h3>
 
-                      <p className="text-xs text-slate-600 flex items-start gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                      <p className="text-[12px] text-gs-muted flex items-start gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-gs-muted shrink-0 mt-0.5" />
                         <span>
                           Origin area: {formatOriginPlaceLine(link)}
                           {link.communityWard ? ` → Linked ward in ${communityName}: ${link.communityWard}` : ''}
@@ -768,54 +768,54 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                     </div>
 
                     {link.eraOrPeriod && (
-                      <span className="text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1 shrink-0">
+                      <span className="text-[12px] font-medium text-gs-muted bg-gs-bg border border-gs-border rounded-lg px-2.5 py-1 shrink-0 self-start">
                         {link.eraOrPeriod}
                       </span>
                     )}
                   </div>
 
                   {link.storyNote && (
-                    <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">{link.storyNote}</p>
+                    <p className="text-[13px] text-gs-text leading-relaxed">{link.storyNote}</p>
                   )}
 
                   {verif && (
-                    <div className="text-[11px] text-slate-600 space-y-1">
+                    <div className="text-[12px] text-gs-muted space-y-1">
                       <p>
                         {link.tier === 'verified'
-                          ? `Verified${verif.verifiedByRole === 'field_agent' ? ' by approved field agent' : ' by steward'}${
+                          ? `Verified${verif.verifiedByRole === 'field_agent' ? ' by approved field agent' : ' by community leader'}${
                               verif.evidenceNote ? `: ${verif.evidenceNote}` : ''
                             }`
                           : link.tier === 'community-confirmed'
-                            ? `Community-confirmed by ${vouchCount} ${vouchCount === 1 ? 'member' : 'members'}`
-                            : `${vouchCount} of 2 member vouches needed for Community-confirmed`}
+                            ? `Community verified by ${vouchCount} ${vouchCount === 1 ? 'member' : 'members'}`
+                            : `${vouchCount} of 2 member vouches needed to mark Community verified`}
                       </p>
                       {isOwn && link.tier !== 'verified' && !readOnly && (
-                        <p className="text-slate-500">
-                          Added by you (another member must vouch; you cannot vouch for your own origin link).
+                        <p className="text-gs-muted">
+                          Added by you — another member needs to vouch for it.
                         </p>
                       )}
                       {!isOwn && alreadyVouched && link.tier !== 'verified' && !readOnly && (
-                        <p className="text-sky-800 font-medium">You already vouched for this heritage link.</p>
+                        <p className="text-gs-green font-medium">You vouched for this origin link.</p>
                       )}
                     </div>
                   )}
 
                   {!readOnly && disputedIds?.has(link.id) && (
                     <div
-                      className="rounded-lg border border-amber-300 bg-amber-50/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950"
+                      className="rounded-xl border border-gs-warning-fg/20 bg-gs-warning-bg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-gs-warning-fg"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <span className="font-semibold inline-flex items-center gap-1.5">
-                        <SplitSquareHorizontal className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                        <SplitSquareHorizontal className="w-3.5 h-3.5 shrink-0" />
                         <span>Contested — alternative accounts recorded side by side</span>
                       </span>
                       {onOpenDisputeForRecord && (
                         <button
                           type="button"
                           onClick={() => onOpenDisputeForRecord(link.id)}
-                          className="text-xs font-bold text-[#05224C] underline"
+                          className="text-[12px] font-semibold text-gs-green underline"
                         >
-                          View dispute
+                          View discussion
                         </button>
                       )}
                     </div>
@@ -831,9 +831,9 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                           type="button"
                           disabled={busyId === `vouch_${link.id}`}
                           onClick={() => void handleVouchLink(full)}
-                          className="min-h-11 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] disabled:opacity-50"
+                          className="min-h-11 px-4 py-2 rounded-xl border border-gs-border bg-gs-surface hover:bg-gs-bg text-[12px] font-semibold text-gs-green disabled:opacity-50"
                         >
-                          {busyId === `vouch_${link.id}` ? 'Saving…' : 'Vouch for origin link'}
+                          {busyId === `vouch_${link.id}` ? 'Saving…' : 'Vouch for link'}
                         </button>
                       )}
                       {canVerifyNow && full && verif && onOpenVerifyModal && (
@@ -848,7 +848,7 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                               vouchCount: verif.confirmedByUids.length,
                             })
                           }
-                          className="min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold"
+                          className="min-h-11 px-4 py-2 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-[12px] font-semibold"
                         >
                           Verify with note
                         </button>
@@ -857,10 +857,10 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                         <button
                           type="button"
                           onClick={() => onFlagHeritageLink(link)}
-                          className="min-h-11 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+                          className="min-h-11 px-3.5 py-2 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-[12px] font-semibold text-gs-text inline-flex items-center gap-1.5"
                         >
-                          <Flag className="w-3.5 h-3.5" />
-                          <span>Flag / Dispute</span>
+                          <Flag className="w-3.5 h-3.5 text-gs-muted" aria-hidden="true" />
+                          <span>Flag correction</span>
                         </button>
                       )}
                       {canDelete && full && (
@@ -868,9 +868,9 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                           type="button"
                           disabled={busyId === `del_${link.id}`}
                           onClick={() => void handleDeleteLink(full)}
-                          className="min-h-11 px-3.5 py-2 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-xs font-semibold text-red-700 inline-flex items-center gap-1.5 disabled:opacity-50"
+                          className="min-h-11 px-3.5 py-2 rounded-full border border-gs-error-fg/20 bg-gs-surface hover:bg-gs-error-bg text-[12px] font-semibold text-gs-error-fg inline-flex items-center gap-1.5 disabled:opacity-50"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>{busyId === `del_${link.id}` ? 'Removing…' : 'Remove'}</span>
                         </button>
                       )}
@@ -885,12 +885,12 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
 
       {/* Modal: Add Community or Ward Heritage Origin Link */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="max-w-lg w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh]">
-            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between shrink-0">
+        <div className="fixed inset-0 z-50 bg-gs-text/45 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="max-w-lg w-full bg-gs-surface rounded-t-2xl sm:rounded-2xl border border-gs-border overflow-hidden flex flex-col max-h-[92dvh]">
+            <div className="px-5 py-4 border-b border-gs-border flex items-center justify-between shrink-0">
               <div className="min-w-0">
-                <h3 className="font-bold text-base">Add Heritage Origin Link</h3>
-                <p className="text-xs text-slate-200 mt-0.5">
+                <h3 className="font-bold text-[16px] text-gs-text">Add origin link</h3>
+                <p className="text-[12px] text-gs-muted mt-0.5">
                   Community or ward level only — never individual houses or streets
                 </p>
               </div>
@@ -898,7 +898,7 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                 type="button"
                 aria-label="Close"
                 onClick={() => setShowAddModal(false)}
-                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-slate-200 hover:text-white"
+                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full text-gs-muted hover:text-gs-text hover:bg-gs-field"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -908,9 +908,9 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
               {formError && (
                 <div
                   role="alert"
-                  className="p-3 rounded-xl border border-red-200 bg-red-50 text-xs text-red-900 flex items-start gap-2"
+                  className="p-3 rounded-xl border border-gs-error-fg/20 bg-gs-error-bg text-[12px] text-gs-error-fg flex items-start gap-2"
                 >
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{formError}</span>
                 </div>
               )}
@@ -918,22 +918,22 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
               {livePrivacyCheck && !livePrivacyCheck.valid && (
                 <div
                   role="alert"
-                  className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-950 flex items-start gap-2"
+                  className="p-3 rounded-xl border border-gs-warning-fg/25 bg-gs-warning-bg text-[12px] text-gs-warning-fg flex items-start gap-2"
                 >
-                  <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{livePrivacyCheck.reason}</span>
                 </div>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Origin Granularity
+                  <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                    Origin level
                   </label>
                   <select
                     value={originLevel}
                     onChange={(e) => setOriginLevel(e.target.value as HeritageLinkLevel)}
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+                    className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                   >
                     <option value="community">Community / Village / Town</option>
                     <option value="ward">Ward / Quarters / Area</option>
@@ -941,13 +941,13 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Connection Kind
+                  <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                    Connection type
                   </label>
                   <select
                     value={linkKind}
                     onChange={(e) => setLinkKind(e.target.value as HeritageLinkKind)}
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+                    className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                   >
                     {(Object.keys(LINK_KIND_META) as HeritageLinkKind[]).map((k) => (
                       <option key={k} value={k}>
@@ -960,8 +960,8 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Origin Community or Town
+                  <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                    Origin community or town
                   </label>
                   <input
                     type="text"
@@ -970,13 +970,13 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                     value={originPlaceName}
                     onChange={(e) => setOriginPlaceName(e.target.value)}
                     placeholder="e.g. Asaba or Kumasi"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                    className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Origin Country
+                  <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                    Origin country
                   </label>
                   <input
                     type="text"
@@ -985,15 +985,15 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                     value={originCountry}
                     onChange={(e) => setOriginCountry(e.target.value)}
                     placeholder="e.g. Nigeria"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                    className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Origin Ward / Quarters (Optional)
+                  <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                    Origin ward or quarters (optional)
                   </label>
                   <input
                     type="text"
@@ -1001,13 +1001,13 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                     value={originWardOrArea}
                     onChange={(e) => setOriginWardOrArea(e.target.value)}
                     placeholder="e.g. Umuagu Ward"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                    className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Origin District / LGA (Optional)
+                  <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                    Origin district (optional)
                   </label>
                   <input
                     type="text"
@@ -1015,15 +1015,15 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                     value={originDistrict}
                     onChange={(e) => setOriginDistrict(e.target.value)}
                     placeholder="e.g. Oshimili South"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                    className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Origin Region / State (Optional)
+                  <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                    Origin region or state (optional)
                   </label>
                   <input
                     type="text"
@@ -1031,13 +1031,13 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                     value={originRegion}
                     onChange={(e) => setOriginRegion(e.target.value)}
                     placeholder="e.g. Delta State"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                    className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Linked Ward Here (Optional)
+                  <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                    Linked ward here (optional)
                   </label>
                   <input
                     type="text"
@@ -1045,14 +1045,14 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                     value={communityWard}
                     onChange={(e) => setCommunityWard(e.target.value)}
                     placeholder={`Ward or quarter in ${communityName}`}
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                    className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Era or Historical Period (Optional)
+                <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                  Time period (optional)
                 </label>
                 <input
                   type="text"
@@ -1060,26 +1060,26 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                   value={eraOrPeriod}
                   onChange={(e) => setEraOrPeriod(e.target.value)}
                   placeholder="e.g. 1890s migration or 1970s diaspora chapter"
-                  className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                  className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Shared Heritage Context (Optional)
+                <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                  Heritage context (optional)
                 </label>
                 <textarea
                   rows={3}
                   maxLength={500}
                   value={storyNote}
                   onChange={(e) => setStoryNote(e.target.value)}
-                  placeholder="Describe the community or ward history without naming private street addresses or living individuals."
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                  placeholder="Share community or ward history without naming private street addresses or living individuals."
+                  className="w-full px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                 />
               </div>
 
-              <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-                New origin links start as <span className="font-bold">Self-reported</span>. Other members can vouch to reach <span className="font-bold">Community-confirmed</span>, and stewards or approved field agents can mark them <span className="font-bold">Verified</span> with an evidence note.
+              <p className="rounded-xl border border-gs-border bg-gs-bg p-3 text-[12px] text-gs-muted">
+                New origin links start as <span className="font-semibold text-gs-text">Self-reported</span>. Other members can vouch to mark them <span className="font-semibold text-gs-text">Community verified</span>, and leaders or field agents can verify them with a note.
               </p>
 
               <div className="flex flex-col-reverse sm:flex-row gap-2 pt-1">
@@ -1087,16 +1087,16 @@ export const CommunityHeritageMap: React.FC<CommunityHeritageMapProps> = ({
                   type="button"
                   disabled={submitting}
                   onClick={() => setShowAddModal(false)}
-                  className="w-full sm:w-auto min-h-11 px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700"
+                  className="w-full sm:w-auto min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-[14px] font-semibold text-gs-text transition"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting || Boolean(livePrivacyCheck && !livePrivacyCheck.valid)}
-                  className="w-full sm:flex-1 min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold disabled:opacity-50"
+                  className="w-full sm:flex-1 min-h-11 px-4 py-2 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-[14px] font-semibold disabled:opacity-50 transition"
                 >
-                  {submitting ? 'Saving origin link…' : 'Save origin link'}
+                  {submitting ? 'Saving…' : 'Save origin link'}
                 </button>
               </div>
             </form>

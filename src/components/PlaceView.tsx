@@ -13,7 +13,7 @@ import {
   Pencil,
 } from 'lucide-react';
 import { OverflowMenu } from './OverflowMenu.tsx';
-import type { PlaceConnectionType, PlaceWithConnection, VisibilitySetting } from '../types.ts';
+import type { PlaceConnectionType, PlaceTarget, PlaceWithConnection, VisibilitySetting } from '../types.ts';
 import {
   addPlaceConnectionFs,
   getUserPlacesFs,
@@ -53,9 +53,11 @@ interface PlaceDraftData {
 }
 
 const PLACE_DRAFT_KEY = 'add-place';
-const locationSelectClass = 'w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#05224C] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500';
+const locationSelectClass = 'w-full min-h-11 px-3 py-2 text-sm border border-gs-border rounded-xl bg-gs-field text-gs-text focus:ring-2 focus:ring-gs-green focus:outline-none disabled:opacity-60';
 
-export const PlaceView: React.FC = () => {
+export const PlaceView: React.FC<{ onOpenPlace?: (target: PlaceTarget) => void }> = ({
+  onOpenPlace,
+}) => {
   const { currentUser, userOverview, refreshOverview } = useAuth();
   const { t } = useTranslation();
   const [places, setPlaces] = useState<PlaceWithConnection[]>([]);
@@ -226,7 +228,10 @@ export const PlaceView: React.FC = () => {
         return res.json() as Promise<LocationRegionOption[]>;
       })
       .then((data) => { if (!cancelled) setLocationRegions(data); })
-      .catch((error) => { if (!cancelled) setLocationError(error.message || 'Could not load regions for this country.'); })
+      .catch((error) => {
+        console.error('Could not load regions:', error);
+        if (!cancelled) setLocationError("We couldn't load regions for this country. Check your connection and try again.");
+      })
       .finally(() => { if (!cancelled) setRegionsLoading(false); });
     return () => { cancelled = true; };
   }, [showAddModal, locationCountryCode]);
@@ -261,7 +266,10 @@ export const PlaceView: React.FC = () => {
         return res.json() as Promise<LocationDistrictOption[]>;
       })
       .then((data) => { if (!cancelled) setLocationDistricts(data); })
-      .catch((error) => { if (!cancelled) setLocationError(error.message || 'Could not load districts for this area.'); })
+      .catch((error) => {
+        console.error('Could not load districts:', error);
+        if (!cancelled) setLocationError("We couldn't load districts for this area. Check your connection and try again.");
+      })
       .finally(() => { if (!cancelled) setDistrictsLoading(false); });
 
     if (locationRegions.length > 0 && !locationRegionId) {
@@ -275,7 +283,10 @@ export const PlaceView: React.FC = () => {
           return res.json() as Promise<LocationPlaceOption[]>;
         })
         .then((data) => { if (!cancelled) setLocationPlaces(data); })
-        .catch((error) => { if (!cancelled) setLocationError(error.message || 'Could not load populated places for this area.'); })
+        .catch((error) => {
+          console.error('Could not load places:', error);
+          if (!cancelled) setLocationError("We couldn't load places for this area. Check your connection and try again.");
+        })
         .finally(() => { if (!cancelled) setPlacesLoading(false); });
     }
     return () => { cancelled = true; };
@@ -357,7 +368,8 @@ export const PlaceView: React.FC = () => {
         setSuccessMsg(t('place.savedOffline', { name: payload.name }));
         setTimeout(() => setSuccessMsg(null), 5000);
       } catch (queueErr: any) {
-        setErrorMsg(queueErr?.message || 'Could not save place offline.');
+        console.error('Could not queue offline place:', queueErr);
+        setErrorMsg("We couldn't save this place offline. Please try again.");
       } finally {
         setSubmitting(false);
       }
@@ -396,7 +408,11 @@ export const PlaceView: React.FC = () => {
         setSuccessMsg(t('place.savedOffline', { name: payload.name }));
         setTimeout(() => setSuccessMsg(null), 5000);
       } else {
-        setErrorMsg(err.message || `Failed to ${editingPlace ? 'update' : 'add'} place.`);
+        setErrorMsg(
+          editingPlace
+            ? "We couldn't update that place right now. Check your connection and try again."
+            : "We couldn't add that place right now. Check your connection and try again.",
+        );
       }
     } finally {
       setSubmitting(false);
@@ -414,7 +430,7 @@ export const PlaceView: React.FC = () => {
       setTimeout(() => setSuccessMsg(null), 3000);
     } catch (err: any) {
       console.error('Error removing place:', err);
-      setErrorMsg(err.message || 'Failed to remove place.');
+      setErrorMsg("We couldn't remove that place right now. Check your connection and try again.");
       setTimeout(() => setErrorMsg(null), 4000);
     }
   };
@@ -434,7 +450,8 @@ export const PlaceView: React.FC = () => {
       setSuccessMsg(`"${place.name}" is now your primary home place.`);
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Could not update your primary home place.');
+      console.error('Error updating primary home place:', err);
+      setErrorMsg("We couldn't update your primary home place. Check your connection and try again.");
     } finally {
       setSettingPrimaryId(null);
     }
@@ -521,56 +538,56 @@ export const PlaceView: React.FC = () => {
   return (
     <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-10 space-y-4 sm:space-y-8">
       {/* Header */}
-      <div className="flex items-start justify-between gap-3 sm:items-center">
+      <div className="flex flex-wrap items-start justify-between gap-3 sm:items-center">
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
+          <h1 className="text-xl sm:text-3xl font-bold text-gs-text tracking-tight">
             {t('place.title')}
           </h1>
-          <p className="hidden sm:block text-sm text-slate-500 mt-1">
+          <p className="hidden sm:block text-sm text-gs-muted mt-1">
             {t('place.subtitle')}
           </p>
         </div>
 
         <button
           onClick={openAddPlace}
-          className="inline-flex min-h-10 shrink-0 items-center space-x-1.5 px-3 sm:px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs sm:text-sm font-medium transition shadow-xs whitespace-nowrap"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 px-4 py-2 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs sm:text-sm font-semibold transition whitespace-nowrap"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span className="sm:hidden">{t('place.addShort')}</span>
           <span className="hidden sm:inline">{t('place.addFull')}</span>
         </button>
       </div>
 
       {successMsg && (
-        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+        <div role="status" className="p-3 rounded-xl bg-gs-success-bg border border-gs-border text-gs-success-fg text-xs flex items-start gap-2">
+          <CheckCircle2 className="w-4 h-4 text-gs-success-fg shrink-0 mt-0.5" aria-hidden="true" />
           <span>{successMsg}</span>
         </div>
       )}
 
       {errorMsg && !showAddModal && (
-        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs flex items-center space-x-2">
-          <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0" />
+        <div role="alert" className="p-3 rounded-xl bg-gs-error-bg border border-gs-border text-gs-error-fg text-xs flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 text-gs-error-fg shrink-0 mt-0.5" aria-hidden="true" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {/* Primary Home Place Summary */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="rounded-2xl border border-gs-border bg-gs-surface p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0">
-          <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 shrink-0">
-            <Landmark className="w-5 h-5" />
+          <div className="p-2.5 rounded-xl bg-gs-green-tint text-gs-green shrink-0">
+            <Landmark className="w-5 h-5" aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+            <p className="text-xs font-bold uppercase tracking-wide text-gs-muted">
               Primary Home Place
             </p>
-            <p className="text-sm font-semibold text-slate-900 mt-0.5">
+            <p className="text-sm font-semibold text-gs-text mt-0.5 break-words">
               {primaryHomePlace
                 ? formatHomePlaceSummary(primaryHomePlace)
                 : 'No primary home place set yet'}
             </p>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-gs-muted mt-0.5">
               One primary home place per person is used to match you with your home community. Residence places stay separate.
             </p>
           </div>
@@ -578,30 +595,30 @@ export const PlaceView: React.FC = () => {
       </div>
 
       {/* Main Content */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-8 space-y-6 sm:space-y-8">
+      <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-8 space-y-6 sm:space-y-8">
         <div>
-          <h2 className="text-base font-bold text-slate-900">{t('place.cardHeading')}</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <h2 className="text-base font-bold text-gs-text">{t('place.cardHeading')}</h2>
+          <p className="text-xs text-gs-muted mt-0.5">
             {t('place.cardSubheading')}
           </p>
         </div>
 
         {loading ? (
-          <div className="py-12 text-center text-slate-400 text-sm">{t('place.loading')}</div>
+          <div className="py-12 text-center text-gs-muted text-sm">{t('place.loading')}</div>
         ) : places.length === 0 ? (
           <div className="py-12 text-center space-y-3">
-            <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
-              <MapPin className="w-6 h-6" />
+            <div className="w-12 h-12 rounded-full bg-gs-green-tint text-gs-green flex items-center justify-center mx-auto">
+              <MapPin className="w-6 h-6" aria-hidden="true" />
             </div>
-            <p className="text-sm font-medium text-slate-700">{t('place.emptyTitle')}</p>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+            <p className="text-sm font-medium text-gs-text">{t('place.emptyTitle')}</p>
+            <p className="text-xs text-gs-muted max-w-sm mx-auto">
               {t('place.emptyBody')}
             </p>
             <button
               onClick={openAddPlace}
-              className="inline-flex min-h-10 items-center space-x-2 px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#05224C] text-xs font-semibold transition"
+              className="inline-flex min-h-11 items-center gap-2 px-4 py-2 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-gs-text text-xs font-semibold transition"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{t('place.emptyCta')}</span>
             </button>
           </div>
@@ -609,14 +626,14 @@ export const PlaceView: React.FC = () => {
           <div className="space-y-8">
             {/* 1. Where I Live */}
             <div className="space-y-3">
-              <div className="flex items-center space-x-2">
-                <Home className="w-4 h-4 text-sky-700" />
-                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
+              <div className="flex items-center gap-2">
+                <Home className="w-4 h-4 text-gs-green shrink-0" aria-hidden="true" />
+                <h3 className="text-sm font-bold text-gs-text uppercase tracking-wide">
                   {t('place.sectionLive')}
                 </h3>
               </div>
               {livingPlaces.length === 0 ? (
-                <p className="text-xs text-slate-400 italic pl-6">{t('place.sectionLiveEmpty')}</p>
+                <p className="text-xs text-gs-muted italic pl-6">{t('place.sectionLiveEmpty')}</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {livingPlaces.map((p) => (
@@ -626,6 +643,7 @@ export const PlaceView: React.FC = () => {
                       isPrimaryHome={Boolean(primaryHomePlace && ((primaryHomePlace.docId && primaryHomePlace.docId === p.docId) || primaryHomePlace.connectionId === p.connectionId))}
                       settingPrimary={Boolean(p.docId && settingPrimaryId === p.docId)}
                       onSetPrimaryHome={handleSetPrimaryHomePlace}
+                      onOpenPlace={onOpenPlace}
                       onEdit={openEditPlace}
                       onRemove={handleRemove}
                     />
@@ -635,15 +653,15 @@ export const PlaceView: React.FC = () => {
             </div>
 
             {/* 2. Where I'm From */}
-            <div className="space-y-3 pt-2 border-t border-slate-100">
-              <div className="flex items-center space-x-2">
-                <Globe className="w-4 h-4 text-emerald-700" />
-                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
+            <div className="space-y-3 pt-4 border-t border-gs-border">
+              <div className="flex items-center gap-2">
+                <Globe className="w-4 h-4 text-gs-green shrink-0" aria-hidden="true" />
+                <h3 className="text-sm font-bold text-gs-text uppercase tracking-wide">
                   {t('place.sectionOrigin')}
                 </h3>
               </div>
               {originPlaces.length === 0 ? (
-                <p className="text-xs text-slate-400 italic pl-6">{t('place.sectionOriginEmpty')}</p>
+                <p className="text-xs text-gs-muted italic pl-6">{t('place.sectionOriginEmpty')}</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {originPlaces.map((p) => (
@@ -653,6 +671,7 @@ export const PlaceView: React.FC = () => {
                       isPrimaryHome={Boolean(primaryHomePlace && ((primaryHomePlace.docId && primaryHomePlace.docId === p.docId) || primaryHomePlace.connectionId === p.connectionId))}
                       settingPrimary={Boolean(p.docId && settingPrimaryId === p.docId)}
                       onSetPrimaryHome={handleSetPrimaryHomePlace}
+                      onOpenPlace={onOpenPlace}
                       onEdit={openEditPlace}
                       onRemove={handleRemove}
                     />
@@ -662,15 +681,15 @@ export const PlaceView: React.FC = () => {
             </div>
 
             {/* 3. My Family / Ancestral Place */}
-            <div className="space-y-3 pt-2 border-t border-slate-100">
-              <div className="flex items-center space-x-2">
-                <Landmark className="w-4 h-4 text-amber-700" />
-                <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
+            <div className="space-y-3 pt-4 border-t border-gs-border">
+              <div className="flex items-center gap-2">
+                <Landmark className="w-4 h-4 text-gs-ochre shrink-0" aria-hidden="true" />
+                <h3 className="text-sm font-bold text-gs-text uppercase tracking-wide">
                   {t('place.sectionAncestral')}
                 </h3>
               </div>
               {ancestralPlaces.length === 0 ? (
-                <p className="text-xs text-slate-400 italic pl-6">{t('place.sectionAncestralEmpty')}</p>
+                <p className="text-xs text-gs-muted italic pl-6">{t('place.sectionAncestralEmpty')}</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pl-1">
                   {ancestralPlaces.map((p) => (
@@ -680,6 +699,7 @@ export const PlaceView: React.FC = () => {
                       isPrimaryHome={Boolean(primaryHomePlace && ((primaryHomePlace.docId && primaryHomePlace.docId === p.docId) || primaryHomePlace.connectionId === p.connectionId))}
                       settingPrimary={Boolean(p.docId && settingPrimaryId === p.docId)}
                       onSetPrimaryHome={handleSetPrimaryHomePlace}
+                      onOpenPlace={onOpenPlace}
                       onEdit={openEditPlace}
                       onRemove={handleRemove}
                     />
@@ -690,10 +710,10 @@ export const PlaceView: React.FC = () => {
 
             {/* 4. Other Connected Places */}
             {otherPlaces.length > 0 && (
-              <div className="space-y-3 pt-2 border-t border-slate-100">
-                <div className="flex items-center space-x-2">
-                  <Compass className="w-4 h-4 text-purple-700" />
-                  <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
+              <div className="space-y-3 pt-4 border-t border-gs-border">
+                <div className="flex items-center gap-2">
+                  <Compass className="w-4 h-4 text-gs-muted shrink-0" aria-hidden="true" />
+                  <h3 className="text-sm font-bold text-gs-text uppercase tracking-wide">
                     {t('place.sectionOther')}
                   </h3>
                 </div>
@@ -705,6 +725,7 @@ export const PlaceView: React.FC = () => {
                       isPrimaryHome={Boolean(primaryHomePlace && ((primaryHomePlace.docId && primaryHomePlace.docId === p.docId) || primaryHomePlace.connectionId === p.connectionId))}
                       settingPrimary={Boolean(p.docId && settingPrimaryId === p.docId)}
                       onSetPrimaryHome={handleSetPrimaryHomePlace}
+                      onOpenPlace={onOpenPlace}
                       onEdit={openEditPlace}
                       onRemove={handleRemove}
                     />
@@ -718,9 +739,9 @@ export const PlaceView: React.FC = () => {
 
       {/* Add / Edit Place Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
-            <div className="bg-[#05224C] px-6 py-4 text-white flex items-center justify-between shrink-0">
+        <div className="fixed inset-0 z-50 bg-gs-text/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-gs-surface rounded-2xl shadow-xl border border-gs-border overflow-hidden flex flex-col max-h-[90dvh]">
+            <div className="bg-gs-green px-5 sm:px-6 py-4 text-gs-surface flex items-center justify-between gap-2 shrink-0">
               <h3 className="font-bold text-base">
                 {editingPlace ? t('place.modalEditTitle') : t('place.modalAddTitle')}
               </h3>
@@ -732,7 +753,7 @@ export const PlaceView: React.FC = () => {
                   setEditingPlace(null);
                   setErrorMsg(null);
                 }}
-                className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 text-lg font-bold transition"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-gs-on-green-label hover:text-gs-surface hover:bg-gs-surface/15 text-lg font-bold transition"
               >
                 ✕
               </button>
@@ -740,7 +761,7 @@ export const PlaceView: React.FC = () => {
 
             <form onSubmit={handleAddPlace} className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
               {draftRestored && !editingPlace && (
-                <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+                <div role="status" className="flex items-center justify-between gap-2 rounded-xl border border-gs-border bg-gs-green-tint p-3 text-xs text-gs-text">
                   <span>{t('connectivity.draftRestored')}</span>
                   <button
                     type="button"
@@ -749,25 +770,26 @@ export const PlaceView: React.FC = () => {
                       resetPlaceFields();
                       setDraftRestored(false);
                     }}
-                    className="shrink-0 font-semibold text-[#05224C] underline"
+                    className="shrink-0 font-semibold text-gs-green underline"
                   >
                     Clear
                   </button>
                 </div>
               )}
               {typeof navigator !== 'undefined' && navigator.onLine === false && !editingPlace && (
-                <p className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
-                  {t('place.offlineListHint')}
+                <p className="rounded-xl border border-gs-border bg-gs-warning-bg p-3 text-xs text-gs-warning-fg flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{t('place.offlineListHint')}</span>
                 </p>
               )}
               {errorMsg && (
-                <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <div role="alert" className="flex items-start gap-2 rounded-xl border border-gs-border bg-gs-error-bg p-3 text-xs text-gs-error-fg">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>{errorMsg}</span>
                 </div>
               )}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
                   {t('place.nameLabel')}
                 </label>
                 <input
@@ -776,13 +798,13 @@ export const PlaceView: React.FC = () => {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder={t('place.namePlaceholder')}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+                  className={locationSelectClass}
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                  <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
                     {t('place.countryLabel')}
                   </label>
                   <select
@@ -821,7 +843,7 @@ export const PlaceView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                  <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
                     {t('place.regionLabel')}
                   </label>
                   <select
@@ -857,7 +879,7 @@ export const PlaceView: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                  <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
                     District / LGA
                   </label>
                   <select
@@ -892,7 +914,7 @@ export const PlaceView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                  <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
                     Village / Locality
                   </label>
                   <select
@@ -918,7 +940,7 @@ export const PlaceView: React.FC = () => {
                     {locationPlaces.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
                     <option value="__manual">Village not listed — enter manually</option>
                   </select>
-                  <p className="mt-1 text-[10px] text-slate-500">The list includes towns and cities; smaller villages may need manual entry.</p>
+                  <p className="mt-1 text-[10px] text-gs-muted">The list includes towns and cities; smaller villages may need manual entry.</p>
                   {localityManual && (
                     <input
                       type="text"
@@ -930,16 +952,21 @@ export const PlaceView: React.FC = () => {
                   )}
                 </div>
               </div>
-              {locationError && <p role="alert" className="text-xs text-red-600">{locationError}</p>}
+              {locationError && (
+                <div role="alert" className="flex items-start gap-2 rounded-xl border border-gs-border bg-gs-error-bg p-3 text-xs text-gs-error-fg">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{locationError}</span>
+                </div>
+              )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
                   Connection Category
                 </label>
                 <select
                   value={connectionType}
                   onChange={(e) => setConnectionType(e.target.value as PlaceConnectionType)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none bg-white"
+                  className={locationSelectClass}
                 >
                   <option value="residence">Where I live (Residence)</option>
                   <option value="origin">Where I'm from (Origin)</option>
@@ -953,21 +980,21 @@ export const PlaceView: React.FC = () => {
                 </select>
               </div>
 
-              <div className="flex items-center space-x-2 pt-1">
+              <div className="flex items-center gap-2.5 pt-1 min-h-11">
                 <input
                   type="checkbox"
                   id="isCurrentCheck"
                   checked={isCurrent}
                   onChange={(e) => setIsCurrent(e.target.checked)}
-                  className="rounded border-slate-300 text-[#05224C] focus:ring-[#05224C]"
+                  className="h-4 w-4 rounded border-gs-border accent-gs-green focus:ring-gs-green"
                 />
-                <label htmlFor="isCurrentCheck" className="text-xs text-slate-700 font-medium">
+                <label htmlFor="isCurrentCheck" className="text-xs text-gs-text font-medium">
                   This is my current living residence
                 </label>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
                   {t('place.customLabel')}
                 </label>
                 <input
@@ -975,12 +1002,12 @@ export const PlaceView: React.FC = () => {
                   value={humanLabel}
                   onChange={(e) => setHumanLabel(e.target.value)}
                   placeholder={t('place.customPlaceholder')}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+                  className={locationSelectClass}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
                   {t('place.notesLabel')}
                 </label>
                 <textarea
@@ -989,18 +1016,18 @@ export const PlaceView: React.FC = () => {
                   onChange={(e) => setNotes(e.target.value)}
                   maxLength={600}
                   placeholder={t('place.notesPlaceholder')}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+                  className="w-full px-3 py-2 text-sm border border-gs-border rounded-xl bg-gs-field text-gs-text focus:ring-2 focus:ring-gs-green focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
                   {t('place.privacyLabel')}
                 </label>
                 <select
                   value={visibility}
                   onChange={(e) => setVisibility(e.target.value as VisibilitySetting)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none bg-white"
+                  className={locationSelectClass}
                 >
                   <option value="private">Private (Only visible to you)</option>
                   <option value="shared">Shared (Visible to verified family)</option>
@@ -1008,7 +1035,7 @@ export const PlaceView: React.FC = () => {
                 </select>
               </div>
 
-              <div className="pt-2 flex items-center justify-end space-x-3">
+              <div className="pt-2 flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -1016,14 +1043,14 @@ export const PlaceView: React.FC = () => {
                     setEditingPlace(null);
                     setErrorMsg(null);
                   }}
-                  className="min-h-10 px-4 py-2 text-sm text-slate-600 hover:text-slate-900 font-medium"
+                  className="min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface text-sm text-gs-text hover:bg-gs-field font-semibold transition"
                 >
                   {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="min-h-10 px-5 py-2 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-medium transition disabled:opacity-60"
+                  className="min-h-11 px-5 py-2 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-sm font-semibold transition disabled:opacity-60"
                 >
                   {submitting
                     ? t('common.saving')
@@ -1039,15 +1066,15 @@ export const PlaceView: React.FC = () => {
 
       {/* In-App Confirmation Modal for Disconnecting Place */}
       {disconnectTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-sm w-full bg-white rounded-2xl p-6 shadow-xl border border-slate-200 space-y-4">
-            <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto">
-              <Trash2 className="w-6 h-6" />
+        <div className="fixed inset-0 z-50 bg-gs-text/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="max-w-sm w-full bg-gs-surface rounded-2xl p-6 shadow-xl border border-gs-border space-y-4">
+            <div className="w-12 h-12 rounded-full bg-gs-error-bg text-gs-error-fg flex items-center justify-center mx-auto">
+              <Trash2 className="w-6 h-6" aria-hidden="true" />
             </div>
             <div className="text-center space-y-1.5">
-              <h3 className="font-bold text-slate-900 text-base">Disconnect Place?</h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Are you sure you want to disconnect <span className="font-semibold text-slate-800">{disconnectTarget.name}</span> from your profile?
+              <h3 className="font-bold text-gs-text text-base">Disconnect Place?</h3>
+              <p className="text-xs text-gs-muted leading-relaxed">
+                Are you sure you want to disconnect <span className="font-semibold text-gs-text">{disconnectTarget.name}</span> from your profile?
               </p>
             </div>
             <div className="flex gap-2 pt-2">
@@ -1055,7 +1082,7 @@ export const PlaceView: React.FC = () => {
                 type="button"
                 disabled={disconnecting}
                 onClick={() => setDisconnectTarget(null)}
-                className="flex-1 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+                className="flex-1 min-h-11 px-4 py-2 text-xs font-semibold text-gs-text border border-gs-border bg-gs-surface hover:bg-gs-field rounded-full transition"
               >
                 Cancel
               </button>
@@ -1071,7 +1098,7 @@ export const PlaceView: React.FC = () => {
                     setDisconnecting(false);
                   }
                 }}
-                className="flex-1 px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl transition disabled:opacity-50"
+                className="flex-1 min-h-11 px-4 py-2 text-xs font-bold text-gs-surface bg-gs-error-fg hover:opacity-90 rounded-full transition disabled:opacity-50"
               >
                 {disconnecting ? 'Disconnecting...' : 'Disconnect'}
               </button>
@@ -1088,9 +1115,10 @@ const PlaceCard: React.FC<{
   isPrimaryHome: boolean;
   settingPrimary: boolean;
   onSetPrimaryHome: (place: PlaceWithConnection) => void;
+  onOpenPlace?: (target: PlaceTarget) => void;
   onEdit: (place: PlaceWithConnection) => void;
   onRemove: (id: number, name: string) => void;
-}> = ({ place, isPrimaryHome, settingPrimary, onSetPrimaryHome, onEdit, onRemove }) => {
+}> = ({ place, isPrimaryHome, settingPrimary, onSetPrimaryHome, onOpenPlace, onEdit, onRemove }) => {
   const pName = place.name || (place as any).place?.name || 'Place';
   const townCity = place.townCity || (place as any).place?.townCity;
   const stateRegion = place.stateRegion || (place as any).place?.stateRegion;
@@ -1107,33 +1135,50 @@ const PlaceCard: React.FC<{
     .join(', ');
 
   return (
-    <div className="p-4 rounded-xl border border-slate-200 bg-white hover:border-slate-300 transition flex items-start justify-between gap-2 shadow-2xs">
-      <div className="flex items-start space-x-3 min-w-0">
-        <div className="p-2 rounded-lg bg-sky-50 text-[#05224C] mt-0.5 shrink-0">
-          <MapPin className="w-4 h-4 text-sky-700" />
+    <div className="p-4 rounded-2xl border border-gs-border bg-gs-surface hover:bg-gs-bg/60 transition flex items-start justify-between gap-2">
+      <div className="flex items-start gap-3 min-w-0">
+        <div className="p-2 rounded-xl bg-gs-green-tint text-gs-green mt-0.5 shrink-0">
+          <MapPin className="w-4 h-4" aria-hidden="true" />
         </div>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h4 className="text-sm font-bold text-slate-900">{pName}</h4>
+            {onOpenPlace ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenPlace({
+                    name: pName,
+                    district: districtLga || undefined,
+                    region: stateRegion || undefined,
+                    country: country || undefined,
+                  })
+                }
+                className="text-left text-sm font-bold text-gs-green hover:underline break-words"
+              >
+                {pName}
+              </button>
+            ) : (
+              <h4 className="text-sm font-bold text-gs-text break-words">{pName}</h4>
+            )}
             {isPrimaryHome && (
-              <span className="text-[11px] font-semibold text-emerald-700">
+              <span className="text-[11px] font-semibold text-gs-success-fg">
                 Primary home place
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-500">{formattedSubtitle}</p>
+          <p className="text-xs text-gs-muted">{formattedSubtitle}</p>
           {districtLga && (
-            <p className="text-[11px] text-slate-400 mt-0.5">
+            <p className="text-[11px] text-gs-muted mt-0.5">
               LGA / District: {districtLga}
             </p>
           )}
           {place.notes && (
-            <p className="text-xs text-slate-500 italic mt-1.5 border-l-2 border-slate-200 pl-2">
+            <p className="text-xs text-gs-muted italic mt-1.5 border-l-2 border-gs-border pl-2">
               "{place.notes}"
             </p>
           )}
           {place.humanLabel && (
-            <span className="inline-block mt-1.5 px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">
+            <span className="inline-block mt-1.5 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-gs-field text-gs-text">
               {place.humanLabel}
             </span>
           )}
@@ -1143,7 +1188,7 @@ const PlaceCard: React.FC<{
                 type="button"
                 disabled={settingPrimary}
                 onClick={() => onSetPrimaryHome(place)}
-                className="min-h-10 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-[#05224C] transition disabled:opacity-50"
+                className="min-h-11 px-3.5 py-1.5 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text transition disabled:opacity-50"
               >
                 {settingPrimary ? 'Updating…' : 'Set as primary home place'}
               </button>

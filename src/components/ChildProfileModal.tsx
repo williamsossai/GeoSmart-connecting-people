@@ -283,7 +283,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 backdrop-blur-xs sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-gs-text/55 p-3 backdrop-blur-xs sm:p-5"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !saving && !deleting) onClose();
       }}
@@ -292,14 +292,14 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="child-profile-modal-title"
-        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-gs-border bg-gs-surface shadow-2xl"
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between bg-[#05224C] px-5 py-4 text-white sm:px-6">
+        <div className="flex shrink-0 items-center justify-between bg-gs-green px-5 py-4 text-gs-surface sm:px-6">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <Shield className="h-4 w-4 text-sky-300 shrink-0" />
-              <span className="text-[11px] font-bold uppercase tracking-wider text-sky-200">
+              <Shield className="h-4 w-4 text-gs-on-green-body shrink-0" />
+              <span className="text-[11px] font-bold uppercase tracking-wider text-gs-on-green-label">
                 Protected Under-18 Profile
               </span>
             </div>
@@ -311,7 +311,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close child profile dialog"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/10 hover:text-white"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-gs-on-green-label transition hover:bg-gs-surface/10 hover:text-gs-surface"
           >
             <X className="h-5 w-5" />
           </button>
@@ -319,9 +319,9 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
 
         <form onSubmit={handleSubmit} className="flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
           {/* Plain-language protection explanation */}
-          <div className="rounded-xl border border-sky-200 bg-sky-50/80 p-3.5 text-xs leading-relaxed text-sky-950 space-y-1.5">
-            <p className="font-bold text-[#05224C]">How this child profile is protected</p>
-            <ul className="list-disc pl-4 space-y-1 text-slate-700">
+          <div className="rounded-xl border border-gs-border bg-gs-green-tint p-3.5 text-xs leading-relaxed text-gs-text space-y-1.5">
+            <p className="font-bold text-gs-green">How this child profile is protected</p>
+            <ul className="list-disc pl-4 space-y-1 text-gs-text">
               <li>Only you (parent or guardian) can create, edit, or delete this record.</li>
               <li>Limited fields only: name, birth date, relationship, heritage origin place, and illustrated/initials avatar (no photos, bios, residence city, traits, or notes).</li>
               <li>No messaging and no kin suggestions: excluded from Family Groups and suggestion inboxes.</li>
@@ -333,10 +333,10 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
           {/* Guardian role & Relationship */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <span className="mb-1.5 block text-xs font-semibold uppercase text-slate-700">
+              <span className="mb-1.5 block text-xs font-semibold uppercase text-gs-muted">
                 Your Role *
               </span>
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1">
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-gs-border bg-gs-field p-1">
                 {(['parent', 'guardian'] as const).map((role) => (
                   <button
                     key={role}
@@ -345,8 +345,8 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                     onClick={() => setGuardianRole(role)}
                     className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold capitalize transition ${
                       guardianRole === role
-                        ? 'bg-white text-[#05224C] shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-gs-surface text-gs-green shadow-xs'
+                        : 'text-gs-muted hover:text-gs-text'
                     }`}
                   >
                     {role}
@@ -356,14 +356,14 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
             </div>
 
             <div>
-              <label htmlFor="child-rel-select" className="mb-1.5 block text-xs font-semibold uppercase text-slate-700">
+              <label htmlFor="child-rel-select" className="mb-1.5 block text-xs font-semibold uppercase text-gs-muted">
                 Relationship to You *
               </label>
               <select
                 id="child-rel-select"
                 value={relationshipToGuardian}
                 onChange={(e) => setRelationshipToGuardian(e.target.value as ChildRelationshipToGuardian)}
-                className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-sm text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
               >
                 {RELATIONSHIP_CHOICES.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -377,7 +377,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
           {/* Limited childhood identity fields */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="child-first-name" className="mb-1 block text-xs font-semibold uppercase text-slate-700">
+              <label htmlFor="child-first-name" className="mb-1 block text-xs font-semibold uppercase text-gs-muted">
                 First Name *
               </label>
               <input
@@ -388,11 +388,11 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                 value={firstName}
                 onChange={(e) => setFirstName(e.target.value)}
                 placeholder="Child's first name"
-                className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-sm text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
               />
             </div>
             <div>
-              <label htmlFor="child-last-name" className="mb-1 block text-xs font-semibold uppercase text-slate-700">
+              <label htmlFor="child-last-name" className="mb-1 block text-xs font-semibold uppercase text-gs-muted">
                 Family / Last Name
               </label>
               <input
@@ -402,14 +402,14 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                 value={lastName}
                 onChange={(e) => setLastName(e.target.value)}
                 placeholder="Optional family name"
-                className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-sm text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="child-birth-date" className="mb-1 block text-xs font-semibold uppercase text-slate-700">
+              <label htmlFor="child-birth-date" className="mb-1 block text-xs font-semibold uppercase text-gs-muted">
                 Birth Date (Under 18) *
               </label>
               <input
@@ -419,14 +419,14 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                 disabled={isBirthDateLocked}
                 value={birthDate}
                 onChange={(e) => setBirthDate(e.target.value)}
-                className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#05224C] disabled:bg-slate-100 disabled:text-slate-500"
+                className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-sm text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green disabled:opacity-60"
               />
               {isBirthDateLocked ? (
-                <p className="mt-1 text-[11px] text-amber-800">
+                <p className="mt-1 text-[11px] text-gs-warning-fg">
                   Birth date is locked because 18+ handover has already been initiated.
                 </p>
               ) : isValidIsoYmd(birthDate) && (
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-[11px] text-gs-muted">
                   {isUnder18Ymd(birthDate)
                     ? `18th birthday: ${formatEighteenthBirthdayFriendly(birthDate)}`
                     : 'Already 18 or older — eligible for full adult handover.'}
@@ -434,14 +434,14 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
               )}
             </div>
             <div>
-              <label htmlFor="child-gender" className="mb-1 block text-xs font-semibold uppercase text-slate-700">
+              <label htmlFor="child-gender" className="mb-1 block text-xs font-semibold uppercase text-gs-muted">
                 Gender (Optional)
               </label>
               <select
                 id="child-gender"
                 value={gender}
                 onChange={(e) => setGender(e.target.value)}
-                className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-sm text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
               >
                 {familyGenderOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -453,9 +453,9 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
           </div>
 
           {/* Heritage Origin Place (no residence/address allowed) */}
-          <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 rounded-xl border border-gs-border bg-gs-bg p-3.5 sm:grid-cols-2">
             <div>
-              <label htmlFor="child-origin-name" className="mb-1 block text-xs font-semibold uppercase text-slate-700">
+              <label htmlFor="child-origin-name" className="mb-1 block text-xs font-semibold uppercase text-gs-muted">
                 Home / Origin Town or Village (Optional)
               </label>
               <input
@@ -465,11 +465,11 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                 value={originPlaceName}
                 onChange={(e) => setOriginPlaceName(e.target.value)}
                 placeholder="e.g. Enugu"
-                className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-surface px-3 py-2 text-sm text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
               />
             </div>
             <div>
-              <label htmlFor="child-origin-country" className="mb-1 block text-xs font-semibold uppercase text-slate-700">
+              <label htmlFor="child-origin-country" className="mb-1 block text-xs font-semibold uppercase text-gs-muted">
                 Origin Country (Optional)
               </label>
               <input
@@ -479,16 +479,16 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                 value={originPlaceCountry}
                 onChange={(e) => setOriginPlaceCountry(e.target.value)}
                 placeholder="e.g. Nigeria"
-                className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-surface px-3 py-2 text-sm text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
               />
             </div>
-            <p className="sm:col-span-2 text-[11px] text-slate-500">
+            <p className="sm:col-span-2 text-[11px] text-gs-muted">
               Current home address or city of residence is never stored on a child profile.
             </p>
           </div>
 
           {/* Illustrated / Initials Avatar Picker (No Photo Uploads) */}
-          <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+          <div className="space-y-3 rounded-xl border border-gs-border p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <UserAvatar
@@ -498,25 +498,25 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                   size="lg"
                 />
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5 text-sky-700" />
+                  <p className="text-xs font-bold uppercase tracking-wider text-gs-text flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-gs-green" />
                     <span>Illustrated or Initials Badge</span>
                   </p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-gs-muted">
                     Photo uploads are disabled for under-18 child profiles.
                   </p>
                 </div>
               </div>
-              <div className="flex rounded-lg border border-slate-200 bg-slate-100 p-1">
+              <div className="flex rounded-lg border border-gs-border bg-gs-field p-1">
                 {(['illustrated', 'initials'] as const).map((m) => (
                   <button
                     key={m}
                     type="button"
                     onClick={() => setAvatarStyle((prev) => ({ ...prev, mode: m }))}
-                    className={`min-h-9 rounded-md px-3 text-xs font-semibold capitalize ${
+                    className={`min-h-11 rounded-md px-3 text-xs font-semibold capitalize ${
                       avatarStyle.mode === m
-                        ? 'bg-white text-[#05224C] shadow-xs'
-                        : 'text-slate-600'
+                        ? 'bg-gs-surface text-gs-green shadow-xs'
+                        : 'text-gs-muted hover:text-gs-text'
                     }`}
                   >
                     {m}
@@ -527,7 +527,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
 
             {avatarStyle.mode === 'illustrated' && (
               <div>
-                <label htmlFor="child-avatar-character" className="mb-1 block text-xs font-semibold text-slate-700">
+                <label htmlFor="child-avatar-character" className="mb-1 block text-xs font-semibold text-gs-text">
                   Character
                 </label>
                 <select
@@ -539,7 +539,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                       character: e.target.value as AvatarCharacterId,
                     }))
                   }
-                  className="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                  className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-xs text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                 >
                   {AVATAR_CHARACTERS.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -552,7 +552,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
-                <label htmlFor="child-avatar-backdrop" className="mb-1 block text-xs font-semibold text-slate-700">
+                <label htmlFor="child-avatar-backdrop" className="mb-1 block text-xs font-semibold text-gs-text">
                   Backdrop
                 </label>
                 <select
@@ -564,7 +564,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                       backdrop: e.target.value as AvatarBackdropId,
                     }))
                   }
-                  className="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-field px-2.5 py-1.5 text-xs text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                 >
                   {AVATAR_BACKDROPS.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -574,7 +574,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                 </select>
               </div>
               <div>
-                <label htmlFor="child-avatar-frame" className="mb-1 block text-xs font-semibold text-slate-700">
+                <label htmlFor="child-avatar-frame" className="mb-1 block text-xs font-semibold text-gs-text">
                   Frame
                 </label>
                 <select
@@ -586,7 +586,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                       frame: e.target.value as AvatarFrameId,
                     }))
                   }
-                  className="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-field px-2.5 py-1.5 text-xs text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                 >
                   {AVATAR_FRAMES.map((f) => (
                     <option key={f.id} value={f.id}>
@@ -596,7 +596,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                 </select>
               </div>
               <div>
-                <label htmlFor="child-avatar-flair" className="mb-1 block text-xs font-semibold text-slate-700">
+                <label htmlFor="child-avatar-flair" className="mb-1 block text-xs font-semibold text-gs-text">
                   Badge Accent
                 </label>
                 <select
@@ -608,7 +608,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                       flair: e.target.value as AvatarFlairId,
                     }))
                   }
-                  className="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                  className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-field px-2.5 py-1.5 text-xs text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                 >
                   {AVATAR_FLAIRS.map((fl) => (
                     <option key={fl.id} value={fl.id}>
@@ -623,14 +623,14 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
           {/* Family Tree Link option (on creation) */}
           {!editingChild && (
             <div>
-              <label htmlFor="child-tree-placement" className="mb-1 block text-xs font-semibold uppercase text-slate-700">
+              <label htmlFor="child-tree-placement" className="mb-1 block text-xs font-semibold uppercase text-gs-muted">
                 Family Tree Placeholder Link
               </label>
               <select
                 id="child-tree-placement"
                 value={treePlacement}
                 onChange={(e) => setTreePlacement(e.target.value)}
-                className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-sm text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
               >
                 <option value="create_node">Add a protected child node to my tree</option>
                 <option value="none">Keep off my family tree for now</option>
@@ -644,21 +644,21 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
           )}
 
           {/* Close Family Visibility Allowlist */}
-          <div className="space-y-2.5 rounded-xl border border-slate-200 p-4">
+          <div className="space-y-2.5 rounded-xl border border-gs-border p-4">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#05224C] flex items-center gap-1.5">
-                  <Users className="h-3.5 w-3.5 text-sky-700" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-gs-green flex items-center gap-1.5">
+                  <Users className="h-3.5 w-3.5 text-gs-green" />
                   <span>Chosen Close Family Viewers ({approvedViewerUids.length}/15)</span>
                 </h3>
-                <p className="mt-0.5 text-[11px] text-slate-600">
+                <p className="mt-0.5 text-[11px] text-gs-muted">
                   Private by default. Only verified relatives you tick here can see this child profile (read-only).
                 </p>
               </div>
             </div>
 
             {eligibleCloseFamily.length === 0 ? (
-              <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-xs text-slate-500">
+              <p className="rounded-lg bg-gs-bg px-3 py-2.5 text-xs text-gs-muted">
                 No verified connected adult relatives are linked to your tree yet. When close relatives join GeoSmart, you can tick who may view this profile.
               </p>
             ) : (
@@ -672,8 +672,8 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                       key={uid}
                       className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-xs transition ${
                         checked
-                          ? 'border-sky-300 bg-sky-50/70 text-[#05224C] font-semibold'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          ? 'border-gs-green bg-gs-green-tint text-gs-green font-semibold'
+                          : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-bg'
                       } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
                     >
                       <input
@@ -681,7 +681,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                         checked={checked}
                         disabled={disabled}
                         onChange={() => toggleViewerUid(uid)}
-                        className="h-4 w-4 accent-[#05224C]"
+                        className="h-4 w-4 accent-gs-green"
                       />
                       <span className="min-w-0 truncate">
                         {m.firstName} {m.lastName} · {getDisplayRelationshipLabel(m)}
@@ -695,22 +695,22 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
 
           {/* 18+ Handover Section (when editing) */}
           {editingChild && (
-            <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/60 p-4">
+            <div className="space-y-3 rounded-xl border border-gs-warning-fg/25 bg-gs-warning-bg/70 p-4">
               <div className="flex items-start gap-2.5">
-                <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
+                <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-gs-warning-fg" />
                 <div>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-amber-950">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-gs-warning-fg">
                     Handover at Age 18
                   </h3>
                   {!canPrepareHandover ? (
-                    <p className="mt-1 flex items-center gap-1.5 text-xs text-amber-900">
+                    <p className="mt-1 flex items-center gap-1.5 text-xs text-gs-warning-fg">
                       <Lock className="h-3.5 w-3.5 shrink-0" />
                       <span>
                         Locked until age 18 ({formatEighteenthBirthdayFriendly(editingChild.birthDate)}). On or after that date, you can transfer full custody so they review and control every field.
                       </span>
                     </p>
                   ) : (
-                    <p className="mt-1 text-xs text-amber-900">
+                    <p className="mt-1 text-xs text-gs-warning-fg">
                       {editingChild.firstName} is now 18 or older. Prepare the handover below — once claimed, you lose guardian access and they review everything before keeping or deleting it.
                     </p>
                   )}
@@ -718,13 +718,13 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
               </div>
 
               {canPrepareHandover && (
-                <div className="space-y-3 rounded-lg border border-amber-200 bg-white p-3.5">
-                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 bg-slate-100 p-1">
+                <div className="space-y-3 rounded-lg border border-gs-border bg-gs-surface p-3.5">
+                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-gs-border bg-gs-field p-1">
                     <button
                       type="button"
                       onClick={() => setHandoverMode('email')}
-                      className={`min-h-10 rounded-md px-3 text-xs font-semibold ${
-                        handoverMode === 'email' ? 'bg-white text-[#05224C] shadow-xs' : 'text-slate-600'
+                      className={`min-h-11 rounded-md px-3 text-xs font-semibold ${
+                        handoverMode === 'email' ? 'bg-gs-surface text-gs-green shadow-xs' : 'text-gs-muted hover:text-gs-text'
                       }`}
                     >
                       Send by Email
@@ -732,8 +732,8 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setHandoverMode('link')}
-                      className={`min-h-10 rounded-md px-3 text-xs font-semibold ${
-                        handoverMode === 'link' ? 'bg-white text-[#05224C] shadow-xs' : 'text-slate-600'
+                      className={`min-h-11 rounded-md px-3 text-xs font-semibold ${
+                        handoverMode === 'link' ? 'bg-gs-surface text-gs-green shadow-xs' : 'text-gs-muted hover:text-gs-text'
                       }`}
                     >
                       Secret Handover Link
@@ -742,7 +742,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
 
                   {handoverMode === 'email' && (
                     <div>
-                      <label htmlFor="child-handover-email" className="mb-1 block text-xs font-semibold text-slate-700">
+                      <label htmlFor="child-handover-email" className="mb-1 block text-xs font-semibold text-gs-text">
                         Their Verified Adult GeoSmart Email *
                       </label>
                       <input
@@ -752,20 +752,26 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                         value={handoverEmail}
                         onChange={(e) => setHandoverEmail(e.target.value)}
                         placeholder="adult-relative@example.com"
-                        className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className="min-h-11 w-full rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-sm text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       />
                     </div>
                   )}
 
                   {handoverError && (
-                    <p className="text-xs font-medium text-red-700">{handoverError}</p>
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-lg border border-gs-error-fg/25 bg-gs-error-bg p-2.5 text-xs font-medium text-gs-error-fg"
+                    >
+                      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <span>{handoverError}</span>
+                    </div>
                   )}
 
                   <button
                     type="button"
                     disabled={preparingHandover}
                     onClick={() => void handlePrepareHandover()}
-                    className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-amber-700 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+                    className="inline-flex min-h-11 items-center gap-2 rounded-full border border-gs-warning-fg/30 bg-gs-warning-bg px-4 py-2 text-xs font-semibold text-gs-warning-fg hover:opacity-90 disabled:opacity-50"
                   >
                     <Mail className="h-4 w-4" />
                     <span>
@@ -778,18 +784,18 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                   </button>
 
                   {preparedHandoverCode && (
-                    <div className="space-y-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">
+                    <div className="space-y-2 rounded-lg border border-gs-success-fg/25 bg-gs-success-bg p-3 text-xs text-gs-success-fg">
                       <p className="font-semibold">
                         Handover ready! Share this secret code or link only with {editingChild.firstName}:
                       </p>
-                      <p className="font-mono text-sm font-bold text-[#05224C]">
+                      <p className="font-mono text-sm font-bold text-gs-text">
                         Code: {preparedHandoverCode}
                       </p>
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
                           onClick={() => copyText(buildChildHandoverLink(preparedHandoverCode), 'link')}
-                          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-success-fg/30 bg-gs-surface px-3.5 py-1.5 text-xs font-semibold text-gs-success-fg hover:bg-gs-bg"
                         >
                           {copiedHandover === 'link' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                           <span>{copiedHandover === 'link' ? 'Copied link' : 'Copy handover link'}</span>
@@ -797,7 +803,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                         <button
                           type="button"
                           onClick={() => copyText(preparedHandoverCode, 'code')}
-                          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-success-fg/30 bg-gs-surface px-3.5 py-1.5 text-xs font-semibold text-gs-success-fg hover:bg-gs-bg"
                         >
                           {copiedHandover === 'code' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                           <span>{copiedHandover === 'code' ? 'Copied code' : 'Copy code'}</span>
@@ -811,24 +817,24 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
           )}
 
           {errorMsg && (
-            <div role="alert" className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+            <div role="alert" className="flex items-center gap-2 rounded-xl border border-gs-error-fg/25 bg-gs-error-bg p-3 text-xs text-gs-error-fg">
+              <AlertCircle className="h-4 w-4 shrink-0 text-gs-error-fg" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {/* Footer actions */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gs-border pt-4">
             <div>
               {editingChild && (
                 confirmDelete ? (
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-semibold text-red-700">Delete permanently?</span>
+                    <span className="text-xs font-semibold text-gs-error-fg">Delete permanently?</span>
                     <button
                       type="button"
                       disabled={deleting}
                       onClick={() => void handleDelete()}
-                      className="min-h-10 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                      className="min-h-11 rounded-full bg-gs-error-fg px-4 py-1.5 text-xs font-bold text-gs-surface hover:opacity-90 disabled:opacity-50"
                     >
                       {deleting ? 'Deleting...' : 'Confirm delete'}
                     </button>
@@ -836,7 +842,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                       type="button"
                       disabled={deleting}
                       onClick={() => setConfirmDelete(false)}
-                      className="min-h-10 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600"
+                      className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-1.5 text-xs font-medium text-gs-text hover:bg-gs-bg"
                     >
                       Keep
                     </button>
@@ -845,7 +851,7 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(true)}
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold text-gs-error-fg hover:bg-gs-error-bg"
                   >
                     <Trash2 className="h-4 w-4" />
                     <span>Delete child profile</span>
@@ -859,14 +865,14 @@ export const ChildProfileModal: React.FC<ChildProfileModalProps> = ({
                 type="button"
                 disabled={saving || deleting}
                 onClick={onClose}
-                className="min-h-11 rounded-xl px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-sm font-medium text-gs-text hover:bg-gs-bg disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving || deleting}
-                className="min-h-11 rounded-xl bg-[#05224C] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[#07306b] disabled:opacity-50"
+                className="min-h-11 rounded-full bg-gs-green px-5 py-2 text-sm font-semibold text-gs-surface transition hover:opacity-95 disabled:opacity-50"
               >
                 {saving ? 'Saving...' : editingChild ? 'Save Changes' : 'Create Protected Profile'}
               </button>

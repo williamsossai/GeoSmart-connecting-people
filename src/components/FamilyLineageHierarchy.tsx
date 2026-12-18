@@ -1,363 +1,445 @@
-import React, { useState } from 'react';
-import {
-  GitBranch,
-  ChevronDown,
-  ChevronRight,
-  Search,
-} from 'lucide-react';
-import { FamilyTreeNodeCard } from './FamilyTreeNodeCard.tsx';
+import React, { useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { getDisplayRelationshipLabel, getGenerationTitle } from '../lib/family-relationships.ts';
-import { getNodeTraitHighlightState } from '../lib/family-tree-traits.ts';
-import type { FamilyTreeGraph, FamilyTreeNode, TraitCategory } from '../types.ts';
+import { UserAvatar } from './UserAvatar.tsx';
+import type { FamilyTreeGraph, FamilyTreeNode } from '../types.ts';
 
 interface FamilyLineageHierarchyProps {
   tree: FamilyTreeGraph;
   onSelectNode: (node: FamilyTreeNode) => void;
-  colorByTrait?: boolean;
-  activeTraitCategory?: TraitCategory | 'none' | null;
-  spotlightPersonIds?: Set<number> | null;
+  searchQuery?: string;
 }
+
+const PersonLineageItem: React.FC<{
+  node: FamilyTreeNode;
+  onSelect: (node: FamilyTreeNode) => void;
+}> = ({ node, onSelect }) => {
+  const isSelf = Boolean(node.isSelf);
+  const fullName = isSelf
+    ? node.firstName || `${node.firstName} ${node.lastName}`.trim() || 'You'
+    : `${node.firstName} ${node.lastName}`.trim();
+  const roleLabel = isSelf ? 'You' : getDisplayRelationshipLabel(node);
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(node)}
+      className="flex min-h-11 flex-1 min-w-0 items-center gap-2.5 rounded-xl p-1.5 text-left hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+    >
+      <UserAvatar
+        firstName={node.firstName}
+        lastName={node.lastName}
+        avatarUrl={node.avatarUrl}
+        avatarStyle={node.avatarStyle}
+        size="sm"
+        fallbackClassName={
+          isSelf
+            ? 'bg-gs-green text-white font-bold'
+            : 'bg-gs-green-tint text-gs-green font-bold'
+        }
+      />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[14px] font-bold text-gs-text">{fullName}</div>
+        <div className="truncate text-[12px] text-gs-muted">{roleLabel}</div>
+      </div>
+    </button>
+  );
+};
 
 export const FamilyLineageHierarchy: React.FC<FamilyLineageHierarchyProps> = ({
   tree,
   onSelectNode,
-  colorByTrait = false,
-  activeTraitCategory = null,
-  spotlightPersonIds = null,
+  searchQuery = '',
 }) => {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [expandedTiers, setExpandedTiers] = useState<Record<string, boolean>>({});
-  const getHighlight = (node: FamilyTreeNode) =>
-    colorByTrait
-      ? getNodeTraitHighlightState(node, {
-          activeCategory: activeTraitCategory,
-          spotlightPersonIds,
-        })
-      : { highlighted: false, dimmed: false };
-
-  const isExpanded = (key: string) => expandedTiers[key] !== false;
-  const toggleTier = (key: string) => {
-    setExpandedTiers((prev) => ({ ...prev, [key]: prev[key] === false }));
-  };
-
-  // Group nodes dynamically into generational tiers
   const selfNode = tree.self;
-  const extended = tree.nodes.filter((n) => Boolean(n.isExtended));
-  const spouses = tree.nodes.filter(
-    (n) =>
-      !n.isSelf &&
-      !n.isExtended &&
-      n.generation === 0 &&
-      (n.anchorRelationshipType || n.relationshipType) === 'spouse' &&
-      (!n.anchorPersonNumericId || n.anchorPersonNumericId === 0),
-  );
-  const spouseIds = new Set(spouses.map((n) => n.personId));
-  const siblings = tree.nodes.filter(
-    (n) => !n.isSelf && !n.isExtended && n.generation === 0 && !spouseIds.has(n.personId),
-  );
-  const ancestorGenerations = Array.from(
-    new Set<number>(tree.nodes.filter((n) => !n.isExtended && n.generation > 0).map((n) => n.generation)),
-  ).sort((a, b) => b - a);
-  const descendantGenerations = Array.from(
-    new Set<number>(tree.nodes.filter((n) => !n.isExtended && n.generation < 0).map((n) => n.generation)),
-  ).sort((a, b) => b - a);
+  const q = searchQuery.trim().toLowerCase();
 
   const matchesSearch = (node: FamilyTreeNode) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    const name = `${node.firstName} ${node.lastName} ${node.otherNames || ''} ${node.anchorName || ''} ${node.coAnchorName || ''}`.toLowerCase();
-    const rel = getDisplayRelationshipLabel(node).toLowerCase();
-    const origin = (node.placeOfOrigin || '').toLowerCase();
-    return name.includes(q) || rel.includes(q) || origin.includes(q);
+    if (!q) return true;
+    const text = `${node.firstName} ${node.lastName} ${node.placeOfOrigin || ''} ${getDisplayRelationshipLabel(node)}`.toLowerCase();
+    return text.includes(q);
+  };
+
+  const uniqueNodes = useMemo(() => {
+    const seen = new Set<number>();
+    const result: FamilyTreeNode[] = [];
+    for (const node of tree.nodes) {
+      if (!node || seen.has(node.personId)) continue;
+      seen.add(node.personId);
+      result.push(node);
+    }
+    return result;
+  }, [tree.nodes]);
+
+  // Direct-line ancestors: generation >= 1 (parents, grandparents, great-grandparents, etc.)
+  // For direct line, prioritize direct parents/grandparents/ancestors over lateral aunts/uncles when available,
+  // or include ancestors at each tier if direct line is sparse.
+  const ancestorGenerations = useMemo(() => {
+    const gens = Array.from(
+      new Set<number>(uniqueNodes.filter((n) => !n.isExtended && n.generation > 0).map((n) => n.generation)),
+    ).sort((a, b) => b - a);
+    return gens
+      .map((gen) => {
+        const directInTier = uniqueNodes.filter(
+          (n) =>
+            !n.isExtended &&
+            n.generation === gen &&
+            (n.relationshipType === 'parent' ||
+              n.relationshipType === 'grandparent' ||
+              n.relationshipType === 'great_grandparent' ||
+              n.anchorRelationshipType === 'parent'),
+        );
+        const rawNodes = directInTier.length > 0
+          ? directInTier
+          : uniqueNodes.filter((n) => !n.isExtended && n.generation === gen);
+        const filtered = rawNodes.filter(matchesSearch);
+        const title =
+          gen === 1
+            ? 'PARENTS'
+            : gen === 2
+              ? 'GRANDPARENTS'
+              : gen === 3
+                ? 'GREAT-GRANDPARENTS'
+                : getGenerationTitle(gen).toUpperCase();
+        return { key: `anc-${gen}`, title, nodes: filtered };
+      })
+      .filter((tier) => tier.nodes.length > 0);
+  }, [uniqueNodes, q]);
+
+  const spousesAndSiblings = useMemo(() => {
+    const rowNodes: FamilyTreeNode[] = [selfNode];
+    const genZero = uniqueNodes.filter(
+      (n) => !n.isSelf && n.personId !== selfNode.personId && !n.isExtended && n.generation === 0,
+    );
+    for (const n of genZero) {
+      if (n.relationshipType === 'sibling' || n.relationshipType === 'spouse') {
+        rowNodes.push(n);
+      }
+    }
+    return rowNodes.filter(matchesSearch);
+  }, [selfNode, uniqueNodes, q]);
+
+  const descendantGenerations = useMemo(() => {
+    const gens = Array.from(
+      new Set<number>(uniqueNodes.filter((n) => !n.isExtended && n.generation < 0).map((n) => n.generation)),
+    ).sort((a, b) => b - a);
+    return gens
+      .map((gen) => {
+        const directChildren = uniqueNodes.filter(
+          (n) =>
+            !n.isExtended &&
+            n.generation === gen &&
+            (n.relationshipType === 'child' || n.relationshipType === 'grandchild'),
+        );
+        const rawNodes =
+          directChildren.length > 0
+            ? directChildren
+            : uniqueNodes.filter((n) => !n.isExtended && n.generation === gen);
+        const filtered = rawNodes.filter(matchesSearch);
+        const title =
+          gen === -1
+            ? 'YOUR CHILDREN'
+            : gen === -2
+              ? 'GRANDCHILDREN'
+              : getGenerationTitle(gen).toUpperCase();
+        return { key: `desc-${gen}`, title, nodes: filtered };
+      })
+      .filter((tier) => tier.nodes.length > 0);
+  }, [uniqueNodes, q]);
+
+  const allTiers = [
+    ...ancestorGenerations,
+    ...(spousesAndSiblings.length > 0
+      ? [
+          {
+            key: 'gen-0',
+            title:
+              spousesAndSiblings.length > 1 ? 'YOU AND YOUR SIBLINGS' : 'YOU',
+            nodes: spousesAndSiblings,
+          },
+        ]
+      : []),
+    ...descendantGenerations,
+  ];
+
+  return (
+    <div className="space-y-3">
+      <p className="text-[13px] text-gs-muted">
+        Your direct line, from your grandparents to you.
+      </p>
+
+      <div className="space-y-0">
+        {allTiers.map((tier, index) => (
+          <React.Fragment key={tier.key}>
+            <div className="space-y-2">
+              <div className="text-[12px] font-bold uppercase tracking-[0.06em] text-gs-muted">
+                {tier.title}
+              </div>
+              <div className="bg-gs-surface border border-gs-border rounded-2xl p-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {tier.nodes.map((node) => (
+                    <PersonLineageItem
+                      key={node.personId}
+                      node={node}
+                      onSelect={onSelectNode}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+            {index < allTiers.length - 1 && (
+              <div
+                aria-hidden="true"
+                className="w-0.5 h-3.5 bg-gs-green/35 mx-auto"
+              />
+            )}
+          </React.Fragment>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+interface OutlineEntry {
+  id: string;
+  title: string;
+  subtitle: string;
+  primaryNode: FamilyTreeNode;
+  secondaryNode?: FamilyTreeNode;
+  children: OutlineEntry[];
+}
+
+interface FamilyTreeListViewProps {
+  tree: FamilyTreeGraph;
+  onSelectNode: (node: FamilyTreeNode) => void;
+  searchQuery?: string;
+}
+
+export const FamilyTreeListView: React.FC<FamilyTreeListViewProps> = ({
+  tree,
+  onSelectNode,
+  searchQuery = '',
+}) => {
+  const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+  const q = searchQuery.trim().toLowerCase();
+
+  const toggleBranch = (id: string) => {
+    setCollapsedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  // Build hierarchical branch outline from real nodes & generation structure
+  const rootEntries = useMemo<OutlineEntry[]>(() => {
+    const matches = (node: FamilyTreeNode) => {
+      if (!q) return true;
+      return `${node.firstName} ${node.lastName} ${getDisplayRelationshipLabel(node)} ${node.placeOfOrigin || ''}`
+        .toLowerCase()
+        .includes(q);
+    };
+
+    const seenPersonIds = new Set<number>();
+    const allNodes: FamilyTreeNode[] = [];
+    for (const node of [tree.self, ...tree.nodes]) {
+      if (!node || seenPersonIds.has(node.personId)) continue;
+      seenPersonIds.add(node.personId);
+      if (matches(node)) {
+        allNodes.push(node);
+      }
+    }
+    const byGen = new Map<number, FamilyTreeNode[]>();
+    for (const node of allNodes) {
+      if (node.isExtended) continue;
+      const list = byGen.get(node.generation) || [];
+      list.push(node);
+      byGen.set(node.generation, list);
+    }
+
+    const makeSingleEntry = (node: FamilyTreeNode, children: OutlineEntry[] = []): OutlineEntry => {
+      const isSelf = Boolean(node.isSelf);
+      return {
+        id: `entry-${node.personId}`,
+        title: isSelf ? node.firstName || `${node.firstName} ${node.lastName}`.trim() : `${node.firstName} ${node.lastName}`.trim(),
+        subtitle: isSelf ? 'You' : getDisplayRelationshipLabel(node),
+        primaryNode: node,
+        children,
+      };
+    };
+
+    const pairCouple = (
+      nodes: FamilyTreeNode[],
+      preferredRoles: Set<string>,
+      pluralLabel: string,
+      children: OutlineEntry[],
+    ): OutlineEntry[] => {
+      const primaryCouple = nodes.filter((n) => preferredRoles.has(n.relationshipType));
+      const others = nodes.filter((n) => !preferredRoles.has(n.relationshipType));
+
+      const entries: OutlineEntry[] = others.map((n) => makeSingleEntry(n));
+
+      if (primaryCouple.length === 2) {
+        const [a, b] = primaryCouple;
+        const sharedLast =
+          a.lastName && b.lastName && a.lastName.toLowerCase() === b.lastName.toLowerCase()
+            ? a.lastName
+            : '';
+        const title = sharedLast
+          ? `${a.firstName} and ${b.firstName} ${sharedLast}`
+          : `${a.firstName} ${a.lastName} and ${b.firstName} ${b.lastName}`.trim();
+        entries.push({
+          id: `couple-${a.personId}-${b.personId}`,
+          title,
+          subtitle: pluralLabel,
+          primaryNode: a,
+          secondaryNode: b,
+          children,
+        });
+      } else if (primaryCouple.length === 1) {
+        entries.push(makeSingleEntry(primaryCouple[0], children));
+      } else if (children.length > 0 && entries.length > 0) {
+        entries[0] = { ...entries[0], children };
+      } else if (children.length > 0) {
+        entries.push(...children);
+      }
+
+      return entries;
+    };
+
+    // Descendants (-1, -2...) under Self
+    const childTier = byGen.get(-1) || [];
+    const grandchildTier = byGen.get(-2) || [];
+    const childEntries: OutlineEntry[] = childTier.map((child, idx) =>
+      makeSingleEntry(child, idx === 0 ? grandchildTier.map((gc) => makeSingleEntry(gc)) : []),
+    );
+
+    // Gen 0: siblings + self + spouse
+    const gen0 = byGen.get(0) || [];
+    const gen0Entries: OutlineEntry[] = [];
+    for (const node of gen0) {
+      if (node.isSelf) {
+        gen0Entries.push(makeSingleEntry(node, childEntries));
+      } else {
+        gen0Entries.push(makeSingleEntry(node));
+      }
+    }
+
+    // Gen +1: Parents, aunts, uncles
+    const gen1 = byGen.get(1) || [];
+    let currentBranch: OutlineEntry[] =
+      gen1.length > 0
+        ? pairCouple(gen1, new Set(['parent']), 'Parents', gen0Entries)
+        : gen0Entries;
+
+    // Higher ancestor generations (+2, +3...)
+    const higherGens = Array.from(byGen.keys())
+      .filter((g) => g >= 2)
+      .sort((a, b) => a - b);
+
+    for (const gen of higherGens) {
+      const nodesInGen = byGen.get(gen) || [];
+      const pluralTitle = gen === 2 ? 'Grandparents' : getGenerationTitle(gen);
+      const roleSet =
+        gen === 2 ? new Set(['grandparent', 'parent']) : new Set(['great_grandparent', 'grandparent']);
+      currentBranch = pairCouple(nodesInGen, roleSet, pluralTitle, currentBranch);
+    }
+
+    // Extended family appended at top level if any
+    const extended = allNodes.filter((n) => n.isExtended).map((n) => makeSingleEntry(n));
+    return [...currentBranch, ...extended];
+  }, [tree.self, tree.nodes, q]);
+
+  const renderEntry = (entry: OutlineEntry, depth: number) => {
+    const hasChildren = entry.children.length > 0;
+    const isOpen = !collapsedIds[entry.id];
+    const isSelf = Boolean(entry.primaryNode.isSelf);
+
+    return (
+      <div key={entry.id}>
+        <div className="flex items-center gap-2.5 min-h-[56px] py-1">
+          <div className="shrink-0">
+            <UserAvatar
+              firstName={entry.primaryNode.firstName}
+              lastName={entry.primaryNode.lastName}
+              avatarUrl={entry.primaryNode.avatarUrl}
+              avatarStyle={entry.primaryNode.avatarStyle}
+              size="sm"
+              fallbackClassName={
+                isSelf
+                  ? 'bg-gs-green text-white font-bold'
+                  : 'bg-gs-green-tint text-gs-green font-bold'
+              }
+            />
+          </div>
+
+          <div className="flex-1 min-w-0">
+            {entry.secondaryNode ? (
+              <div className="text-[15px] font-bold text-gs-text truncate">
+                <button
+                  type="button"
+                  onClick={() => onSelectNode(entry.primaryNode)}
+                  className="hover:text-gs-green hover:underline focus-visible:outline-2 focus-visible:outline-gs-green rounded"
+                >
+                  {entry.primaryNode.firstName}
+                </button>
+                <span className="font-semibold text-gs-muted"> and </span>
+                <button
+                  type="button"
+                  onClick={() => onSelectNode(entry.secondaryNode!)}
+                  className="hover:text-gs-green hover:underline focus-visible:outline-2 focus-visible:outline-gs-green rounded"
+                >
+                  {entry.secondaryNode.firstName} {entry.secondaryNode.lastName || entry.primaryNode.lastName}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onSelectNode(entry.primaryNode)}
+                className="block w-full text-left text-[15px] font-bold text-gs-text hover:text-gs-green truncate focus-visible:outline-2 focus-visible:outline-gs-green rounded"
+              >
+                {entry.title}
+              </button>
+            )}
+            <div className="text-[12px] text-gs-muted truncate">{entry.subtitle}</div>
+          </div>
+
+          {hasChildren && (
+            <button
+              type="button"
+              onClick={() => toggleBranch(entry.id)}
+              aria-expanded={isOpen}
+              aria-label={`${isOpen ? 'Close' : 'Open'} branch under ${entry.title}`}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field hover:text-gs-text transition focus-visible:outline-2 focus-visible:outline-gs-green"
+            >
+              {isOpen ? (
+                <ChevronDown className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <ChevronRight className="h-5 w-5" aria-hidden="true" />
+              )}
+            </button>
+          )}
+        </div>
+
+        {hasChildren && isOpen && (
+          <div className="ml-[18px] pl-3 border-l-2 border-gs-green-tint space-y-0.5">
+            {entry.children.map((child) => renderEntry(child, depth + 1))}
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
-    <div className="space-y-5">
-      {/* Compact filter bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1 border-b border-slate-100">
-        <div className="hidden sm:flex items-center space-x-2 text-xs text-slate-600">
-          <GitBranch className="w-4 h-4 text-[#05224C] shrink-0" />
-          <span className="font-semibold text-slate-800">Generational Lineage</span>
-          <span className="text-slate-400">·</span>
-          <span>{tree.summary.totalMembers} members across {tree.summary.generationsCount} generations</span>
-        </div>
-
-        <div className="relative sm:w-60">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter lineage by name or origin..."
-            aria-label="Filter lineage"
-            className="w-full pl-8 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-[#05224C] min-h-10"
-          />
-        </div>
-      </div>
-
-      {/* Vertical Generational Hierarchy Timeline */}
-      <div className="relative pl-4 sm:pl-6 border-l-2 border-slate-200 space-y-6 sm:space-y-8 ml-2 sm:ml-4">
-        {/* DYNAMIC ANCESTOR TIERS (+N ... +2, +1) */}
-        {ancestorGenerations.map((gen) => {
-          const tierNodes = tree.nodes
-            .filter((n) => !n.isExtended && n.generation === gen)
-            .filter(matchesSearch);
-          if (tierNodes.length === 0 && searchQuery.trim()) return null;
-          const tierKey = `gen_${gen}`;
-          const expanded = isExpanded(tierKey);
-          const isImmediateParent = gen === 1;
-
-          return (
-            <div key={tierKey} className="relative space-y-3">
-              <div
-                className={`absolute -left-[23px] sm:-left-[31px] top-1 w-4 h-4 rounded-full border-2 border-white flex items-center justify-center ${
-                  isImmediateParent ? 'bg-sky-300' : 'bg-slate-300'
-                }`}
-              >
-                <div className={`w-1.5 h-1.5 rounded-full ${isImmediateParent ? 'bg-sky-700' : 'bg-slate-600'}`} />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => toggleTier(tierKey)}
-                className="flex min-h-9 items-center space-x-2 text-left group"
-              >
-                {expanded ? (
-                  <ChevronDown className="w-4 h-4 text-slate-400 group-hover:text-slate-600" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-600" />
-                )}
-                <span
-                  className={`text-xs font-bold uppercase tracking-wider ${
-                    isImmediateParent ? 'text-sky-900' : 'text-slate-700'
-                  }`}
-                >
-                  Generation +{gen} ·{' '}
-                  {gen === 1 && tierNodes.some((n) => n.relationshipType !== 'parent')
-                    ? 'Parents, Aunts & Uncles'
-                    : getGenerationTitle(gen)}{' '}
-                  · {tierNodes.length}
-                </span>
-              </button>
-
-              {expanded && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-                  {tierNodes.map((node) => {
-                    const hl = getHighlight(node);
-                    return (
-                      <FamilyTreeNodeCard
-                        key={node.personId}
-                        node={node}
-                        onClick={onSelectNode}
-                        colorByTrait={colorByTrait}
-                        highlighted={hl.highlighted}
-                        dimmed={hl.dimmed}
-                        className="w-full"
-                      />
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })}
-
-        {/* TIER 0: YOU & SPOUSE / PARTNER (THE ROOT ANCHOR) */}
-        <div className="relative space-y-3">
-          <div className="absolute -left-[23px] sm:-left-[31px] top-1 w-4 h-4 rounded-full bg-[#05224C] border-2 border-white flex items-center justify-center ring-2 ring-sky-200">
-            <div className="w-1.5 h-1.5 rounded-full bg-white"></div>
-          </div>
-
-          <div className="flex items-center space-x-2 min-h-7">
-            <span className="text-xs font-extrabold text-[#05224C] uppercase tracking-wider">
-              Generation 0 · You & Immediate Household
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-            {matchesSearch(selfNode) && (() => {
-              const hl = getHighlight(selfNode);
-              return (
-                <FamilyTreeNodeCard
-                  node={selfNode}
-                  onClick={onSelectNode}
-                  isFocused
-                  colorByTrait={colorByTrait}
-                  highlighted={hl.highlighted}
-                  dimmed={hl.dimmed}
-                  className="w-full"
-                />
-              );
-            })()}
-
-            {spouses.filter(matchesSearch).map((node) => {
-              const hl = getHighlight(node);
-              return (
-                <FamilyTreeNodeCard
-                  key={node.personId}
-                  node={node}
-                  onClick={onSelectNode}
-                  colorByTrait={colorByTrait}
-                  highlighted={hl.highlighted}
-                  dimmed={hl.dimmed}
-                  className="w-full"
-                />
-              );
-            })}
-          </div>
-        </div>
-
-        {/* TIER 0 (B): SIBLINGS & SAME-GENERATION PEERS */}
-        {siblings.length > 0 && (
-          <div className="relative space-y-3">
-            <div className="absolute -left-[23px] sm:-left-[31px] top-1 w-4 h-4 rounded-full bg-indigo-300 border-2 border-white flex items-center justify-center">
-              <div className="w-1.5 h-1.5 rounded-full bg-indigo-700"></div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => toggleTier('siblings')}
-              className="flex min-h-9 items-center space-x-2 text-left group"
-            >
-              {isExpanded('siblings') ? (
-                <ChevronDown className="w-4 h-4 text-slate-400 group-hover:text-slate-600" />
-              ) : (
-                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-600" />
-              )}
-              <span className="text-xs font-bold text-indigo-900 uppercase tracking-wider">
-                Generation 0 · {siblings.every((s) => s.relationshipType === 'sibling') ? 'Siblings' : 'Siblings & Peers'} · {siblings.length}
-              </span>
-            </button>
-
-            {isExpanded('siblings') && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-                {siblings.filter(matchesSearch).map((node) => {
-                  const hl = getHighlight(node);
-                  return (
-                    <FamilyTreeNodeCard
-                      key={node.personId}
-                      node={node}
-                      onClick={onSelectNode}
-                      colorByTrait={colorByTrait}
-                      highlighted={hl.highlighted}
-                      dimmed={hl.dimmed}
-                      className="w-full"
-                    />
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* DYNAMIC DESCENDANT TIERS (-1, -2, -3 ... -N) */}
-        {descendantGenerations.map((gen) => {
-          const tierNodes = tree.nodes
-            .filter((n) => !n.isExtended && n.generation === gen)
-            .filter(matchesSearch);
-          if (tierNodes.length === 0 && searchQuery.trim()) return null;
-          const tierKey = `gen_${gen}`;
-          const expanded = isExpanded(tierKey);
-          const isChildTier = gen === -1;
-
-          return (
-            <div key={tierKey} className="relative space-y-3">
-              <div
-                className={`absolute -left-[23px] sm:-left-[31px] top-1 w-4 h-4 rounded-full border-2 border-white flex items-center justify-center ${
-                  isChildTier ? 'bg-emerald-400' : 'bg-teal-400'
-                }`}
-              >
-                <div className={`w-1.5 h-1.5 rounded-full ${isChildTier ? 'bg-emerald-800' : 'bg-teal-800'}`} />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => toggleTier(tierKey)}
-                className="flex min-h-9 items-center space-x-2 text-left group"
-              >
-                {expanded ? (
-                  <ChevronDown className="w-4 h-4 text-slate-400 group-hover:text-slate-600" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-600" />
-                )}
-                <span
-                  className={`text-xs font-bold uppercase tracking-wider ${
-                    isChildTier ? 'text-emerald-900' : 'text-teal-900'
-                  }`}
-                >
-                  Generation {gen} ·{' '}
-                  {gen === -1 && tierNodes.some((n) => n.relationshipType !== 'child')
-                    ? 'Children, Nieces & Nephews'
-                    : getGenerationTitle(gen)}{' '}
-                  · {tierNodes.length}
-                </span>
-              </button>
-
-              {expanded && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-                  {tierNodes.map((node) => {
-                    const hl = getHighlight(node);
-                    return (
-                      <FamilyTreeNodeCard
-                        key={node.personId}
-                        node={node}
-                        onClick={onSelectNode}
-                        colorByTrait={colorByTrait}
-                        highlighted={hl.highlighted}
-                        dimmed={hl.dimmed}
-                        className="w-full"
-                      />
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })}
-
-        {/* EXTENDED FAMILY */}
-        {extended.length > 0 && (
-          <div className="relative space-y-3">
-            <div className="absolute -left-[23px] sm:-left-[31px] top-1 w-4 h-4 rounded-full bg-purple-300 border-2 border-white flex items-center justify-center">
-              <div className="w-1.5 h-1.5 rounded-full bg-purple-700"></div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => toggleTier('extended')}
-              className="flex min-h-9 items-center space-x-2 text-left group"
-            >
-              {isExpanded('extended') ? (
-                <ChevronDown className="w-4 h-4 text-slate-400 group-hover:text-slate-600" />
-              ) : (
-                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-600" />
-              )}
-              <span className="text-xs font-bold text-purple-900 uppercase tracking-wider">
-                Extended Family · {extended.length}
-              </span>
-            </button>
-
-            {isExpanded('extended') && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
-                {extended.filter(matchesSearch).map((node) => {
-                  const hl = getHighlight(node);
-                  return (
-                    <FamilyTreeNodeCard
-                      key={node.personId}
-                      node={node}
-                      onClick={onSelectNode}
-                      colorByTrait={colorByTrait}
-                      highlighted={hl.highlighted}
-                      dimmed={hl.dimmed}
-                      className="w-full"
-                    />
-                  );
-                })}
-              </div>
-            )}
-          </div>
+    <div className="space-y-3">
+      <div className="bg-gs-surface border border-gs-border rounded-2xl px-3.5 py-2">
+        {rootEntries.length === 0 ? (
+          <p className="py-4 text-center text-[13px] text-gs-muted">
+            No family members match your search.
+          </p>
+        ) : (
+          rootEntries.map((entry) => renderEntry(entry, 0))
         )}
       </div>
+      <p className="text-[13px] text-gs-muted">
+        Tap the arrow to open or close a branch.
+      </p>
     </div>
   );
 };

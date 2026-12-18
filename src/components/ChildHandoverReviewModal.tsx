@@ -109,7 +109,7 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
 
   return (
     <div
-      className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-900/60 p-3 backdrop-blur-xs sm:p-5"
+      className="fixed inset-0 z-[75] flex items-center justify-center bg-gs-text/60 p-3 backdrop-blur-xs sm:p-5"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy && onClose) onClose();
       }}
@@ -118,23 +118,23 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
         role="dialog"
         aria-modal="true"
         aria-labelledby="child-handover-review-title"
-        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-gs-border bg-gs-surface shadow-2xl"
       >
-        <div className="flex shrink-0 items-center justify-between bg-[#05224C] px-5 py-4 text-white sm:px-6">
+        <div className="flex shrink-0 items-center justify-between gap-2 bg-gs-green px-5 py-4 text-gs-surface sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
             <UserAvatar
               firstName={firstName || profile.firstName}
               lastName={lastName}
               avatarStyle={profile.avatarStyle}
               size="md"
-              fallbackClassName="bg-white text-[#05224C]"
+              fallbackClassName="bg-gs-surface text-gs-green"
             />
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-                <ShieldCheck className="h-4 w-4 shrink-0" />
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gs-on-green-label">
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Age 18+ Full Control Handover</span>
               </div>
-              <h2 id="child-handover-review-title" className="mt-0.5 text-base font-bold sm:text-lg">
+              <h2 id="child-handover-review-title" className="mt-0.5 text-base font-bold sm:text-lg text-gs-surface">
                 Review Your Childhood Heritage Record
               </h2>
             </div>
@@ -145,7 +145,7 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
               disabled={busy}
               onClick={onClose}
               aria-label="Review later"
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-gs-on-green-label hover:bg-gs-surface/15 hover:text-gs-surface transition"
             >
               <X className="h-5 w-5" />
             </button>
@@ -153,23 +153,23 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
         </div>
 
         <form onSubmit={handleKeepReviewed} className="flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-xs leading-relaxed text-emerald-950">
+          <div className="rounded-xl border border-gs-border bg-gs-success-bg p-3.5 text-xs leading-relaxed text-gs-success-fg">
             <p className="font-bold">
               Your {profile.guardianRole} ({profile.guardianName}) handed custody of this record to you — only you control it now.
             </p>
-            <p className="mt-1 text-emerald-900">
+            <p className="mt-1">
               Please review every field below, choose who (if anyone) may still view this childhood record, or delete it completely.
             </p>
           </div>
 
           {/* Review & edit all recorded fields */}
-          <div className="space-y-3 rounded-xl border border-slate-200 p-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#05224C]">
+          <div className="space-y-3 rounded-xl border border-gs-border p-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-gs-text">
               1. Check &amp; Edit Your Childhood Details
             </h3>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label htmlFor="review-first-name" className="mb-1 block text-xs font-semibold text-slate-700">
+                <label htmlFor="review-first-name" className="mb-1 block text-xs font-semibold text-gs-text">
                   First Name *
                 </label>
                 <input
@@ -179,11 +179,11 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
                   maxLength={80}
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
-                  className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-field text-gs-text px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gs-green"
                 />
               </div>
               <div>
-                <label htmlFor="review-last-name" className="mb-1 block text-xs font-semibold text-slate-700">
+                <label htmlFor="review-last-name" className="mb-1 block text-xs font-semibold text-gs-text">
                   Family / Last Name
                 </label>
                 <input
@@ -192,11 +192,11 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
                   maxLength={80}
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
-                  className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-field text-gs-text px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gs-green"
                 />
               </div>
               <div>
-                <label htmlFor="review-birth-date" className="mb-1 block text-xs font-semibold text-slate-700">
+                <label htmlFor="review-birth-date" className="mb-1 block text-xs font-semibold text-gs-text">
                   Birth Date *
                 </label>
                 <input
@@ -205,18 +205,18 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
                   required
                   value={birthDate}
                   onChange={(e) => setBirthDate(e.target.value)}
-                  className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-field text-gs-text px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gs-green"
                 />
               </div>
               <div>
-                <label htmlFor="review-gender" className="mb-1 block text-xs font-semibold text-slate-700">
+                <label htmlFor="review-gender" className="mb-1 block text-xs font-semibold text-gs-text">
                   Gender
                 </label>
                 <select
                   id="review-gender"
                   value={gender}
                   onChange={(e) => setGender(e.target.value)}
-                  className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-field text-gs-text px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gs-green"
                 >
                   {familyGenderOptions.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -226,7 +226,7 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
                 </select>
               </div>
               <div>
-                <label htmlFor="review-origin-name" className="mb-1 block text-xs font-semibold text-slate-700">
+                <label htmlFor="review-origin-name" className="mb-1 block text-xs font-semibold text-gs-text">
                   Home / Origin Village or Town
                 </label>
                 <input
@@ -236,11 +236,11 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
                   value={originPlaceName}
                   onChange={(e) => setOriginPlaceName(e.target.value)}
                   placeholder="Optional"
-                  className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-field text-gs-text px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gs-green"
                 />
               </div>
               <div>
-                <label htmlFor="review-origin-country" className="mb-1 block text-xs font-semibold text-slate-700">
+                <label htmlFor="review-origin-country" className="mb-1 block text-xs font-semibold text-gs-text">
                   Origin Country
                 </label>
                 <input
@@ -250,31 +250,31 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
                   value={originPlaceCountry}
                   onChange={(e) => setOriginPlaceCountry(e.target.value)}
                   placeholder="Optional"
-                  className="min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-field text-gs-text px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gs-green"
                 />
               </div>
             </div>
           </div>
 
           {/* Review close family viewers */}
-          <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+          <div className="space-y-3 rounded-xl border border-gs-border p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#05224C] flex items-center gap-1.5">
-                <Users className="h-3.5 w-3.5 text-sky-700" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-gs-text flex items-center gap-1.5">
+                <Users className="h-3.5 w-3.5 text-gs-green" aria-hidden="true" />
                 <span>2. Review Childhood Viewers ({approvedViewerUids.length} kept)</span>
               </h3>
               {approvedViewerUids.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setApprovedViewerUids([])}
-                  className="min-h-9 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-3 py-1 text-xs font-semibold text-gs-text hover:bg-gs-field transition"
                 >
                   Remove all viewers
                 </button>
               )}
             </div>
             {initialViewers.length === 0 ? (
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-gs-muted">
                 All childhood viewer access and former guardian access were automatically revoked when you claimed custody. Only you can view this record now.
               </p>
             ) : (
@@ -285,17 +285,17 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
                   return (
                     <label
                       key={viewerUid}
-                      className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-xs ${
+                      className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2 text-xs ${
                         kept
-                          ? 'border-sky-300 bg-sky-50/70 font-semibold text-[#05224C]'
-                          : 'border-slate-200 bg-slate-50 text-slate-500 line-through'
+                          ? 'border-gs-green bg-gs-green-tint font-semibold text-gs-text'
+                          : 'border-gs-border bg-gs-bg text-gs-muted line-through'
                       }`}
                     >
                       <input
                         type="checkbox"
                         checked={kept}
                         onChange={() => toggleViewer(viewerUid)}
-                        className="h-4 w-4 accent-[#05224C]"
+                        className="h-4 w-4 accent-gs-green"
                       />
                       <span className="truncate">{display}</span>
                     </label>
@@ -306,12 +306,12 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
           </div>
 
           {/* Copy option */}
-          <label className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-800">
+          <label className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-xl border border-gs-border bg-gs-bg p-3.5 text-xs leading-relaxed text-gs-text">
             <input
               type="checkbox"
               checked={copyToPrivateProfile}
               onChange={(e) => setCopyToPrivateProfile(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-[#05224C]"
+              className="mt-0.5 h-4 w-4 accent-gs-green"
             />
             <span>
               <strong>Copy reviewed birth date &amp; origin place to my private profile</strong> (set strictly to Private by default; only adds an origin Home Place if you haven’t recorded one yet).
@@ -319,23 +319,23 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
           </label>
 
           {errorMsg && (
-            <div role="alert" className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
-              <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+            <div role="alert" className="flex items-start gap-2 rounded-xl border border-gs-border bg-gs-error-bg p-3 text-xs text-gs-error-fg">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-gs-error-fg" aria-hidden="true" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {/* Decision actions */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gs-border pt-4">
             <div>
               {confirmDelete ? (
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold text-red-700">Delete permanently?</span>
+                  <span className="text-xs font-semibold text-gs-error-fg">Delete permanently?</span>
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => void handleDeleteRecord()}
-                    className="min-h-11 rounded-lg bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                    className="min-h-11 rounded-full bg-gs-error-fg px-4 py-2 text-xs font-bold text-gs-surface hover:opacity-90 disabled:opacity-50"
                   >
                     {busy ? 'Deleting...' : 'Confirm Delete'}
                   </button>
@@ -343,7 +343,7 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
                     type="button"
                     disabled={busy}
                     onClick={() => setConfirmDelete(false)}
-                    className="min-h-11 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600"
+                    className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-xs font-semibold text-gs-text hover:bg-gs-field"
                   >
                     Keep
                   </button>
@@ -353,9 +353,9 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
                   type="button"
                   disabled={busy}
                   onClick={() => setConfirmDelete(true)}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-gs-error-fg hover:bg-gs-error-bg transition"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
                   <span>Delete Childhood Record</span>
                 </button>
               )}
@@ -364,9 +364,9 @@ export const ChildHandoverReviewModal: React.FC<ChildHandoverReviewModalProps> =
             <button
               type="submit"
               disabled={busy}
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#05224C] px-5 py-2 text-sm font-semibold text-white hover:bg-[#07306b] disabled:opacity-50"
+              className="inline-flex min-h-11 items-center gap-2 rounded-full bg-gs-green px-5 py-2 text-sm font-semibold text-gs-surface hover:opacity-95 disabled:opacity-50 transition"
             >
-              <CheckCircle2 className="h-4 w-4" />
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               <span>{busy ? 'Saving...' : 'Approve & Keep Reviewed Record'}</span>
             </button>
           </div>

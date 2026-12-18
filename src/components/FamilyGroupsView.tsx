@@ -32,11 +32,19 @@ import type {
 interface FamilyGroupsViewProps {
   headerAction?: React.ReactNode;
   topSlot?: React.ReactNode;
+  embedded?: boolean;
+  initialGroupId?: string | null;
+  onGroupsChanged?: () => void;
+  onOpenGroupChat?: (groupId: string, groupName: string) => void;
 }
 
 export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
   headerAction,
   topSlot,
+  embedded = false,
+  initialGroupId = null,
+  onGroupsChanged,
+  onOpenGroupChat,
 }) => {
   const { currentUser, userOverview } = useAuth();
   const { t } = useTranslation();
@@ -94,7 +102,8 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       setFamilyMembers(Array.isArray(familyData) ? familyData : []);
       setInvitations(Array.isArray(invitationsData) ? invitationsData : []);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not load your family groups.');
+      console.error('Could not load family groups:', error);
+      setLoadError("We couldn't load your family groups. Check your connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -103,6 +112,14 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
   useEffect(() => {
     void load();
   }, [currentUser?.uid]);
+
+  useEffect(() => {
+    if (!initialGroupId || groups.length === 0) return;
+    const match = groups.find((g) => g.groupId === initialGroupId);
+    if (match) {
+      setActiveGroupId(match.id);
+    }
+  }, [initialGroupId, groups]);
 
   const activeGroup = groups.find((group) => group.id === activeGroupId) || null;
   const inviteModalGroup = groups.find((group) => group.id === inviteModalGroupId) || null;
@@ -156,7 +173,8 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       const data = await getFamilyGroupPostsFs(currentUser.uid, groupDocId);
       setPosts(Array.isArray(data) ? data : []);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not load the group discussion.');
+      console.error('Could not load group discussion:', error);
+      setLoadError("We couldn't load this group discussion. Check your connection and try again.");
     } finally {
       setPostsLoading(false);
     }
@@ -213,8 +231,10 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       setShowForm(false);
       setNotice('Group created. Invitations were sent; invitees can access and interact after they accept.');
       await load();
+      onGroupsChanged?.();
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Could not create this group.');
+      console.error('Could not create family group:', error);
+      setFormError("We couldn't create this group right now. Check your details and try again.");
     } finally {
       setSaving(false);
     }
@@ -232,8 +252,10 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       if (activeGroupId === group.id) setActiveGroupId(null);
       setDeleteGroupTarget(null);
       setNotice(`“${group.name}” was deleted. Its family connections remain in your tree.`);
+      onGroupsChanged?.();
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not delete this group.');
+      console.error('Could not delete family group:', error);
+      setLoadError("We couldn't delete this group right now. Check your connection and try again.");
     } finally {
       setDeletingId(null);
     }
@@ -265,8 +287,10 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       );
       setEditingGroupId(null);
       setNotice('Family group details updated.');
+      onGroupsChanged?.();
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not rename this group.');
+      console.error('Could not rename family group:', error);
+      setLoadError("We couldn't update this group right now. Check your connection and try again.");
     } finally {
       setSavingEdit(false);
     }
@@ -293,8 +317,10 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       if (!group.isOwner && member.isCurrentUser) setActiveGroupId(null);
       setRemoveMemberTarget(null);
       await load();
+      onGroupsChanged?.();
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : `${action} failed.`);
+      console.error('Could not update family group member:', error);
+      setLoadError(`We couldn't complete "${action.toLowerCase()}" right now. Check your connection and try again.`);
     } finally {
       setChangingMemberUserId(null);
     }
@@ -311,17 +337,16 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       notifyInvitationNotificationsChanged();
       setNotice(
         accept
-          ? `You joined “${invitation.groupName}”. You can now view and contribute to its discussion.`
+          ? `You joined “${invitation.groupName}”. You can now open its live chat or view older posts.`
           : `You declined “${invitation.groupName}”.`,
       );
       if (accept) {
         await load();
-        setActiveGroupId(invitation.groupNumericId);
       }
+      onGroupsChanged?.();
     } catch (error) {
-      setLoadError(
-        error instanceof Error ? error.message : 'Could not respond to this group invitation.',
-      );
+      console.error('Could not respond to group invitation:', error);
+      setLoadError("We couldn't save your response to that invitation. Check your connection and try again.");
     } finally {
       setRespondingId(null);
     }
@@ -338,8 +363,10 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       setInviteModalGroupId(null);
       setNotice('Invitation sent. They can access the group after they accept.');
       await load();
+      onGroupsChanged?.();
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not invite this family member.');
+      console.error('Could not invite family member to group:', error);
+      setLoadError("We couldn't send that group invitation. Check your connection and try again.");
     } finally {
       setInvitingGroupId(null);
     }
@@ -355,7 +382,8 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       setPostBody('');
       await loadPosts(activeGroup.groupId);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not publish your post.');
+      console.error('Could not publish group post:', error);
+      setLoadError("We couldn't publish your post right now. Check your connection and try again.");
     } finally {
       setSaving(false);
     }
@@ -373,19 +401,30 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       setCommentDrafts((current) => ({ ...current, [post.id]: '' }));
       await loadPosts(activeGroup.groupId);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not add your reply.');
+      console.error('Could not add group reply:', error);
+      setLoadError("We couldn't add your reply right now. Check your connection and try again.");
     } finally {
       setReplyingTo(null);
     }
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 sm:space-y-6 px-3 py-3 sm:px-6 sm:py-8">
-      <header className="flex items-start justify-between gap-3 sm:items-end">
+    <div
+      className={
+        embedded
+          ? 'mx-auto w-full max-w-2xl space-y-4 px-4 py-4 pb-24'
+          : 'mx-auto max-w-3xl space-y-4 px-4 py-4 sm:py-6 pb-20'
+      }
+    >
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-bold tracking-tight text-[#05224C] sm:text-3xl">{t('subnav.groups')}</h1>
-          <p className="hidden sm:block mt-1.5 max-w-2xl text-sm text-slate-600">
-            {t('subnav.groupsHint')}.
+          {!embedded && (
+            <h1 className="text-[22px] font-bold tracking-tight text-gs-text">
+              {t('subnav.groups')}
+            </h1>
+          )}
+          <p className="text-[13px] text-gs-muted">
+            Invite-only family circles. Accepted groups also appear in your Messages list.
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -398,11 +437,10 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
               setShowForm(true);
               setFormError(null);
             }}
-            className="inline-flex min-h-11 sm:min-h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#05224C] px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#07306b] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-gs-green px-4 py-2 text-[14px] font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            <span className="sm:hidden">New group</span>
-            <span className="hidden sm:inline">Create a group</span>
+            <span>New family group</span>
           </button>
         </div>
       </header>
@@ -410,28 +448,28 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       {topSlot}
 
       {isCurrentUserMinor ? (
-        <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-950">
-          <Shield className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
+        <div className="flex items-start gap-3 rounded-2xl border border-gs-border bg-gs-warning-bg p-4 text-[13px] leading-relaxed text-gs-warning-fg">
+          <Shield className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
             <p className="font-bold">Under-18 protection: messaging disabled</p>
-            <p className="mt-0.5 text-amber-900">
+            <p className="mt-0.5">
               Group messaging, group invitations, and kin suggestions stay turned off for anyone under 18.
             </p>
           </div>
         </div>
       ) : (
-        <p className="hidden sm:block rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs leading-relaxed text-sky-950">
-          Groups are invite-only spaces for adult GeoSmart accounts. Child profiles (under 18) cannot join messaging groups or receive group invitations.
+        <p className="rounded-2xl border border-gs-border bg-gs-surface px-4 py-3 text-[13px] leading-relaxed text-gs-muted">
+          Family groups are invite-only spaces for adult GeoSmart accounts. Child profiles (under 18) cannot join messaging groups or receive group invitations.
         </p>
       )}
 
       {(notice || loadError) && (
         <div
           role={loadError ? 'alert' : 'status'}
-          className={`rounded-xl border px-4 py-3 text-sm ${
+          className={`rounded-xl border px-4 py-3 text-[13px] font-medium ${
             loadError
-              ? 'border-red-200 bg-red-50 text-red-800'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              ? 'border-gs-error-fg/20 bg-gs-error-bg text-gs-error-fg'
+              : 'border-gs-green/20 bg-gs-success-bg text-gs-success-fg'
           }`}
         >
           {loadError || notice}
@@ -439,32 +477,32 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       )}
 
       {invitations.length > 0 && (
-        <section aria-label="Group invitations" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:p-5">
-          <h2 className="text-base font-bold text-slate-900">Invitations to join a family group</h2>
-          <div className="mt-3 space-y-2">
+        <section aria-label="Group invitations" className="rounded-2xl border border-gs-border bg-gs-warning-bg p-4 space-y-3">
+          <h2 className="text-[15px] font-bold text-gs-warning-fg">Invitations to join a family group</h2>
+          <div className="space-y-2.5">
             {invitations.map((invitation) => (
               <article
                 key={invitation.id}
-                className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-3 rounded-xl border border-gs-border bg-gs-surface p-3.5 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">{invitation.groupName}</h3>
-                  <p className="mt-0.5 text-xs text-slate-600">
+                <div className="min-w-0">
+                  <h3 className="text-[15px] font-semibold text-gs-text">{invitation.groupName}</h3>
+                  <p className="mt-0.5 text-[12px] text-gs-muted">
                     Invited by {invitation.inviterName} · expires {new Date(invitation.expiresAt).toLocaleDateString()}
                   </p>
                   {invitation.groupDescription && (
-                    <p className="mt-1 text-xs text-slate-500">{invitation.groupDescription}</p>
+                    <p className="mt-1 text-[13px] text-gs-text">{invitation.groupDescription}</p>
                   )}
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    Accepting lets you see and post messages in this group.
+                  <p className="mt-1 text-[12px] text-gs-muted">
+                    Accepting lets you chat and see posts in this group.
                   </p>
                 </div>
-                <div className="flex shrink-0 gap-2">
+                <div className="flex flex-wrap shrink-0 gap-2">
                   <button
                     type="button"
                     disabled={respondingId === invitation.id}
                     onClick={() => void respondToInvitation(invitation, false)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[13px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
                   >
                     Decline
                   </button>
@@ -472,7 +510,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                     type="button"
                     disabled={respondingId === invitation.id}
                     onClick={() => void respondToInvitation(invitation, true)}
-                    className="rounded-lg bg-[#05224C] px-3 py-2 text-xs font-semibold text-white hover:bg-[#07306b] disabled:opacity-50"
+                    className="min-h-11 rounded-full bg-gs-green px-4 py-2 text-[13px] font-semibold text-white hover:opacity-95 disabled:opacity-50"
                   >
                     {respondingId === invitation.id ? 'Saving…' : 'Accept'}
                   </button>
@@ -485,7 +523,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
 
       {showForm && (
         <div
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:p-5"
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-gs-text/50 p-3 sm:p-5"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !saving) setShowForm(false);
           }}
@@ -495,14 +533,14 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="create-family-group-title"
-            className="max-h-[94dvh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl sm:p-6"
+            className="max-h-[94dvh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl border border-gs-border bg-gs-surface p-4 shadow-xl sm:p-6"
           >
             <header className="flex items-start justify-between gap-3">
               <div>
-                <h2 id="create-family-group-title" className="text-lg font-bold text-[#05224C]">
+                <h2 id="create-family-group-title" className="text-[18px] font-bold text-gs-text">
                   Create a family group
                 </h2>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-[13px] text-gs-muted">
                   Choose relatives with GeoSmart accounts. You’ll be included as organiser, and the others will receive invitations.
                 </p>
               </div>
@@ -511,20 +549,20 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                 aria-label="Close create group dialog"
                 disabled={saving}
                 onClick={() => setShowForm(false)}
-                className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field hover:text-gs-text disabled:opacity-50"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </header>
 
             {formError && (
-              <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+              <p role="alert" className="rounded-xl border border-gs-error-fg/20 bg-gs-error-bg p-3 text-[13px] text-gs-error-fg">
                 {formError}
               </p>
             )}
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <label className="text-xs font-semibold text-slate-700">
+              <label className="text-[13px] font-semibold text-gs-text">
                 Group name
                 <input
                   required
@@ -532,44 +570,44 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                   placeholder="e.g. Williams siblings"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                  className="mt-1.5 min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                 />
               </label>
-              <label className="text-xs font-semibold text-slate-700">
+              <label className="text-[13px] font-semibold text-gs-text">
                 Description (optional)
                 <input
                   maxLength={1000}
                   value={description}
                   onChange={(event) => setDescription(event.target.value)}
                   placeholder="What brings this group together?"
-                  className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                  className="mt-1.5 min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                 />
               </label>
             </div>
 
             {groupedByRelationship.length === 0 ? (
-              <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
+              <p className="rounded-xl border border-gs-border bg-gs-bg p-4 text-[13px] text-gs-muted">
                 There are no connected relatives with GeoSmart accounts to invite yet. Invite a family member to GeoSmart first, then create a group.
               </p>
             ) : (
               <fieldset className="space-y-3">
-                <legend className="text-xs font-semibold text-slate-700">
-                  Choose group members <span className="font-normal text-slate-500">({selectedIds.length} selected)</span>
+                <legend className="text-[13px] font-semibold text-gs-text">
+                  Choose group members <span className="font-normal text-gs-muted">({selectedIds.length} selected)</span>
                 </legend>
                 {groupedByRelationship.map(([label, people]) => (
                   <div key={label}>
-                    <h3 className="mb-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</h3>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    <h3 className="mb-1 text-[11px] font-bold uppercase tracking-wide text-gs-muted">{label}</h3>
+                    <div className="grid gap-2 sm:grid-cols-2">
                       {people.map((person) => (
                         <label
                           key={person.personId}
-                          className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-700 hover:bg-slate-50"
+                          className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[14px] text-gs-text hover:bg-gs-field"
                         >
                           <input
                             type="checkbox"
                             checked={selectedIds.includes(person.personId)}
                             onChange={() => toggleMember(person.personId)}
-                            className="accent-[#05224C]"
+                            className="h-4 w-4 accent-gs-green"
                           />
                           <span className="min-w-0 truncate">
                             {person.firstName} {person.lastName}
@@ -582,31 +620,31 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
               </fieldset>
             )}
 
-            <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
+            <label className="flex items-start gap-2.5 rounded-xl border border-gs-border bg-gs-bg p-3 text-[13px] leading-relaxed text-gs-text">
               <input
                 type="checkbox"
                 checked={inviteConfirmed}
                 onChange={(event) => setInviteConfirmed(event.target.checked)}
-                className="mt-0.5 accent-[#05224C]"
+                className="mt-0.5 h-4 w-4 accent-gs-green"
               />
               <span>
                 I want to send invitations to the selected GeoSmart account holders. They will not be able to see this group unless they accept.
               </span>
             </label>
 
-            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+            <div className="flex flex-wrap justify-end gap-2 border-t border-gs-border pt-4">
               <button
                 type="button"
                 disabled={saving}
                 onClick={() => setShowForm(false)}
-                className="rounded-lg px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[14px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving || selectedIds.length === 0 || !inviteConfirmed}
-                className="rounded-lg bg-[#05224C] px-4 py-2 text-sm font-semibold text-white hover:bg-[#07306b] disabled:cursor-not-allowed disabled:opacity-50"
+                className="min-h-11 rounded-full bg-gs-green px-5 py-2 text-[14px] font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {saving ? 'Creating…' : 'Create group & invite'}
               </button>
@@ -616,37 +654,44 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
       )}
 
       {loading ? (
-        <p className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+        <p className="rounded-2xl border border-gs-border bg-gs-surface p-6 text-center text-[14px] text-gs-muted">
           Loading family groups…
         </p>
       ) : groups.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-12 text-center">
-          <FolderHeart className="mx-auto h-9 w-9 text-sky-700" aria-hidden="true" />
-          <h2 className="mt-3 text-base font-bold text-slate-900">No family groups yet</h2>
-          <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
-            Create a circle for siblings, cousins, or any branch you want to keep organised.
-          </p>
-          <button
-            type="button"
-            onClick={() => setShowForm(true)}
-            className="mt-4 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-[#05224C] hover:bg-slate-50"
-          >
-            Create your first group
-          </button>
+        <div className="rounded-2xl border border-gs-border bg-gs-surface px-5 py-10 text-center space-y-3">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
+            <FolderHeart className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-[16px] font-bold text-gs-text">No family groups yet</h2>
+            <p className="mx-auto max-w-md text-[13px] text-gs-muted">
+              Create a private invite-only circle for siblings, cousins, or any branch you want to keep organised.
+            </p>
+          </div>
+          {!isCurrentUserMinor && (
+            <button
+              type="button"
+              onClick={() => setShowForm(true)}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-gs-green px-5 py-2 text-[14px] font-semibold text-white hover:opacity-95"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Create your first group</span>
+            </button>
+          )}
         </div>
       ) : (
-        <section aria-label="Your family groups" className="grid gap-4 sm:gap-5 sm:grid-cols-2">
+        <section aria-label="Your family groups" className="space-y-3.5">
           {groups.map((group) => {
             const acceptedCount = group.members.filter((member) => member.status === 'accepted').length;
             const pendingInviteCount = group.members.filter((member) => member.status === 'pending').length;
 
             return (
-              <article key={group.id} className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs">
+              <article key={group.id} className="flex flex-col justify-between rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-3">
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h2 className="truncate text-base font-bold text-[#05224C]">{group.name}</h2>
-                      <p className="mt-0.5 text-xs text-slate-500">
+                      <h2 className="truncate text-[16px] font-bold text-gs-text">{group.name}</h2>
+                      <p className="mt-0.5 text-[12px] text-gs-muted">
                         {acceptedCount} {acceptedCount === 1 ? 'member' : 'members'}
                         {pendingInviteCount > 0 ? ` · ${pendingInviteCount} invited` : ''}
                         {' · '}Created {new Date(group.createdAt).toLocaleDateString()}
@@ -655,9 +700,19 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                     <OverflowMenu
                       label={`Options for ${group.name}`}
                       items={[
+                        ...(onOpenGroupChat
+                          ? [
+                              {
+                                id: 'open-live-chat',
+                                label: 'Open live chat',
+                                icon: <MessageSquare className="h-4 w-4" />,
+                                onClick: () => onOpenGroupChat(group.groupId, group.name),
+                              },
+                            ]
+                          : []),
                         {
                           id: 'open-discussion',
-                          label: 'Open discussion',
+                          label: 'Older group posts',
                           icon: <MessageSquare className="h-4 w-4" />,
                           onClick: () => setActiveGroupId(group.id),
                         },
@@ -694,11 +749,11 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                   </div>
 
                   {group.description && (
-                    <p className="mt-2.5 text-sm leading-relaxed text-slate-600">{group.description}</p>
+                    <p className="mt-2 text-[14px] leading-relaxed text-gs-text break-words">{group.description}</p>
                   )}
 
-                  <div className="mt-3.5 border-t border-slate-100 pt-3">
-                    <h3 className="mb-2 text-xs font-semibold text-slate-500">
+                  <div className="mt-3 border-t border-gs-border pt-3">
+                    <h3 className="mb-2 text-[12px] font-semibold text-gs-muted">
                       Members &amp; invitations
                     </h3>
                     <ul className="space-y-1.5">
@@ -709,14 +764,14 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                         return (
                           <li
                             key={person.userId}
-                            className="flex items-center justify-between gap-2 rounded-lg bg-slate-50/80 px-3 py-2"
+                            className="flex items-center justify-between gap-2 rounded-xl bg-gs-bg px-3 py-2"
                           >
                             <div className="min-w-0">
-                              <p className="truncate text-xs font-semibold text-slate-800">
+                              <p className="truncate text-[13px] font-semibold text-gs-text">
                                 {person.name}
                                 {person.isOrganizer ? ' · Organiser' : ''}
                               </p>
-                              <p className="mt-0.5 text-[11px] text-slate-500 truncate">
+                              <p className="mt-0.5 text-[12px] text-gs-muted truncate">
                                 {person.isOrganizer ? 'Group creator' : getRelationshipLabel(person.relationshipType)} ·{' '}
                                 {person.status === 'pending'
                                   ? `Pending · sent ${new Date(person.joinedAt).toLocaleDateString()}`
@@ -728,7 +783,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                             {canManageMember && (
                               <OverflowMenu
                                 label={`Actions for ${person.name}`}
-                                buttonClassName="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white hover:text-slate-700"
+                                buttonClassName="inline-flex min-h-10 min-w-10 items-center justify-center rounded-full text-gs-muted transition hover:bg-gs-surface hover:text-gs-text"
                                 items={[
                                   {
                                     id: 'member-action',
@@ -749,7 +804,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                         );
                       })}
                       {group.members.length === 0 && (
-                        <li className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-center text-xs text-slate-500">
+                        <li className="rounded-xl border border-dashed border-gs-border px-3 py-4 text-center text-[13px] text-gs-muted">
                           No members or invitations to show yet.
                         </li>
                       )}
@@ -757,13 +812,26 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-4 border-t border-slate-100 pt-3">
+                <div className="flex flex-wrap gap-2 border-t border-gs-border pt-3">
+                  {onOpenGroupChat && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenGroupChat(group.groupId, group.name)}
+                      className="flex-1 min-h-11 rounded-full bg-gs-green px-4 py-2 text-[13px] font-semibold text-white hover:opacity-95 transition"
+                    >
+                      Open live chat
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setActiveGroupId(group.id)}
-                    className="w-full min-h-10 rounded-xl bg-[#05224C] px-3 py-2 text-xs font-semibold text-white hover:bg-[#07306b] transition"
+                    className={`min-h-11 rounded-full px-4 py-2 text-[13px] font-semibold transition ${
+                      onOpenGroupChat
+                        ? 'flex-1 border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
+                        : 'w-full bg-gs-green text-white hover:opacity-95'
+                    }`}
                   >
-                    Open discussion
+                    {onOpenGroupChat ? 'Older posts' : 'Open discussion'}
                   </button>
                 </div>
               </article>
@@ -783,7 +851,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
         const inviteableCandidates = candidates.filter((person) => Boolean(person.userId));
         return (
           <div
-            className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-gs-text/50 p-4"
             onMouseDown={(event) => {
               if (event.target === event.currentTarget && invitingGroupId === null) {
                 setInviteModalGroupId(null);
@@ -794,14 +862,14 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
               role="dialog"
               aria-modal="true"
               aria-labelledby="invite-family-group-title"
-              className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6"
+              className="w-full max-w-md space-y-4 rounded-2xl border border-gs-border bg-gs-surface p-5 shadow-xl sm:p-6"
             >
               <header className="flex items-start justify-between gap-3">
                 <div>
-                  <h2 id="invite-family-group-title" className="text-lg font-bold text-[#05224C]">
+                  <h2 id="invite-family-group-title" className="text-[17px] font-bold text-gs-text">
                     Invite to {inviteModalGroup.name}
                   </h2>
-                  <p className="mt-1 text-xs text-slate-500">
+                  <p className="mt-1 text-[13px] text-gs-muted">
                     Choose a relative from your family tree to invite into this group.
                   </p>
                 </div>
@@ -810,7 +878,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                   aria-label="Close invite dialog"
                   disabled={invitingGroupId === inviteModalGroup.id}
                   onClick={() => setInviteModalGroupId(null)}
-                  className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field disabled:opacity-50"
                 >
                   <X className="h-5 w-5" aria-hidden="true" />
                 </button>
@@ -818,7 +886,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
 
               {candidates.length > 0 ? (
                 <div className="space-y-3">
-                  <label htmlFor={`invite-member-${inviteModalGroup.id}`} className="block text-xs font-semibold text-slate-700">
+                  <label htmlFor={`invite-member-${inviteModalGroup.id}`} className="block text-[13px] font-semibold text-gs-text">
                     Relative
                     <select
                       id={`invite-member-${inviteModalGroup.id}`}
@@ -829,7 +897,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                           [inviteModalGroup.id]: event.target.value,
                         }))
                       }
-                      className="mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                      className="mt-1.5 min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                     >
                       <option value="">Select a relative</option>
                       {candidates.map((person) => (
@@ -840,15 +908,15 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                       ))}
                     </select>
                   </label>
-                  <p className="text-xs leading-relaxed text-slate-500">
-                    Relatives marked “needs a GeoSmart account” are in your tree, but can’t sign in to the group yet. Account holders can view and post after accepting.
+                  <p className="text-[12px] leading-relaxed text-gs-muted">
+                    Relatives marked “needs a GeoSmart account” are in your tree, but can’t sign in to the group yet. Account holders can view and chat after accepting.
                   </p>
-                  <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                  <div className="flex flex-wrap justify-end gap-2 border-t border-gs-border pt-3">
                     <button
                       type="button"
                       disabled={invitingGroupId === inviteModalGroup.id}
                       onClick={() => setInviteModalGroupId(null)}
-                      className="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                      className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[14px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
                     >
                       Cancel
                     </button>
@@ -864,7 +932,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                       onClick={() =>
                         void inviteFamilyMember(inviteModalGroup, Number(inviteSelections[inviteModalGroup.id]))
                       }
-                      className="rounded-lg bg-[#05224C] px-4 py-2 text-sm font-semibold text-white hover:bg-[#07306b] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="min-h-11 rounded-full bg-gs-green px-5 py-2 text-[14px] font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {invitingGroupId === inviteModalGroup.id ? 'Sending…' : 'Send invitation'}
                     </button>
@@ -872,14 +940,14 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <p className="rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
+                  <p className="rounded-xl bg-gs-bg p-3 text-[13px] leading-relaxed text-gs-muted">
                     Everyone in your family tree is already a group member or has an invitation pending.
                   </p>
                   <div className="flex justify-end">
                     <button
                       type="button"
                       onClick={() => setInviteModalGroupId(null)}
-                      className="rounded-lg bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+                      className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[13px] font-semibold text-gs-text hover:bg-gs-field"
                     >
                       Close
                     </button>
@@ -893,7 +961,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
 
       {editingGroupId !== null && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-gs-text/50 p-4"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !savingEdit) setEditingGroupId(null);
           }}
@@ -906,31 +974,31 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="rename-family-group-title"
-            className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6"
+            className="w-full max-w-md space-y-4 rounded-2xl border border-gs-border bg-gs-surface p-5 shadow-xl sm:p-6"
           >
             <header className="flex items-start justify-between gap-3">
               <div>
-                <h2 id="rename-family-group-title" className="text-lg font-bold text-[#05224C]">
+                <h2 id="rename-family-group-title" className="text-[17px] font-bold text-gs-text">
                   Edit family group
                 </h2>
-                <p className="mt-1 text-xs text-slate-500">Update the group name or description.</p>
+                <p className="mt-1 text-[13px] text-gs-muted">Update the group name or description.</p>
               </div>
               <button
                 type="button"
                 aria-label="Close edit group dialog"
                 disabled={savingEdit}
                 onClick={() => setEditingGroupId(null)}
-                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field disabled:opacity-50"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </header>
             {loadError && (
-              <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+              <p role="alert" className="rounded-xl border border-gs-error-fg/20 bg-gs-error-bg p-3 text-[13px] text-gs-error-fg">
                 {loadError}
               </p>
             )}
-            <label className="block text-xs font-semibold text-slate-700">
+            <label className="block text-[13px] font-semibold text-gs-text">
               Group name
               <input
                 required
@@ -938,32 +1006,32 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                 maxLength={100}
                 value={editName}
                 onChange={(event) => setEditName(event.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                className="mt-1.5 min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
               />
             </label>
-            <label className="block text-xs font-semibold text-slate-700">
+            <label className="block text-[13px] font-semibold text-gs-text">
               Description (optional)
               <textarea
                 rows={3}
                 maxLength={1000}
                 value={editDescription}
                 onChange={(event) => setEditDescription(event.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                className="mt-1.5 w-full rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
               />
             </label>
-            <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+            <div className="flex flex-wrap justify-end gap-2 border-t border-gs-border pt-3">
               <button
                 type="button"
                 disabled={savingEdit}
                 onClick={() => setEditingGroupId(null)}
-                className="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[14px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEdit || !editName.trim()}
-                className="rounded-lg bg-[#05224C] px-4 py-2 text-sm font-semibold text-white hover:bg-[#07306b] disabled:opacity-50"
+                className="min-h-11 rounded-full bg-gs-green px-5 py-2 text-[14px] font-semibold text-white hover:opacity-95 disabled:opacity-50"
               >
                 {savingEdit ? 'Saving…' : 'Save changes'}
               </button>
@@ -974,7 +1042,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
 
       {activeGroup && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-2 backdrop-blur-sm sm:p-5"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-gs-text/50 p-2 sm:p-5"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) setActiveGroupId(null);
           }}
@@ -983,30 +1051,30 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="family-group-discussion-title"
-            className="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:max-h-[90dvh]"
+            className="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-gs-border bg-gs-surface shadow-xl sm:max-h-[90dvh]"
           >
-            <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 p-4 sm:p-6">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wide text-sky-700">Group discussion</p>
-                <h2 id="family-group-discussion-title" className="mt-1 text-xl font-bold text-[#05224C]">
+            <header className="flex shrink-0 items-start justify-between gap-3 border-b border-gs-border p-4 sm:p-6">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-gs-green">Group posts</p>
+                <h2 id="family-group-discussion-title" className="mt-0.5 text-[19px] font-bold text-gs-text truncate">
                   {activeGroup.name}
                 </h2>
                 {activeGroup.description && (
-                  <p className="mt-1 text-sm text-slate-600">{activeGroup.description}</p>
+                  <p className="mt-1 text-[13px] text-gs-muted">{activeGroup.description}</p>
                 )}
               </div>
               <button
                 type="button"
                 aria-label="Close group discussion"
                 onClick={() => setActiveGroupId(null)}
-                className="shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field hover:text-gs-text"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </header>
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
-              <form onSubmit={submitPost} className="space-y-2 rounded-xl bg-slate-50 p-3">
-                <label htmlFor="family-group-post" className="text-xs font-semibold text-slate-700">
+              <form onSubmit={submitPost} className="space-y-2.5 rounded-xl border border-gs-border bg-gs-bg p-3.5">
+                <label htmlFor="family-group-post" className="text-[13px] font-semibold text-gs-text">
                   Start a conversation
                 </label>
                 <textarea
@@ -1017,46 +1085,46 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                   value={postBody}
                   onChange={(event) => setPostBody(event.target.value)}
                   placeholder="Share an update, memory, or question with this group…"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                  className="w-full rounded-xl border border-gs-border bg-gs-surface px-3 py-2.5 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                 />
                 <div className="flex justify-end">
                   <button
                     type="submit"
                     disabled={saving || !postBody.trim()}
-                    className="rounded-lg bg-[#05224C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#07306b] disabled:opacity-50"
+                    className="min-h-11 rounded-full bg-gs-green px-5 py-2 text-[13px] font-semibold text-white hover:opacity-95 disabled:opacity-50"
                   >
                     {saving ? 'Posting…' : 'Post to group'}
                   </button>
                 </div>
               </form>
               {postsLoading ? (
-                <p className="py-6 text-center text-sm text-slate-500">Loading discussion…</p>
+                <p className="py-6 text-center text-[14px] text-gs-muted">Loading discussion…</p>
               ) : posts.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500">
+                <p className="rounded-xl border border-dashed border-gs-border px-4 py-8 text-center text-[14px] text-gs-muted">
                   No posts yet. Start the first conversation.
                 </p>
               ) : (
                 <div className="space-y-3">
                   {posts.map((post) => (
-                    <article key={post.id} className="rounded-xl border border-slate-200 p-4">
+                    <article key={post.id} className="rounded-xl border border-gs-border bg-gs-surface p-4">
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <h3 className="text-sm font-semibold text-slate-900">{post.authorName}</h3>
-                        <time className="text-[11px] text-slate-500" dateTime={post.createdAt}>
+                        <h3 className="text-[14px] font-semibold text-gs-text">{post.authorName}</h3>
+                        <time className="text-[12px] text-gs-muted" dateTime={post.createdAt}>
                           {new Date(post.createdAt).toLocaleString()}
                         </time>
                       </div>
-                      <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-700">
+                      <p className="mt-2 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-gs-text">
                         {post.body}
                       </p>
                       {post.comments.length > 0 && (
-                        <ol className="mt-3 space-y-2 border-l-2 border-slate-100 pl-3">
+                        <ol className="mt-3 space-y-2 border-l-2 border-gs-border pl-3">
                           {post.comments.map((comment) => (
-                            <li key={comment.id} className="text-xs">
-                              <span className="font-semibold text-slate-800">{comment.authorName}</span>
-                              <time className="ml-2 text-[10px] text-slate-400" dateTime={comment.createdAt}>
+                            <li key={comment.id} className="text-[13px]">
+                              <span className="font-semibold text-gs-text">{comment.authorName}</span>
+                              <time className="ml-2 text-[11px] text-gs-muted" dateTime={comment.createdAt}>
                                 {new Date(comment.createdAt).toLocaleString()}
                               </time>
-                              <p className="mt-0.5 whitespace-pre-wrap break-words text-slate-600">
+                              <p className="mt-0.5 whitespace-pre-wrap break-words text-gs-muted">
                                 {comment.body}
                               </p>
                             </li>
@@ -1078,12 +1146,12 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                             setCommentDrafts((current) => ({ ...current, [post.id]: event.target.value }))
                           }
                           placeholder="Write a reply…"
-                          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                          className="min-h-11 min-w-0 flex-1 rounded-full border border-gs-border bg-gs-bg px-3.5 py-2 text-[13px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                         />
                         <button
                           type="submit"
                           disabled={replyingTo === post.id || !commentDrafts[post.id]?.trim()}
-                          className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-[#05224C] hover:bg-slate-50 disabled:opacity-50"
+                          className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[13px] font-semibold text-gs-green hover:bg-gs-green-tint disabled:opacity-50"
                         >
                           {replyingTo === post.id ? 'Replying…' : 'Reply'}
                         </button>
@@ -1099,7 +1167,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
 
       {deleteGroupTarget && (
         <div
-          className="fixed inset-0 z-[85] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[85] flex items-center justify-center bg-gs-text/50 p-4"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && deletingId === null) setDeleteGroupTarget(null);
           }}
@@ -1108,25 +1176,25 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-group-confirm-title"
-            className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+            className="w-full max-w-sm space-y-4 rounded-2xl border border-gs-border bg-gs-surface p-6 shadow-xl"
           >
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-100 text-red-600">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-gs-error-bg text-gs-error-fg">
               <Trash2 className="h-6 w-6" aria-hidden="true" />
             </div>
             <div className="space-y-1.5 text-center">
-              <h2 id="delete-group-confirm-title" className="text-base font-bold text-slate-900">
+              <h2 id="delete-group-confirm-title" className="text-[16px] font-bold text-gs-text">
                 Delete “{deleteGroupTarget.name}”?
               </h2>
-              <p className="text-xs leading-relaxed text-slate-600">
+              <p className="text-[13px] leading-relaxed text-gs-muted">
                 This removes the group and its discussion only; family connections remain in your tree.
               </p>
             </div>
-            <div className="flex gap-2 pt-2">
+            <div className="flex flex-wrap gap-2 pt-2">
               <button
                 type="button"
                 disabled={deletingId !== null}
                 onClick={() => setDeleteGroupTarget(null)}
-                className="flex-1 rounded-xl bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+                className="flex-1 min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[13px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -1134,7 +1202,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                 type="button"
                 disabled={deletingId !== null}
                 onClick={() => void confirmDeleteGroup()}
-                className="flex-1 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                className="flex-1 min-h-11 rounded-full bg-gs-error-fg px-4 py-2 text-[13px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
               >
                 {deletingId !== null ? 'Deleting…' : 'Delete group'}
               </button>
@@ -1145,7 +1213,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
 
       {removeMemberTarget && (
         <div
-          className="fixed inset-0 z-[85] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[85] flex items-center justify-center bg-gs-text/50 p-4"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && changingMemberUserId === null) {
               setRemoveMemberTarget(null);
@@ -1156,17 +1224,17 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="remove-member-confirm-title"
-            className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+            className="w-full max-w-sm space-y-4 rounded-2xl border border-gs-border bg-gs-surface p-6 shadow-xl"
           >
             <div className="space-y-1.5 text-center">
-              <h2 id="remove-member-confirm-title" className="text-base font-bold text-slate-900">
+              <h2 id="remove-member-confirm-title" className="text-[16px] font-bold text-gs-text">
                 {removeMemberTarget.group.isOwner
                   ? removeMemberTarget.member.status === 'pending'
                     ? 'Cancel invitation?'
                     : 'Remove member?'
                   : 'Leave group?'}
               </h2>
-              <p className="text-xs leading-relaxed text-slate-600">
+              <p className="text-[13px] leading-relaxed text-gs-muted">
                 {removeMemberTarget.group.isOwner
                   ? removeMemberTarget.member.status === 'pending'
                     ? `Cancel the invitation to ${removeMemberTarget.member.name}?`
@@ -1174,12 +1242,12 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                   : `Leave “${removeMemberTarget.group.name}”? You will lose access to its posts and replies.`}
               </p>
             </div>
-            <div className="flex gap-2 pt-2">
+            <div className="flex flex-wrap gap-2 pt-2">
               <button
                 type="button"
                 disabled={changingMemberUserId !== null}
                 onClick={() => setRemoveMemberTarget(null)}
-                className="flex-1 rounded-xl bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+                className="flex-1 min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[13px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -1187,7 +1255,7 @@ export const FamilyGroupsView: React.FC<FamilyGroupsViewProps> = ({
                 type="button"
                 disabled={changingMemberUserId !== null}
                 onClick={() => void confirmRemoveMember()}
-                className="flex-1 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                className="flex-1 min-h-11 rounded-full bg-gs-error-fg px-4 py-2 text-[13px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
               >
                 {changingMemberUserId !== null
                   ? 'Updating…'

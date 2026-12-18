@@ -29,12 +29,12 @@ export const UI_LANGUAGES: UiLanguageOption[] = [
 export const en = {
   // App & Brand
   'app.name': 'GeoSmart',
-  'app.tagline': 'Relationship Foundation',
-  'app.taglineFull': 'Individual Relationship Foundation',
-  'app.connecting': 'Connecting to GeoSmart...',
-  'app.loadingView': 'Loading screen...',
-  'app.storageLabel': 'Cloud Firestore',
-  'app.identityEngine': 'Verified Identity Engine',
+  'app.tagline': 'Family & Heritage Record',
+  'app.taglineFull': 'Your private family and heritage record',
+  'app.connecting': 'Opening GeoSmart...',
+  'app.loadingView': 'Loading...',
+  'app.storageLabel': 'Private by default',
+  'app.identityEngine': 'You control what you share',
 
   // Common actions & states
   'common.save': 'Save',

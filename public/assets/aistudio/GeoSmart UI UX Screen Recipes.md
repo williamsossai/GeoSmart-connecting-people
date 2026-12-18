@@ -1,6 +1,6 @@
 # GeoSmart UI/UX Screen Recipes
 
-Addendum to the GeoSmart UI/UX Design Principles. Draft, updated 13 December 2026.
+Addendum to the GeoSmart UI/UX Design Principles. Draft, updated 14 December 2026.
 
 ## 1. Purpose of this addendum
 
@@ -135,19 +135,35 @@ If a scoped search finds nothing, show a link: "Search everywhere", which opens 
 **Contains, in order:**
 
 1. Header with search ("Search communities").
-2. **Your communities:** a list in the style of a chat list. Each row has the community's name, place and latest activity.
+2. **Your communities:** a list in the style of a chat list. Each row has the community's name, place, latest activity and an unread count.
 3. **Activity:** a combined feed from the user's communities.
-4. A link, "Find more communities", which opens Discover.
+4. A link, "Find more communities", which opens Discover with the search bar focused. Discover has no Communities chip. Its search also returns communities, and every Place page has its community card.
 
 **Inside a community page:**
 
 - Header with name, place and a Join or Joined button.
-- Tabs: **About, Updates, People, Resources, Leadership and decisions.**
+- Tabs: **Updates, People, Resources, About.** Leadership and decisions is a section inside About, so all four tabs fit on a phone screen. Updates is the default for members and About is the default for visitors. The Updates tab opens with a compose bar, a "Community chat" row that opens the group chat in Messages, a pinned announcement if there is one, and the community's posts.
 - Administrators see a "Manage community" button. Ordinary users never see it.
+
+**People tab:** a search bar, a "Show" filter, and a list of members. Each row has a photo, name, a role label for leaders (such as Chairperson or Secretary) and a status: a Connect button, "Connected", or a "Family" label for relatives. Only members who chose to be visible are listed. Join requests and member management are in "Manage community", not in this tab.
+
+**Resources tab:** a filter (All, Documents, Contacts, Opportunities) and a list of cards. Each card shows its type, who posted it or its trust label, a title, a short description and one action: Open for a document, "I'm interested" for an opportunity from the community's place, or Message for a verified community contact. Enquiries about opportunities go to those verified contacts. Administrators add resources from "Manage community".
+
+**Manage community (administrators only):** a "Waiting for you" card lists items needing a decision, each with a count: join requests and resources waiting for approval. Below it are five rows: **Members and requests** (approve, decline, verify and remove), **Community information** (name, photo, about and place), **Updates** (announcements and posts), **Resources** (documents, contacts and opportunities) and **Leadership and decisions** (leaders and polls). Community insights are not a row. They appear only when the community is large enough to keep people anonymous, and a note says so until then.
+
+**Join requests:** a Requests and Members switch, and one card per request with the person's photo, name and where they say they are from. Each card has an "Also verify as from \<place>" tick box, an Approve button and a Decline button. Verified members receive the Community verified label. Declined people are not told. Every management action is enforced by the backend rules, not just by hiding the button.
+
+**Management detail screens (administrators only):**
+
+- **Members:** the Members side of the Requests and Members switch. A search bar and a list where each person shows their role label and a "Community verified" label where it applies, with a more menu (verify, set a role, remove). An "Invite people" button is the main action. A note says removing someone takes them out of the community and does not delete their account.
+- **Community information:** a form with the community photo, name, about text and the linked place (read-only), a Joining choice ("People can ask to join" or "By invitation only"), and a Save button.
+- **Updates:** a switch between Announcements and Posts. "New announcement" is the main action. Each announcement has Pin or Unpin, Edit and Remove. The Posts side lists members' posts for removal.
+- **Resources:** the same filter as the Resources tab, an "Add resource" button, and cards with a status label (Published, or Waiting for approval). A card waiting for approval has Approve and Send back buttons. Published cards have Edit and Remove.
+- **Leadership and decisions:** a Leaders card (role, Edit, "+ Add leader") and a Polls card (open poll, See results, Close poll), with "New poll" as the main action. A new leader shows "Waiting for approval" and appears on the community page only after approval.
 
 **Must not appear:** the full list of every community on the platform (that belongs in Discover), or administrative tools for ordinary users.
 
-**Empty state:** "You haven't joined a community yet. Explore communities near your place of origin."
+**Empty state:** "You haven't joined a community yet. Explore communities near your place of origin." The screen shows a simple icon, that sentence and a "Find a community" button that opens Discover. If the user has no place of origin set, the button reads "Add your place of origin" instead.
 
 ## 7. Discover
 
@@ -170,6 +186,8 @@ If a scoped search finds nothing, show a link: "Search everywhere", which opens 
 Each row shows full cards side by side and has a "See all" link. Nothing runs off the edge of the screen. A new user sees at most three or four rows. More appear as there is more content for that user.
 
 **Card rules:** every card opens one place, community or person page. No card opens a settings screen.
+
+**Finding communities:** there is no Communities chip, because a community belongs to a place. Communities are found through Place pages (each has one community card) and through search, which also returns communities. "Find a community" and "Find more communities" open Discover with the search bar focused.
 
 **Opportunity cards show:** the place, the resource or opportunity in plain words, one line on the potential, a trust label, and a simple action such as "Learn more" or "I'm interested".
 
@@ -206,9 +224,9 @@ Each row shows full cards side by side and has a "See all" link. Nothing runs of
 
 **New pages** may show only the header, quick facts, About, and a "Help describe this place" card.
 
-**Facts and sources:** each fact is stored with its source, licence, date retrieved, confidence and who verified it. Each fact displays one trust label: *Official record, Open data, Estimated* or *Community verified*. Community members may suggest corrections; an administrator approves them.
+**Facts and sources:** each fact is stored with its source, licence, date retrieved, confidence and who verified it. Each fact displays one trust label: *Official record, Open data, Estimated* or *Community verified*. Community members may suggest corrections; the place's approver approves them.
 
-**Consent:** community administrators approve what is published about land, resources and leaders before it becomes public.
+**Consent:** the place's approver approves what is published about land, resources and leaders before it becomes public.
 
 **Backend note:** place facts would be a new collection. Under section 8 of the Design Principles, this needs approval and its own security rules before it is built. It must not alter existing collections.
 
@@ -224,9 +242,10 @@ Each row shows full cards side by side and has a "See all" link. Nothing runs of
 2. About me (biography).
 3. Place of origin and where I live.
 4. Family connections.
-5. Communities.
-6. Interests and traits. Traits are chosen by the person and never guessed by the app. Each person decides who can see them.
-7. Life highlights, including optional work and school. These are used only to suggest people you may know, and only if the person allows it.
+5. Connections (the people the user has connected with).
+6. Communities.
+7. Interests and traits. Traits are chosen by the person and never guessed by the app. Each person decides who can see them.
+8. Life highlights, including optional work and school. These are used only to suggest people you may know, and only if the person allows it.
 
 **Rules:**
 
@@ -253,7 +272,7 @@ How connecting works:
 
 **Connection profile:** opening a connection shows their photo and name, a "Connected" status, the private label you gave them (only you can see it), and a Message button as the main action. An "In common with you" card shows shared places, communities, mutual connections and shared traits. Below it are only the sections the person chose to show to connections. Sections they did not share are not shown at all, not even as locked rows. The more menu has Change label and Remove connection. For someone you are not yet connected to, the main button reads Connect, and after you ask it reads Requested.
 
-**Visibility:** each profile section can be shown to Everyone, Family and connections, Family, or Only me, each wider than the one after it. "Connections" alone is not an option, because relatives are not connections and would be locked out. A "Who sees what" screen in Settings lists every section with its audience, and tapping one opens a "Who can see this?" screen with the four choices, a link to preview the profile as others see it, and a Save button. The overview also has a switch, "Suggest me to people who may know me".
+**Visibility:** each profile section can be shown to Everyone, Family and connections, Family, or Only me, each wider than the one after it. "Connections" alone is not an option, because relatives are not connections and would be locked out. A "Who sees what" screen in Settings lists every section with its audience, and tapping one opens a "Who can see this?" screen with the four choices, a link to preview the profile as others see it, and a Save button. New sections start as Family only, and the Connections section starts as Only me. The overview also has a switch, "Suggest me to people who may know me".
 
 ## 10. Messages and notifications
 
@@ -265,7 +284,7 @@ How connecting works:
 
 **Building a group:** from the New message picker, "New group" opens a screen where the user ticks several people from their connections and family. The people ticked appear as chips at the top, and tapping a chip removes that person. A "Next" button shows how many people are selected. The next step names the group: an optional group photo, a required group name, and the list of members with a remove button on each. The person who creates the group is its admin and can add or remove people later. A "Create group" button finishes. Adding and removing members after creation is not yet designed.
 
-**Notifications (header icon):** a single list, newest first. Each item opens the screen it refers to. Examples: connection requests, family suggestions to review, community announcements.
+**Notifications (header icon):** a single list, newest first. Each item opens the screen it refers to. Examples: connection requests, family suggestions to review, community announcements and, for administrators, join requests and items waiting for approval.
 
 ## 11. States and feedback
 
@@ -285,6 +304,7 @@ How connecting works:
 - Traits are chosen by each person and shown only to the audience they choose. Place-level trait summaries are anonymous and appear only for groups large enough that no one can be picked out.
 - People suggestions use shared places, communities and mutual connections. Phone contacts are not uploaded, and users can switch off being suggested.
 - The "How do you know them?" label is visible only to the person who sets it.
+- Who can see each profile section, who can read a conversation, and every management action are enforced by the backend rules, not only by hiding things in the screens.
 
 ## 13. Instructions for Google AI Studio
 
@@ -293,11 +313,11 @@ Build one step at a time, in this order:
 1. The navigation shell: bottom bar, header, avatar menu, search behaviour.
 2. Home.
 3. Family.
-4. Community.
+4. Community, including its management tools.
 5. Discover.
 6. The Place page.
-7. Profile.
-8. Messages and notifications.
+7. Profile and privacy.
+8. Connections, then Messaging, then Settings and notifications, then a final review. The prompt for each step is in the document "GeoSmart Build Prompts for Google AI Studio".
 
 For each step:
 
@@ -345,7 +365,7 @@ Rules for using them:
 - **Opportunities are for everyone.** Community members, diaspora members, and outside investors and partners all use the same cards. Each card carries a tag for the type of ask (Needs support, Open to investment, Skills wanted, Partnership). "I'm interested" asks whether the person is a community member, a diaspora member, or an investor or partner, and sends the enquiry to the place's verified community contacts.
 - **Pilot places are in Enugu.** The first three Place pages are Orba, Eha Ndiagu and Obollo Afor, built by hand. The data pipeline is automated afterwards, using what the hand-built pages teach.
 - **Community administrator tools appear in two places.** A "Manage community" button sits inside each community, and a "Communities I manage" entry sits in the profile menu, for administrators only. Task notifications (join requests, suggested edits, opportunities awaiting approval) open the relevant management screen.
-- **Interim approver.** samsonossai4life@gmail.com approves what is published on the Orba, Eha Indiagu and Obollo Afor pages until community approvers are named. This can be changed later.
+- **Interim approver.** samsonossai4life@gmail.com approves what is published on the Orba, Eha Ndiagu and Obollo Afor pages until community approvers are named. This can be changed later.
 - **The Community tab stays,** for the groups the user has joined. The Place page holds one card that links to the community instead of repeating it.
 - **Common traits live in four places:** the Profile (where traits are chosen), the Family tab's Traits view, a relative's profile ("In common with you"), and an optional anonymous summary on the Place page.
 - **People suggestions** include friends, colleagues and neighbours who are not relatives, each with the reason shown, plus an invitation for people who are not on GeoSmart yet.
@@ -357,3 +377,4 @@ Rules for using them:
 - Which community approver replaces the interim approver for each place, and which spellings and alternate names each place is known by.
 - Data sources for the first Place pages. Proposed: GeoNames, WorldPop, geoBoundaries (licence checked per country) and OpenStreetMap (kept in its own table, with attribution). Not to be used: GADM and other non-commercial datasets. Licences to be confirmed with a lawyer before launch.
 - Whether to add optional work and school fields to the profile. They are needed for "Same workplace" suggestions.
+- Not yet designed: adding and removing members after a group is created, the Posts side of the Updates management screen, and the forms for a new announcement, a new poll and a new resource.

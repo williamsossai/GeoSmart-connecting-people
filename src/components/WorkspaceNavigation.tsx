@@ -1,80 +1,25 @@
-import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight, Compass, Home, MapPin, UserRound, Users } from 'lucide-react';
-import { useInvitationNotifications } from './InvitationNotificationsContext.tsx';
-import { useTranslation } from '../i18n/LanguageContext.tsx';
-import type { TranslationKey } from '../i18n/translations.ts';
+import React from 'react';
+import { Compass, GitFork, Home, Users } from 'lucide-react';
 import {
-  FamilySubView,
   getWorkspacePath,
+  primaryTabSections,
+  PrimaryTabSection,
   WorkspaceRoute,
   WorkspaceSection,
-  workspaceSections,
 } from '../lib/workspace-routes.ts';
 
 interface WorkspaceNavigationProps {
   route: WorkspaceRoute;
-  onNavigate: (section: WorkspaceSection, familyView?: FamilySubView) => void;
+  onNavigate: (section: WorkspaceSection) => void;
+  variant: 'sidebar' | 'bottomBar';
+  hidden?: boolean;
 }
 
-const icons = {
+const TAB_ICONS: Record<PrimaryTabSection, React.ComponentType<{ className?: string; strokeWidth?: number }>> = {
   overview: Home,
-  profile: UserRound,
-  family: Users,
-  community: Compass,
-  place: MapPin,
-};
-
-const sectionLabelKeys: Record<WorkspaceSection, TranslationKey> = {
-  overview: 'section.overview',
-  profile: 'section.profile',
-  family: 'section.family',
-  community: 'section.community',
-  place: 'section.place',
-};
-
-interface SectionTabItem {
-  id: FamilySubView;
-  matchViews?: FamilySubView[];
-  labelKey: TranslationKey;
-  shortLabelKey: TranslationKey;
-  hintKey: TranslationKey;
-}
-
-const sectionTabs: Record<WorkspaceSection, SectionTabItem[]> = {
-  overview: [{ id: 'overview', labelKey: 'subnav.summary', shortLabelKey: 'subnav.summary', hintKey: 'subnav.summaryHint' }],
-  profile: [{ id: 'overview', labelKey: 'subnav.profileDetails', shortLabelKey: 'section.profile', hintKey: 'subnav.profileDetailsHint' }],
-  family: [
-    {
-      id: 'overview',
-      matchViews: ['overview', 'tree', 'invitations'],
-      labelKey: 'subnav.familyPeople',
-      shortLabelKey: 'subnav.familyPeopleShort',
-      hintKey: 'subnav.familyPeopleHint',
-    },
-    {
-      id: 'wall',
-      matchViews: ['wall'],
-      labelKey: 'subnav.familyWall',
-      shortLabelKey: 'subnav.familyWallShort',
-      hintKey: 'subnav.familyWallHint',
-    },
-    {
-      id: 'stories',
-      matchViews: ['stories'],
-      labelKey: 'subnav.stories',
-      shortLabelKey: 'subnav.storiesShort',
-      hintKey: 'subnav.storiesHint',
-    },
-    {
-      id: 'groups',
-      matchViews: ['groups', 'events'],
-      labelKey: 'subnav.familyGather',
-      shortLabelKey: 'subnav.familyGatherShort',
-      hintKey: 'subnav.familyGatherHint',
-    },
-  ],
-  community: [{ id: 'overview', labelKey: 'subnav.communities', shortLabelKey: 'subnav.communities', hintKey: 'subnav.communitiesHint' }],
-  place: [{ id: 'overview', labelKey: 'subnav.places', shortLabelKey: 'subnav.places', hintKey: 'subnav.placesHint' }],
+  family: GitFork,
+  community: Users,
+  discover: Compass,
 };
 
 const followLink = (
@@ -86,205 +31,70 @@ const followLink = (
   onNavigate();
 };
 
-export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({ route, onNavigate }) => {
-  const { t } = useTranslation();
-  const [isSecondaryOpen, setIsSecondaryOpen] = useState(false);
-  const { groupsPendingCount, hasUnreadActivity, alertsEnabled } = useInvitationNotifications();
-  const showInvitationActivity = alertsEnabled && hasUnreadActivity;
-  const tabs = sectionTabs[route.section];
-  const activeSectionLabel = t(sectionLabelKeys[route.section]);
-  const activeFamilyView = route.section === 'family' ? route.familyView : 'overview';
-  const isTabSelected = (tab: SectionTabItem) =>
-    tab.matchViews ? tab.matchViews.includes(activeFamilyView) : activeFamilyView === tab.id;
+export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({
+  route,
+  onNavigate,
+  variant,
+  hidden = false,
+}) => {
+  if (hidden) return null;
 
-  const navigateFromPrimary = (section: WorkspaceSection) => {
-    const sameSection = section === route.section;
-    onNavigate(section);
-    setIsSecondaryOpen((isOpen) => (sameSection ? !isOpen : true));
-  };
-
-  const renderDesktopPrimaryLinks = () => (
-    <nav aria-label={t('nav.primaryMenu')} className="space-y-1">
-      {workspaceSections.map((section) => {
-        const Icon = icons[section.id];
-        const selected = route.section === section.id;
-        const href = getWorkspacePath(section.id);
-        return (
-          <a
-            key={section.id}
-            href={href}
-            aria-current={selected ? 'page' : undefined}
-            aria-expanded={selected ? isSecondaryOpen : undefined}
-            aria-controls={selected && isSecondaryOpen ? 'secondary-menu-desktop' : undefined}
-            onClick={(event) => followLink(event, () => navigateFromPrimary(section.id))}
-            className={`flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${
-              selected ? 'bg-[#05224C] text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="relative inline-flex items-center gap-1.5">
-              {t(sectionLabelKeys[section.id])}
-              {section.id === 'family' && showInvitationActivity && (
-                <>
-                  <span aria-hidden="true" className="h-2 w-2 rounded-full bg-amber-300 ring-2 ring-current/20" />
-                  <span className="sr-only">{t('nav.newInviteActivity')}</span>
-                </>
-              )}
-            </span>
-          </a>
-        );
-      })}
-    </nav>
-  );
-
-  const renderDesktopSecondaryLinks = () => (
-    <nav
-      id="secondary-menu-desktop"
-      aria-label={`${activeSectionLabel} menu`}
-      className="space-y-1"
-    >
-      {tabs.map((tab) => {
-        const selected = isTabSelected(tab);
-        const href = getWorkspacePath(route.section, tab.id);
-        return (
-          <a
-            key={tab.id}
-            href={href}
-            aria-current={selected ? 'page' : undefined}
-            onClick={(event) => followLink(event, () => onNavigate(route.section, tab.id))}
-            className={`block rounded-xl px-3 py-3 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C] ${
-              selected ? 'bg-sky-50 text-[#05224C] ring-1 ring-sky-200' : 'text-slate-700 hover:bg-white'
-            }`}
-          >
-            <span className="flex items-center justify-between gap-2">
-              <span className="block text-sm font-semibold">{t(tab.labelKey)}</span>
-              {tab.id === 'groups' && groupsPendingCount > 0 && (
-                <span aria-label={`${groupsPendingCount} pending group invitations`} className="min-w-5 rounded-full bg-amber-100 px-1.5 py-0.5 text-center text-[10px] font-bold leading-4 text-amber-900 tabular-nums">
-                  {groupsPendingCount > 99 ? '99+' : groupsPendingCount}
-                </span>
-              )}
-            </span>
-            <span className="mt-1 block text-xs text-slate-500">{t(tab.hintKey)}</span>
-          </a>
-        );
-      })}
-    </nav>
-  );
-
-  return (
-    <>
-      {/* Mobile contextual sub-navigation (fits cleanly in 4 equal columns without scrolling) */}
-      {tabs.length > 1 && (
-        <div className="border-b border-slate-200 bg-white lg:hidden">
-          <nav
-            id="secondary-menu-compact"
-            aria-label={`${activeSectionLabel} menu`}
-            className="flex items-stretch justify-around px-2"
-          >
-            {tabs.map((tab) => {
-              const selected = isTabSelected(tab);
-              const href = getWorkspacePath(route.section, tab.id);
-              const badgeCount = tab.id === 'groups' ? groupsPendingCount : 0;
-              return (
-                <a
-                  key={tab.id}
-                  href={href}
-                  aria-current={selected ? 'page' : undefined}
-                  onClick={(event) => followLink(event, () => onNavigate(route.section, tab.id))}
-                  className={`relative inline-flex min-h-11 items-center justify-center gap-1 whitespace-nowrap border-b-2 px-2 text-xs transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C] ${
-                    selected
-                      ? 'border-[#05224C] font-semibold text-[#05224C]'
-                      : 'border-transparent font-medium text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <span className="truncate">{t(tab.shortLabelKey)}</span>
-                  {badgeCount > 0 && (
-                    <span className="text-[11px] font-semibold text-sky-700 tabular-nums">
-                      {badgeCount > 99 ? '99+' : badgeCount}
-                    </span>
-                  )}
-                </a>
-              );
-            })}
-          </nav>
-        </div>
-      )}
-
-      {/* Mobile thumb-first bottom navigation bar */}
-      <nav
-        aria-label={t('nav.primaryMenu')}
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] lg:hidden"
-      >
-        <div className="mx-auto flex h-15 max-w-lg items-stretch justify-around px-1">
-          {workspaceSections.map((section) => {
-            const Icon = icons[section.id];
-            const selected = route.section === section.id;
-            const href = getWorkspacePath(section.id);
+  if (variant === 'sidebar') {
+    return (
+      <aside className="hidden md:flex w-56 shrink-0 flex-col border-r border-gs-border bg-gs-surface px-3 py-4">
+        <nav aria-label="Main" className="flex flex-col gap-1">
+          {primaryTabSections.map((tab) => {
+            const Icon = TAB_ICONS[tab.id];
+            const selected = route.section === tab.id;
+            const href = getWorkspacePath(tab.id);
             return (
               <a
-                key={section.id}
+                key={tab.id}
                 href={href}
                 aria-current={selected ? 'page' : undefined}
-                onClick={(event) => followLink(event, () => onNavigate(section.id))}
-                className={`relative flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 px-1 text-[11px] transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C] ${
-                  selected ? 'font-semibold text-[#05224C]' : 'font-medium text-slate-500 hover:text-slate-800'
+                onClick={(event) => followLink(event, () => onNavigate(tab.id))}
+                className={`flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green ${
+                  selected
+                    ? 'bg-gs-green-tint font-bold text-gs-green'
+                    : 'font-medium text-gs-muted hover:bg-gs-bg hover:text-gs-text'
                 }`}
               >
-                {selected && (
-                  <span aria-hidden="true" className="absolute top-0 h-0.5 w-7 rounded-full bg-[#05224C]" />
-                )}
-                <span className="relative">
-                  <Icon className="h-5 w-5" strokeWidth={selected ? 2.2 : 1.8} aria-hidden="true" />
-                  {section.id === 'family' && showInvitationActivity && (
-                    <>
-                      <span aria-hidden="true" className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white" />
-                      <span className="sr-only">{t('nav.newInviteActivity')}</span>
-                    </>
-                  )}
-                </span>
-                <span className="truncate">{t(sectionLabelKeys[section.id])}</span>
+                <Icon className="h-5 w-5 shrink-0" strokeWidth={selected ? 2.2 : 1.8} aria-hidden="true" />
+                <span className="truncate">{tab.label}</span>
               </a>
             );
           })}
-        </div>
-      </nav>
+        </nav>
+      </aside>
+    );
+  }
 
-      {/* Desktop workspace sidebar */}
-      <div className="hidden shrink-0 lg:flex">
-        <aside className="w-56 border-r border-slate-200 bg-white px-4 py-6">
-          <div className="mb-4 flex items-center justify-between px-3">
-            <h2 className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">{t('nav.primaryMenu')}</h2>
-            <button
-              type="button"
-              aria-label={isSecondaryOpen ? t('nav.collapseSecondary') : t('nav.expandSecondary')}
-              aria-expanded={isSecondaryOpen}
-              aria-controls={isSecondaryOpen ? 'secondary-menu-desktop' : undefined}
-              onClick={() => setIsSecondaryOpen((isOpen) => !isOpen)}
-              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-[#05224C] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C]"
+  return (
+    <nav
+      aria-label="Main"
+      className="md:hidden shrink-0 border-t border-gs-border bg-gs-surface px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
+    >
+      <div className="flex h-16 items-center">
+        {primaryTabSections.map((tab) => {
+          const Icon = TAB_ICONS[tab.id];
+          const selected = route.section === tab.id;
+          const href = getWorkspacePath(tab.id);
+          return (
+            <a
+              key={tab.id}
+              href={href}
+              aria-current={selected ? 'page' : undefined}
+              onClick={(event) => followLink(event, () => onNavigate(tab.id))}
+              className={`flex h-16 flex-1 min-w-0 flex-col items-center justify-center gap-[3px] px-1 text-[12px] transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green ${
+                selected ? 'font-bold text-gs-green' : 'font-medium text-gs-muted hover:text-gs-text'
+              }`}
             >
-              {isSecondaryOpen ? <ChevronLeft className="h-4 w-4" aria-hidden="true" /> : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
-            </button>
-          </div>
-          {renderDesktopPrimaryLinks()}
-        </aside>
-        {isSecondaryOpen && (
-          <aside className="w-56 border-r border-slate-200 bg-slate-50/80 px-4 py-6">
-            <div className="mb-1 flex items-center justify-between px-3">
-              <h2 className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-400">{activeSectionLabel}</h2>
-              <button
-                type="button"
-                aria-label={t('nav.collapseSecondary')}
-                onClick={() => setIsSecondaryOpen(false)}
-                className="rounded-md p-1 text-slate-500 hover:bg-white hover:text-[#05224C] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#05224C]"
-              >
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-            <p className="mb-4 px-3 text-xs text-slate-500">{t('nav.chooseView')}</p>
-            {renderDesktopSecondaryLinks()}
-          </aside>
-        )}
+              <Icon className="h-6 w-6 shrink-0" strokeWidth={selected ? 2.2 : 1.8} aria-hidden="true" />
+              <span className="truncate max-w-full">{tab.label}</span>
+            </a>
+          );
+        })}
       </div>
-    </>
+    </nav>
   );
 };

@@ -1,121 +1,155 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import { useAuth } from './AuthContext.tsx';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Briefcase,
-  Cake,
-  CalendarDays,
+  AlertCircle,
+  Camera,
   CheckCircle2,
-  Compass,
-  Edit3,
+  ChevronRight,
+  Clock,
   Eye,
-  Globe,
-  Languages,
   Lock,
-  MapPin,
-  Pencil,
   Plus,
-  Settings,
-  Sparkles,
-  Tag,
+  ShieldCheck,
   Trash2,
-  Users,
   X,
 } from 'lucide-react';
+import { useAuth } from './AuthContext.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
-import { FieldVisibilityControl } from './FieldVisibilityControl.tsx';
-import { KinSuggestionsInbox } from './KinSuggestionsInbox.tsx';
-import { PersonMemoriesPanel } from './PersonMemoriesPanel.tsx';
 import { TraitCatalogPicker } from './TraitCatalogPicker.tsx';
 import {
+  getMyProfileSectionsFs,
+  getSuggestMeToPeopleFs,
   getUserCommunitiesFs,
   getUserFamilyFs,
-  updateProfileFieldVisibilityFs,
+  getUserPlacesFs,
+  listMyCommunityMembershipsFs,
+  listMyConnectionsFs,
+  parsePlaceTargetFromLabel,
+  saveProfileSectionFs,
+  saveProfileSectionHeaderFs,
   updateUserAvatarFs,
   updateUserProfileFs,
 } from '../lib/firestore-repo.ts';
-import { formatFirestoreUiError } from '../lib/firebase.ts';
-import type { AvatarStyle } from '../lib/avatar-presets.ts';
-import { normalizeAvatarStyle } from '../lib/avatar-presets.ts';
 import {
-  DEFAULT_PROFILE_FIELD_VISIBILITY,
-  PROFILE_FIELD_KEYS,
-  PROFILE_FIELD_LABELS,
-  describeFieldAudience,
-  formatFieldVisibilityLabel,
-  formatFriendlyDateYmd,
-  isFieldVisibleInPreview,
+  PROFILE_SECTION_KEYS,
+  PROFILE_SECTION_META,
+  canViewerRoleSeeAudience,
+  formatAudienceLabel,
+  formatVisibleToLabel,
+  resolveInitialSectionAudience,
+} from '../lib/profile-sections.ts';
+import {
   normalizeFieldVisibility,
-  type AudienceContext,
+  normalizeLanguagesList,
+  normalizeLifeHighlightsList,
+  SUGGESTED_PROFILE_LANGUAGES,
 } from '../lib/profile-visibility.ts';
-import {
-  isLikelyNetworkFailure,
-  refreshPendingSyncCount,
-} from '../lib/offline-sync.ts';
-import {
-  saveOfflineProfileDraft,
-  type OfflineProfileValues,
-} from '../lib/offline-vault.ts';
-import {
-  TRAIT_CATEGORY_LABELS,
-  normalizeUserTraitsList,
-} from '../lib/trait-catalog.ts';
+import { normalizeAvatarStyle, type AvatarStyle } from '../lib/avatar-presets.ts';
+import { normalizeUserTraitsList } from '../lib/trait-catalog.ts';
 import type {
+  CommunityWithConnection,
   FamilyMemberWithPerson,
-  FieldVisibilityLevel,
   LifeHighlightItem,
-  PersonProfileFieldKey,
-  PersonProfileFieldVisibilityMap,
+  PersonConnectionRecord,
+  PlaceTarget,
+  PlaceWithConnection,
+  ProfileAudienceLevel,
+  ProfileSectionKey,
+  ProfileSectionRecord,
+  ProfileVerificationStatus,
   UserTraitSelection,
 } from '../types.ts';
-import { useTranslation } from '../i18n/LanguageContext.tsx';
 
 const AvatarStudioModal = lazy(() =>
   import('./AvatarStudioModal.tsx').then((m) => ({ default: m.AvatarStudioModal })),
 );
 
+export type ProfilePreviewViewer = 'owner' | 'everyone' | 'connection' | 'family';
+
 interface ProfileViewProps {
-  onNavigate: (tab: 'family' | 'community' | 'place') => void;
+  onNavigate: (tab: 'family' | 'community' | 'place' | 'connections') => void;
+  onOpenPlace?: (target: PlaceTarget) => void;
+  onOpenPrivacySection?: (sectionKey: ProfileSectionKey) => void;
+  onOpenPrivacyOverview?: () => void;
   onOpenPrivacyDashboard?: () => void;
   onOpenEditProfile?: () => void;
+  openTraitsSignal?: number;
+  initialPreviewMode?: ProfilePreviewViewer;
+  onExitPreview?: () => void;
 }
 
-type PreviewMode = 'owner' | 'kin' | 'community';
+function formatHighlightEntry(item: LifeHighlightItem): string {
+  return [item.period, item.title, item.detail].filter(Boolean).join(' · ');
+}
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   onNavigate,
-  onOpenPrivacyDashboard,
-  onOpenEditProfile,
+  onOpenPlace,
+  onOpenPrivacySection,
+  onOpenPrivacyOverview,
+  openTraitsSignal,
+  initialPreviewMode = 'owner',
+  onExitPreview,
 }) => {
   const { currentUser, userOverview, refreshOverview } = useAuth();
-  const { t } = useTranslation();
 
-  const [showAvatarStudio, setShowAvatarStudio] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [previewMode, setPreviewMode] = useState<PreviewMode>('owner');
-  const [savingFieldKey, setSavingFieldKey] = useState<PersonProfileFieldKey | null>(null);
-
-  // Audience context: exact names & counts of connected kin and linked communities
-  const [connectedKinNames, setConnectedKinNames] = useState<string[]>([]);
-  const [linkedCommunityNames, setLinkedCommunityNames] = useState<string[]>([]);
+  const [loadingSections, setLoadingSections] = useState(true);
+  const [sectionsMap, setSectionsMap] = useState<
+    Partial<Record<ProfileSectionKey, ProfileSectionRecord>>
+  >({});
   const [familyMembers, setFamilyMembers] = useState<FamilyMemberWithPerson[]>([]);
+  const [connections, setConnections] = useState<PersonConnectionRecord[]>([]);
+  const [communities, setCommunities] = useState<CommunityWithConnection[]>([]);
+  const [userPlaces, setUserPlaces] = useState<PlaceWithConnection[]>([]);
+  const [verificationStatus, setVerificationStatus] =
+    useState<ProfileVerificationStatus>('unverified');
+  const [suggestMe, setSuggestMe] = useState(false);
 
-  // Optimistic local overrides so rapid taps feel instant on slow phones
-  const [optimisticVisibility, setOptimisticVisibility] =
-    useState<PersonProfileFieldVisibilityMap | null>(null);
-  const [optimisticTraits, setOptimisticTraits] = useState<UserTraitSelection[] | null>(null);
-  const [traitEditorOpen, setTraitEditorOpen] = useState(false);
-  const [savingTraits, setSavingTraits] = useState(false);
+  const [expandedSection, setExpandedSection] = useState<ProfileSectionKey | null>('about');
+  const [editingSection, setEditingSection] = useState<
+    'header' | 'about' | 'places' | 'traits' | 'highlights' | null
+  >(null);
+  const [previewViewer, setPreviewViewer] = useState<ProfilePreviewViewer>(initialPreviewMode);
+  const [showAvatarStudio, setShowAvatarStudio] = useState(false);
 
-  // Life Highlights editor state
-  const [highlightEditorOpen, setHighlightEditorOpen] = useState(false);
-  const [editingHighlightId, setEditingHighlightId] = useState<string | null>(null);
-  const [hlTitle, setHlTitle] = useState('');
-  const [hlPeriod, setHlPeriod] = useState('');
-  const [hlDetail, setHlDetail] = useState('');
-  const [savingHighlight, setSavingHighlight] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(
+    null,
+  );
 
-  const serverFieldVisibility = useMemo(
+  // Header inline edit state
+  const [editFirstName, setEditFirstName] = useState('');
+  const [editLastName, setEditLastName] = useState('');
+  const [editTagline, setEditTagline] = useState('');
+
+  // About inline edit state
+  const [editBio, setEditBio] = useState('');
+  const [editLanguages, setEditLanguages] = useState<string[]>([]);
+  const [customLanguage, setCustomLanguage] = useState('');
+
+  // Places inline edit state
+  const [editOriginPlace, setEditOriginPlace] = useState('');
+  const [editOriginCountry, setEditOriginCountry] = useState('');
+  const [editCurrentCity, setEditCurrentCity] = useState('');
+
+  // Traits inline edit state
+  const [editTraits, setEditTraits] = useState<UserTraitSelection[]>([]);
+
+  // Highlights (including optional work & school) inline edit state
+  const [editWork, setEditWork] = useState('');
+  const [editSchool, setEditSchool] = useState('');
+  const [editHighlights, setEditHighlights] = useState<LifeHighlightItem[]>([]);
+  const [newHlTitle, setNewHlTitle] = useState('');
+  const [newHlPeriod, setNewHlPeriod] = useState('');
+  const [newHlDetail, setNewHlDetail] = useState('');
+
+  const sectionRefs = useRef<Partial<Record<ProfileSectionKey, HTMLDivElement | null>>>({});
+  const hasSyncedInitialRef = useRef(false);
+
+  useEffect(() => {
+    setPreviewViewer(initialPreviewMode);
+  }, [initialPreviewMode]);
+
+  const legacyFieldVisibility = useMemo(
     () =>
       normalizeFieldVisibility(
         userOverview?.profile?.fieldVisibility,
@@ -124,1140 +158,1605 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     [userOverview?.profile?.fieldVisibility, userOverview?.profile?.visibility],
   );
 
-  useEffect(() => {
-    setOptimisticVisibility(null);
-  }, [serverFieldVisibility]);
-
-  useEffect(() => {
-    setOptimisticTraits(null);
-  }, [userOverview?.profile?.traits]);
-
-  useEffect(() => {
-    if (!currentUser?.uid) return;
-    let cancelled = false;
-    void Promise.all([
-      getUserFamilyFs(currentUser.uid).catch(() => []),
-      getUserCommunitiesFs(currentUser.uid).catch(() => []),
-    ]).then(([members, communities]) => {
-      if (cancelled) return;
-      setFamilyMembers(members);
-      const kinNames = members
-        .filter((m) => Boolean(m.hasAccount))
-        .map((m) => `${m.firstName} ${m.lastName}`.trim())
-        .filter(Boolean);
-      const commNames = communities.map((c) => c.name.trim()).filter(Boolean);
-      setConnectedKinNames(kinNames);
-      setLinkedCommunityNames(commNames);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentUser?.uid, userOverview?.stats?.familyCount, userOverview?.stats?.communitiesCount]);
-
-  const fieldVisibility = optimisticVisibility || serverFieldVisibility;
-
-  const audienceContext: AudienceContext = useMemo(
-    () => ({
-      connectedKinNames,
-      linkedCommunityNames,
-    }),
-    [connectedKinNames, linkedCommunityNames],
-  );
-
   const firstName = userOverview?.person?.firstName || 'User';
   const lastName = userOverview?.person?.lastName || '';
-  const fullName = `${firstName} ${lastName}`.trim();
-  const otherNames = userOverview?.person?.otherNames || '';
-  const email = userOverview?.user?.email || '';
+  const fullName = `${firstName} ${lastName}`.trim() || currentUser?.displayName || 'GeoSmart Member';
+  const tagline = userOverview?.profile?.tagline || userOverview?.profile?.occupation || '';
   const bio = userOverview?.profile?.bio || '';
-  const tagline = userOverview?.profile?.tagline || '';
-  const occupation = userOverview?.profile?.occupation || '';
+  const languages = useMemo(
+    () => normalizeLanguagesList(userOverview?.profile?.languages),
+    [userOverview?.profile?.languages],
+  );
   const currentCity =
     userOverview?.profile?.currentCity || userOverview?.profile?.currentResidenceSummary || '';
   const originSummary = userOverview?.profile?.originSummary || '';
-  const birthDate = userOverview?.profile?.birthDate || '';
-  const anniversaryDate = userOverview?.profile?.anniversaryDate || '';
-  const languages = userOverview?.profile?.languages || [];
-  const serverTraits = useMemo(
+  const traits = useMemo(
     () => normalizeUserTraitsList(userOverview?.profile?.traits),
     [userOverview?.profile?.traits],
   );
-  const traits = optimisticTraits || serverTraits;
-  const lifeHighlights = userOverview?.profile?.lifeHighlights || [];
+  const lifeHighlights = useMemo(
+    () => normalizeLifeHighlightsList(userOverview?.profile?.lifeHighlights),
+    [userOverview?.profile?.lifeHighlights],
+  );
   const avatarUrl = userOverview?.profile?.avatarUrl || null;
   const avatarStyle = userOverview?.profile?.avatarStyle || null;
 
-  const stats = userOverview?.stats || {
-    countriesCount: 0,
-    placesCount: 0,
-    communitiesCount: 0,
-    familyCount: 0,
+  const workValue = sectionsMap.highlights?.work || userOverview?.profile?.occupation || '';
+  const schoolValue = sectionsMap.highlights?.school || '';
+
+  const primaryOriginPlace = useMemo(() => {
+    const saved = sectionsMap.places?.originPlace?.trim();
+    if (saved) {
+      return {
+        name: saved,
+        country: sectionsMap.places?.originCountry?.trim() || '',
+      };
+    }
+    const primary = userPlaces.find(
+      (p) => p.connectionType === 'origin' || p.connectionType === 'ancestral_home',
+    );
+    if (primary) {
+      return {
+        name: primary.name || '',
+        country: primary.country || '',
+      };
+    }
+    if (originSummary) {
+      const parsed = parsePlaceTargetFromLabel(originSummary);
+      if (parsed) {
+        return { name: parsed.name, country: parsed.country || '' };
+      }
+      return { name: originSummary, country: '' };
+    }
+    return { name: '', country: '' };
+  }, [sectionsMap.places, userPlaces, originSummary]);
+
+  const showTempFeedback = (kind: 'success' | 'error', text: string) => {
+    setFeedback({ kind, text });
+    if (kind === 'success') {
+      window.setTimeout(() => {
+        setFeedback((prev) => (prev?.text === text ? null : prev));
+      }, 3600);
+    }
   };
 
-  const sharedFieldCount = useMemo(
-    () => PROFILE_FIELD_KEYS.filter((key) => fieldVisibility[key] !== 'private').length,
-    [fieldVisibility],
+  const getSectionAudience = useCallback(
+    (key: ProfileSectionKey): ProfileAudienceLevel => {
+      const existing = sectionsMap[key];
+      if (existing) return existing.audience;
+      const hasExisting =
+        key === 'about'
+          ? Boolean(bio || languages.length > 0)
+          : key === 'places'
+            ? Boolean(primaryOriginPlace.name || currentCity)
+            : key === 'family'
+              ? familyMembers.length > 0
+              : key === 'connections'
+                ? connections.length > 0
+                : key === 'communities'
+                  ? communities.length > 0
+                  : key === 'traits'
+                    ? traits.length > 0
+                    : Boolean(workValue || schoolValue || lifeHighlights.length > 0);
+      return resolveInitialSectionAudience(key, hasExisting, legacyFieldVisibility);
+    },
+    [
+      sectionsMap,
+      bio,
+      languages.length,
+      primaryOriginPlace.name,
+      currentCity,
+      familyMembers.length,
+      connections.length,
+      communities.length,
+      traits.length,
+      workValue,
+      schoolValue,
+      lifeHighlights.length,
+      legacyFieldVisibility,
+    ],
   );
 
-  const showTempNotice = (message: string) => {
-    setNotice(message);
-    window.setTimeout(() => {
-      setNotice((prev) => (prev === message ? null : prev));
-    }, 3600);
-  };
-
-  const buildProfileSnapshot = (overrides?: Partial<OfflineProfileValues>): OfflineProfileValues => ({
-    firstName,
-    lastName,
-    otherNames,
-    bio,
-    tagline,
-    occupation,
-    currentCity,
-    birthDate,
-    anniversaryDate,
-    languages,
-    traits,
-    lifeHighlights,
-    fieldVisibility,
-    currentResidenceSummary: userOverview?.profile?.currentResidenceSummary || currentCity,
-    originSummary,
-    visibility: userOverview?.profile?.visibility || 'private',
-    avatarUrl: avatarUrl || '',
-    avatarStyle: normalizeAvatarStyle(avatarStyle),
-    ...overrides,
-  });
-
-  const handleFieldVisibilityChange = async (
-    fieldKey: PersonProfileFieldKey,
-    nextLevel: FieldVisibilityLevel,
-  ) => {
+  const loadAllProfileData = useCallback(async () => {
     if (!currentUser?.uid) return;
-    const prevMap = fieldVisibility;
-    const nextMap: PersonProfileFieldVisibilityMap = {
-      ...prevMap,
-      [fieldKey]: nextLevel,
-    };
-
-    setOptimisticVisibility(nextMap);
-    setSavingFieldKey(fieldKey);
-    setErrorMsg(null);
-
+    const uid = currentUser.uid;
+    setLoadingSections(true);
     try {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        throw new Error('offline');
-      }
-      await updateProfileFieldVisibilityFs(currentUser.uid, fieldKey, nextLevel);
-      await refreshOverview();
-      showTempNotice(
-        t('fieldVisibility.updatedNotice', {
-          field: PROFILE_FIELD_LABELS[fieldKey],
-          level: formatFieldVisibilityLabel(nextLevel),
-        }),
+      const [secData, fam, conns, comms, places, memberships, suggest] = await Promise.all([
+        getMyProfileSectionsFs(uid).catch(() => ({ header: null, sections: {} })),
+        getUserFamilyFs(uid).catch(() => [] as FamilyMemberWithPerson[]),
+        listMyConnectionsFs(uid).catch(() => [] as PersonConnectionRecord[]),
+        getUserCommunitiesFs(uid).catch(() => [] as CommunityWithConnection[]),
+        getUserPlacesFs(uid).catch(() => [] as PlaceWithConnection[]),
+        listMyCommunityMembershipsFs(uid).catch(() => []),
+        getSuggestMeToPeopleFs(uid).catch(() => false),
+      ]);
+
+      setSectionsMap(secData.sections);
+      setFamilyMembers(fam);
+      setConnections(conns);
+      setCommunities(comms);
+      setUserPlaces(places);
+      setSuggestMe(suggest);
+
+      const hasVerifiedMembership = memberships.some(
+        (m) => m.membership.status === 'confirmed' && m.membership.verificationTier === 'verified',
       );
-    } catch (err) {
-      if (
-        (err instanceof Error && err.message === 'offline') ||
-        isLikelyNetworkFailure(err)
-      ) {
-        try {
-          await saveOfflineProfileDraft(currentUser.uid, {
-            values: buildProfileSnapshot({ fieldVisibility: nextMap }),
-            baseline: buildProfileSnapshot({ fieldVisibility: serverFieldVisibility }),
-            savedAt: Date.now(),
-          });
-          await refreshPendingSyncCount(currentUser.uid);
-          showTempNotice(t('editProfile.savedOffline'));
-        } catch {
-          setOptimisticVisibility(prevMap);
-          setErrorMsg('Could not save this privacy change on your phone.');
-        }
-      } else {
-        setOptimisticVisibility(prevMap);
-        setErrorMsg(formatFirestoreUiError(err, 'Could not update visibility for this field.'));
-      }
+      const hasCommunityConfirmed = memberships.some(
+        (m) =>
+          m.membership.status === 'confirmed' &&
+          (m.membership.verificationTier === 'community_confirmed' ||
+            m.membership.verificationTier === 'verified'),
+      );
+      const hasPending = memberships.some((m) => m.membership.status === 'pending');
+
+      const nextVer: ProfileVerificationStatus =
+        hasVerifiedMembership || hasCommunityConfirmed
+          ? 'verified'
+          : hasPending || currentUser.emailVerified
+            ? 'pending'
+            : 'unverified';
+      setVerificationStatus(nextVer);
     } finally {
-      setSavingFieldKey(null);
+      setLoadingSections(false);
     }
-  };
+  }, [currentUser?.uid, currentUser?.emailVerified]);
 
-  const handleTraitsChange = async (nextTraits: UserTraitSelection[]) => {
-    if (!currentUser?.uid) return;
-    const normalized = normalizeUserTraitsList(nextTraits);
-    const prevTraits = traits;
-    setOptimisticTraits(normalized);
-    setSavingTraits(true);
-    setErrorMsg(null);
-    try {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        throw new Error('offline');
-      }
-      await updateUserProfileFs(currentUser.uid, { traits: normalized });
-      await refreshOverview();
-      showTempNotice(t('editProfile.savedSuccess'));
-    } catch (err) {
-      if (
-        (err instanceof Error && err.message === 'offline') ||
-        isLikelyNetworkFailure(err)
-      ) {
-        try {
-          await saveOfflineProfileDraft(currentUser.uid, {
-            values: buildProfileSnapshot({ traits: normalized }),
-            baseline: buildProfileSnapshot({ traits: serverTraits }),
-            savedAt: Date.now(),
-          });
-          await refreshPendingSyncCount(currentUser.uid);
-          showTempNotice(t('editProfile.savedOffline'));
-        } catch {
-          setOptimisticTraits(prevTraits);
-          setErrorMsg('Could not save your trait changes locally.');
-        }
-      } else {
-        setOptimisticTraits(prevTraits);
-        setErrorMsg(formatFirestoreUiError(err, 'Could not update traits.'));
-      }
-    } finally {
-      setSavingTraits(false);
-    }
-  };
+  useEffect(() => {
+    void loadAllProfileData();
+  }, [loadAllProfileData]);
 
-  const handleSaveAvatar = async (result: { avatarUrl: string | null; avatarStyle: AvatarStyle }) => {
-    if (!currentUser?.uid) return;
-    await updateUserAvatarFs(currentUser.uid, result);
-    await refreshOverview();
-    showTempNotice(t('profile.avatarUpdated'));
-  };
+  // Open traits editor when navigated via Family > Traits "Add my traits"
+  useEffect(() => {
+    if (!openTraitsSignal) return;
+    setPreviewViewer('owner');
+    setExpandedSection('traits');
+    setEditTraits(traits);
+    setEditingSection('traits');
+    const id = window.setTimeout(() => {
+      sectionRefs.current.traits?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+    return () => window.clearTimeout(id);
+  }, [openTraitsSignal, traits]);
 
-  const openNewHighlight = () => {
-    setEditingHighlightId(null);
-    setHlTitle('');
-    setHlPeriod('');
-    setHlDetail('');
-    setErrorMsg(null);
-    setHighlightEditorOpen(true);
-  };
+  const buildAllowedFamilyUids = useCallback((): string[] => {
+    return Array.from(
+      new Set(
+        familyMembers
+          .map((m) => m.linkedUid)
+          .filter((id): id is string => typeof id === 'string' && Boolean(id)),
+      ),
+    );
+  }, [familyMembers]);
 
-  const openEditHighlight = (item: LifeHighlightItem) => {
-    setEditingHighlightId(item.id);
-    setHlTitle(item.title);
-    setHlPeriod(item.period);
-    setHlDetail(item.detail);
-    setErrorMsg(null);
-    setHighlightEditorOpen(true);
-  };
+  const persistHeader = useCallback(
+    async (
+      overrides?: Partial<{
+        displayName: string;
+        tagline: string;
+        avatarUrl: string;
+        avatarStyle: AvatarStyle;
+        placeOfOriginName: string;
+        placeOfOriginCountry: string;
+        nextSections: Partial<Record<ProfileSectionKey, ProfileSectionRecord>>;
+      }>,
+    ) => {
+      if (!currentUser?.uid) return;
+      const mergedSections = overrides?.nextSections || sectionsMap;
+      const anyEveryone = PROFILE_SECTION_KEYS.some(
+        (k) => (mergedSections[k]?.audience || getSectionAudience(k)) === 'everyone',
+      );
+      await saveProfileSectionHeaderFs(currentUser.uid, {
+        displayName: overrides?.displayName ?? fullName,
+        tagline: overrides?.tagline ?? tagline,
+        avatarUrl: overrides?.avatarUrl ?? (avatarUrl || ''),
+        avatarStyle: overrides?.avatarStyle ?? normalizeAvatarStyle(avatarStyle),
+        verificationStatus,
+        placeOfOriginName: overrides?.placeOfOriginName ?? primaryOriginPlace.name,
+        placeOfOriginCountry: overrides?.placeOfOriginCountry ?? primaryOriginPlace.country,
+        discoverable: Boolean(suggestMe || anyEveryone),
+        allowedFamilyUids: buildAllowedFamilyUids(),
+      });
+    },
+    [
+      currentUser?.uid,
+      sectionsMap,
+      getSectionAudience,
+      fullName,
+      tagline,
+      avatarUrl,
+      avatarStyle,
+      verificationStatus,
+      primaryOriginPlace.name,
+      primaryOriginPlace.country,
+      suggestMe,
+      buildAllowedFamilyUids,
+    ],
+  );
 
-  const persistLifeHighlights = async (nextItems: LifeHighlightItem[], successText: string) => {
-    if (!currentUser?.uid) return;
-    setSavingHighlight(true);
-    setErrorMsg(null);
-    try {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        throw new Error('offline');
-      }
-      await updateUserProfileFs(currentUser.uid, { lifeHighlights: nextItems });
-      await refreshOverview();
-      setHighlightEditorOpen(false);
-      showTempNotice(successText);
-    } catch (err) {
-      if (
-        (err instanceof Error && err.message === 'offline') ||
-        isLikelyNetworkFailure(err)
-      ) {
-        try {
-          await saveOfflineProfileDraft(currentUser.uid, {
-            values: buildProfileSnapshot({ lifeHighlights: nextItems }),
-            baseline: buildProfileSnapshot(),
-            savedAt: Date.now(),
-          });
-          await refreshPendingSyncCount(currentUser.uid);
-          setHighlightEditorOpen(false);
-          showTempNotice(t('editProfile.savedOffline'));
-        } catch {
-          setErrorMsg('Could not save this life highlight locally.');
-        }
-      } else {
-        setErrorMsg(formatFirestoreUiError(err, 'Could not save life highlight.'));
-      }
-    } finally {
-      setSavingHighlight(false);
-    }
-  };
-
-  const handleSubmitHighlight = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanTitle = hlTitle.trim().slice(0, 120);
-    if (!cleanTitle) {
-      setErrorMsg('Please enter a short title for this life highlight.');
+  // One-time silent initial sync so backend per-section docs stay up to date for other viewers
+  useEffect(() => {
+    if (loadingSections || !currentUser?.uid || !userOverview || hasSyncedInitialRef.current) {
       return;
     }
-    const cleanPeriod = hlPeriod.trim().slice(0, 40);
-    const cleanDetail = hlDetail.trim().slice(0, 400);
+    hasSyncedInitialRef.current = true;
+    const uid = currentUser.uid;
+    const missingKeys = PROFILE_SECTION_KEYS.filter((k) => !sectionsMap[k]);
+    if (missingKeys.length === 0) return;
 
-    let nextItems: LifeHighlightItem[];
-    if (editingHighlightId) {
-      nextItems = lifeHighlights.map((item) =>
-        item.id === editingHighlightId
-          ? { ...item, title: cleanTitle, period: cleanPeriod, detail: cleanDetail }
-          : item,
-      );
-    } else {
-      const id = `hl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-      nextItems = [
-        { id, title: cleanTitle, period: cleanPeriod, detail: cleanDetail },
-        ...lifeHighlights,
-      ].slice(0, 12);
+    const familyItems = familyMembers
+      .map((m) => `${m.firstName} ${m.lastName}`.trim())
+      .filter(Boolean)
+      .slice(0, 30);
+    const connItems = connections
+      .map((c) => (c.uidA === uid ? c.nameB : c.nameA))
+      .filter(Boolean)
+      .slice(0, 30);
+    const commItems = communities.map((c) => c.name).filter(Boolean).slice(0, 30);
+    const traitItems = traits.map((t) => t.name).filter(Boolean).slice(0, 30);
+    const hlItems = lifeHighlights.map(formatHighlightEntry).filter(Boolean).slice(0, 30);
+
+    void Promise.all(
+      missingKeys.map((key) =>
+        saveProfileSectionFs(uid, key, {
+          audience: getSectionAudience(key),
+          bio: key === 'about' ? bio : '',
+          languages: key === 'about' ? languages : [],
+          originPlace: key === 'places' ? primaryOriginPlace.name : '',
+          originCountry: key === 'places' ? primaryOriginPlace.country : '',
+          currentCity: key === 'places' ? currentCity : '',
+          work: key === 'highlights' ? workValue : '',
+          school: key === 'highlights' ? schoolValue : '',
+          items:
+            key === 'family'
+              ? familyItems
+              : key === 'connections'
+                ? connItems
+                : key === 'communities'
+                  ? commItems
+                  : key === 'traits'
+                    ? traitItems
+                    : key === 'highlights'
+                      ? hlItems
+                      : [],
+        }).catch(() => null),
+      ),
+    ).then((created) => {
+      const next: Partial<Record<ProfileSectionKey, ProfileSectionRecord>> = { ...sectionsMap };
+      created.forEach((rec) => {
+        if (rec) next[rec.sectionKey] = rec;
+      });
+      setSectionsMap(next);
+      void persistHeader({ nextSections: next }).catch(() => undefined);
+    });
+  }, [
+    loadingSections,
+    currentUser?.uid,
+    userOverview,
+    sectionsMap,
+    familyMembers,
+    connections,
+    communities,
+    traits,
+    lifeHighlights,
+    bio,
+    languages,
+    primaryOriginPlace.name,
+    primaryOriginPlace.country,
+    currentCity,
+    workValue,
+    schoolValue,
+    getSectionAudience,
+    persistHeader,
+  ]);
+
+  // Completeness prompt: asks for ONE missing item at a time
+  const completeness = useMemo(() => {
+    const checks: Array<{
+      id: string;
+      done: boolean;
+      nextLabel: string;
+      action: () => void;
+    }> = [
+      {
+        id: 'origin',
+        done: Boolean(primaryOriginPlace.name),
+        nextLabel: 'Next: add your place of origin',
+        action: () => {
+          setExpandedSection('places');
+          setEditOriginPlace(primaryOriginPlace.name);
+          setEditOriginCountry(primaryOriginPlace.country);
+          setEditCurrentCity(currentCity);
+          setEditingSection('places');
+          sectionRefs.current.places?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        },
+      },
+      {
+        id: 'about',
+        done: Boolean(bio.trim()),
+        nextLabel: 'Next: write a short About me',
+        action: () => {
+          setExpandedSection('about');
+          setEditBio(bio);
+          setEditLanguages(languages);
+          setEditingSection('about');
+          sectionRefs.current.about?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        },
+      },
+      {
+        id: 'summary',
+        done: Boolean(tagline.trim()),
+        nextLabel: 'Next: add a one-line summary',
+        action: () => {
+          setEditFirstName(firstName);
+          setEditLastName(lastName);
+          setEditTagline(tagline);
+          setEditingSection('header');
+        },
+      },
+      {
+        id: 'traits',
+        done: traits.length > 0,
+        nextLabel: 'Next: choose your interests and traits',
+        action: () => {
+          setExpandedSection('traits');
+          setEditTraits(traits);
+          setEditingSection('traits');
+          sectionRefs.current.traits?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        },
+      },
+      {
+        id: 'highlights',
+        done: Boolean(workValue.trim() || schoolValue.trim() || lifeHighlights.length > 0),
+        nextLabel: 'Next: add a life highlight or work and school',
+        action: () => {
+          setExpandedSection('highlights');
+          setEditWork(workValue);
+          setEditSchool(schoolValue);
+          setEditHighlights(lifeHighlights);
+          setEditingSection('highlights');
+          sectionRefs.current.highlights?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        },
+      },
+      {
+        id: 'family',
+        done: familyMembers.length > 0,
+        nextLabel: 'Next: add your first family member',
+        action: () => onNavigate('family'),
+      },
+    ];
+    const doneCount = checks.filter((c) => c.done).length;
+    const percent = Math.round((doneCount / checks.length) * 100);
+    const nextItem = checks.find((c) => !c.done) || null;
+    return { percent, nextItem };
+  }, [
+    primaryOriginPlace.name,
+    primaryOriginPlace.country,
+    currentCity,
+    bio,
+    languages,
+    tagline,
+    firstName,
+    lastName,
+    traits,
+    workValue,
+    schoolValue,
+    lifeHighlights,
+    familyMembers.length,
+    onNavigate,
+  ]);
+
+  const openSectionEditor = (key: ProfileSectionKey) => {
+    setFeedback(null);
+    setExpandedSection(key);
+    if (key === 'about') {
+      setEditBio(bio);
+      setEditLanguages(languages);
+      setCustomLanguage('');
+      setEditingSection('about');
+    } else if (key === 'places') {
+      setEditOriginPlace(primaryOriginPlace.name);
+      setEditOriginCountry(primaryOriginPlace.country);
+      setEditCurrentCity(currentCity);
+      setEditingSection('places');
+    } else if (key === 'traits') {
+      setEditTraits(traits);
+      setEditingSection('traits');
+    } else if (key === 'highlights') {
+      setEditWork(workValue);
+      setEditSchool(schoolValue);
+      setEditHighlights(lifeHighlights);
+      setNewHlTitle('');
+      setNewHlPeriod('');
+      setNewHlDetail('');
+      setEditingSection('highlights');
+    } else if (key === 'family') {
+      onNavigate('family');
+    } else if (key === 'connections') {
+      onNavigate('connections');
+    } else if (key === 'communities') {
+      onNavigate('community');
     }
-    await persistLifeHighlights(
-      nextItems,
-      editingHighlightId ? 'Life highlight updated.' : 'Life highlight added.',
-    );
   };
 
-  const handleDeleteHighlight = async (id: string) => {
-    const nextItems = lifeHighlights.filter((item) => item.id !== id);
-    await persistLifeHighlights(nextItems, 'Life highlight removed.');
+  const handleSaveHeader = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser?.uid || saving) return;
+    if (!editFirstName.trim()) {
+      showTempFeedback('error', 'Please enter your first name.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const nextDisplayName = `${editFirstName.trim()} ${editLastName.trim()}`.trim();
+      await updateUserProfileFs(currentUser.uid, {
+        firstName: editFirstName.trim(),
+        lastName: editLastName.trim(),
+        tagline: editTagline.trim(),
+      });
+      await persistHeader({
+        displayName: nextDisplayName,
+        tagline: editTagline.trim(),
+      });
+      await refreshOverview();
+      setEditingSection(null);
+      showTempFeedback('success', 'Saved');
+    } catch {
+      showTempFeedback('error', "We couldn't save that. Check your connection and try again.");
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const canShowPhoto = isFieldVisibleInPreview(fieldVisibility.photo, previewMode);
-  const canShowTagline = isFieldVisibleInPreview(fieldVisibility.tagline, previewMode);
-  const canShowBio = isFieldVisibleInPreview(fieldVisibility.bio, previewMode);
-  const canShowOccupation = isFieldVisibleInPreview(fieldVisibility.occupation, previewMode);
-  const canShowCurrentCity = isFieldVisibleInPreview(fieldVisibility.currentCity, previewMode);
-  const canShowOrigin = isFieldVisibleInPreview(fieldVisibility.originSummary, previewMode);
-  const canShowBirthDate = isFieldVisibleInPreview(fieldVisibility.birthDate, previewMode);
-  const canShowAnniversaryDate = isFieldVisibleInPreview(fieldVisibility.anniversaryDate, previewMode);
-  const canShowLanguages = isFieldVisibleInPreview(fieldVisibility.languages, previewMode);
-  const canShowTraits = isFieldVisibleInPreview(fieldVisibility.traits, previewMode);
-  const canShowHighlights = isFieldVisibleInPreview(fieldVisibility.lifeHighlights, previewMode);
+  const handleSaveAbout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser?.uid || saving) return;
+    setSaving(true);
+    try {
+      const cleanedLangs = normalizeLanguagesList(editLanguages);
+      const audience = getSectionAudience('about');
+      await updateUserProfileFs(currentUser.uid, {
+        bio: editBio.trim(),
+        languages: cleanedLangs,
+      });
+      const rec = await saveProfileSectionFs(currentUser.uid, 'about', {
+        audience,
+        bio: editBio.trim(),
+        languages: cleanedLangs,
+      });
+      const nextSections = { ...sectionsMap, about: rec };
+      setSectionsMap(nextSections);
+      await persistHeader({ nextSections });
+      await refreshOverview();
+      setEditingSection(null);
+      showTempFeedback('success', 'Saved');
+    } catch {
+      showTempFeedback('error', "We couldn't save that. Check your connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
 
-  const headerSubtitleParts = [
-    canShowOccupation && occupation ? occupation : '',
-    canShowCurrentCity && currentCity ? currentCity : '',
-  ].filter(Boolean);
+  const handleSavePlaces = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser?.uid || saving) return;
+    setSaving(true);
+    try {
+      const cleanOrigin = editOriginPlace.trim();
+      const cleanCountry = editOriginCountry.trim();
+      const cleanCity = editCurrentCity.trim();
+      const nextOriginSummary = [cleanOrigin, cleanCountry].filter(Boolean).join(', ');
+      const audience = getSectionAudience('places');
+      await updateUserProfileFs(currentUser.uid, {
+        originSummary: nextOriginSummary,
+        currentCity: cleanCity,
+        currentResidenceSummary: cleanCity,
+      });
+      const rec = await saveProfileSectionFs(currentUser.uid, 'places', {
+        audience,
+        originPlace: cleanOrigin,
+        originCountry: cleanCountry,
+        currentCity: cleanCity,
+      });
+      const nextSections = { ...sectionsMap, places: rec };
+      setSectionsMap(nextSections);
+      await persistHeader({
+        placeOfOriginName: cleanOrigin,
+        placeOfOriginCountry: cleanCountry,
+        nextSections,
+      });
+      await refreshOverview();
+      setEditingSection(null);
+      showTempFeedback('success', 'Saved');
+    } catch {
+      showTempFeedback('error', "We couldn't save that. Check your connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveTraits = async () => {
+    if (!currentUser?.uid || saving) return;
+    setSaving(true);
+    try {
+      const cleanTraits = normalizeUserTraitsList(editTraits);
+      const audience = getSectionAudience('traits');
+      await updateUserProfileFs(currentUser.uid, {
+        traits: cleanTraits,
+      });
+      const rec = await saveProfileSectionFs(currentUser.uid, 'traits', {
+        audience,
+        items: cleanTraits.map((t) => t.name),
+      });
+      const nextSections = { ...sectionsMap, traits: rec };
+      setSectionsMap(nextSections);
+      await persistHeader({ nextSections });
+      await refreshOverview();
+      setEditingSection(null);
+      showTempFeedback('success', 'Saved');
+    } catch {
+      showTempFeedback('error', "We couldn't save that. Check your connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveHighlights = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser?.uid || saving) return;
+    setSaving(true);
+    try {
+      const nextList = [...editHighlights];
+      if (newHlTitle.trim()) {
+        nextList.push({
+          id: `hl_${Date.now().toString(36)}`,
+          title: newHlTitle.trim().slice(0, 120),
+          period: newHlPeriod.trim().slice(0, 40),
+          detail: newHlDetail.trim().slice(0, 400),
+        });
+      }
+      const cleanHighlights = normalizeLifeHighlightsList(nextList);
+      const audience = getSectionAudience('highlights');
+      await updateUserProfileFs(currentUser.uid, {
+        lifeHighlights: cleanHighlights,
+        occupation: editWork.trim() || userOverview?.profile?.occupation || '',
+      });
+      const rec = await saveProfileSectionFs(currentUser.uid, 'highlights', {
+        audience,
+        work: editWork.trim(),
+        school: editSchool.trim(),
+        items: cleanHighlights.map(formatHighlightEntry),
+      });
+      const nextSections = { ...sectionsMap, highlights: rec };
+      setSectionsMap(nextSections);
+      await persistHeader({ nextSections });
+      await refreshOverview();
+      setEditingSection(null);
+      setNewHlTitle('');
+      setNewHlPeriod('');
+      setNewHlDetail('');
+      showTempFeedback('success', 'Saved');
+    } catch {
+      showTempFeedback('error', "We couldn't save that. Check your connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveAvatar = async (next: { avatarUrl: string; avatarStyle: AvatarStyle }) => {
+    if (!currentUser?.uid) return;
+    await updateUserAvatarFs(currentUser.uid, next);
+    await persistHeader({
+      avatarUrl: next.avatarUrl,
+      avatarStyle: next.avatarStyle,
+    });
+    await refreshOverview();
+    showTempFeedback('success', 'Saved');
+  };
+
+  const isPreview = previewViewer !== 'owner';
+
+  const visibleSectionsForRender = useMemo(() => {
+    if (!isPreview) return PROFILE_SECTION_KEYS;
+    return PROFILE_SECTION_KEYS.filter((key) => {
+      const aud = getSectionAudience(key);
+      if (!canViewerRoleSeeAudience(aud, previewViewer)) return false;
+      // In preview mode, hide sections with no content too (matching other-person view)
+      if (key === 'about') return Boolean(bio.trim() || languages.length > 0);
+      if (key === 'places') return Boolean(primaryOriginPlace.name || currentCity);
+      if (key === 'family') return familyMembers.length > 0;
+      if (key === 'connections') return connections.length > 0;
+      if (key === 'communities') return communities.length > 0;
+      if (key === 'traits') return traits.length > 0;
+      return Boolean(workValue.trim() || schoolValue.trim() || lifeHighlights.length > 0);
+    });
+  }, [
+    isPreview,
+    previewViewer,
+    getSectionAudience,
+    bio,
+    languages.length,
+    primaryOriginPlace.name,
+    currentCity,
+    familyMembers.length,
+    connections.length,
+    communities.length,
+    traits.length,
+    workValue,
+    schoolValue,
+    lifeHighlights.length,
+  ]);
 
   return (
-    <div className="max-w-5xl mx-auto px-3 sm:px-6 py-4 sm:py-8 space-y-4 sm:space-y-6">
-      {/* Top Page Heading & Audience Preview Switcher */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
-            {t('profile.title')}
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-            {t('profile.subtitle')}
-          </p>
-        </div>
-
-        {/* Audience Preview Bar */}
-        <div className="flex flex-col sm:items-end gap-1">
-          <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
-            <Eye className="w-3.5 h-3.5 text-slate-400" />
-            <span>{t('profile.previewLabel')}</span>
-          </span>
-          <div
-            role="group"
-            aria-label={t('profile.previewLabel')}
-            className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 gap-0.5"
-          >
+    <div className="mx-auto w-full max-w-2xl px-4 py-3 pb-8 space-y-3">
+      {/* Preview mode bar */}
+      {isPreview && (
+        <section
+          aria-label="Profile preview controls"
+          className="rounded-2xl border border-gs-green/30 bg-gs-green-tint p-3.5 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[14px] font-bold text-gs-green">
+              <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Preview as others see you</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewViewer('owner');
+                onExitPreview?.();
+              }}
+              className="inline-flex min-h-11 items-center rounded-[22px] border-[1.5px] border-gs-green bg-gs-surface px-4 text-[13px] font-bold text-gs-green"
+            >
+              Exit preview
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-gs-surface p-1 border border-gs-border">
             {(
               [
-                { id: 'owner', label: t('profile.previewOwner') },
-                { id: 'kin', label: t('profile.previewKin') },
-                { id: 'community', label: t('profile.previewCommunity') },
-              ] as Array<{ id: PreviewMode; label: string }>
-            ).map((mode) => (
-              <button
-                key={mode.id}
-                type="button"
-                aria-pressed={previewMode === mode.id}
-                onClick={() => setPreviewMode(mode.id)}
-                className={`min-h-10 sm:min-h-8 px-2.5 py-1 rounded-md text-xs font-semibold transition whitespace-nowrap ${
-                  previewMode === mode.id
-                    ? 'bg-[#05224C] text-white'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                {mode.label}
-              </button>
-            ))}
+                { id: 'everyone', label: 'Everyone' },
+                { id: 'connection', label: 'Connection' },
+                { id: 'family', label: 'Family' },
+              ] as const
+            ).map((opt) => {
+              const active = previewViewer === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPreviewViewer(opt.id)}
+                  className={`min-h-11 rounded-lg px-2 text-[13px] font-bold transition ${
+                    active ? 'bg-gs-green text-gs-surface' : 'text-gs-muted hover:text-gs-text'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
-        </div>
-      </div>
-
-      {notice && (
-        <div
-          role="status"
-          className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2"
-        >
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{notice}</span>
-        </div>
+        </section>
       )}
 
-      {errorMsg && (
+      {/* Feedback banner */}
+      {feedback && (
         <div
-          role="alert"
-          className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center justify-between gap-2"
+          role={feedback.kind === 'error' ? 'alert' : 'status'}
+          className={`flex items-start gap-2.5 rounded-2xl px-4 py-3 text-[13px] font-medium ${
+            feedback.kind === 'success'
+              ? 'bg-gs-success-bg text-gs-success-fg'
+              : 'bg-gs-error-bg text-gs-error-fg'
+          }`}
         >
-          <span>{errorMsg}</span>
+          {feedback.kind === 'success' ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          ) : (
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          )}
+          <span className="min-w-0 flex-1">{feedback.text}</span>
           <button
             type="button"
-            onClick={() => setErrorMsg(null)}
-            aria-label={t('common.close')}
-            className="p-1 text-red-600 hover:text-red-900"
+            aria-label="Dismiss message"
+            onClick={() => setFeedback(null)}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full hover:bg-gs-text/5"
           >
-            <X className="w-4 h-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {/* 1. PROFILE HEADER CARD */}
-      <section className="bg-white rounded-2xl border border-slate-200">
-        <div className="p-4 sm:p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div className="flex items-start gap-4 min-w-0">
+      {/* 1. IDENTITY HEADER CARD */}
+      <section
+        aria-label="Identity summary"
+        className="rounded-2xl border border-gs-border bg-gs-surface p-3.5"
+      >
+        <div className="flex items-center gap-3.5">
+          <div className="relative shrink-0">
+            <UserAvatar
+              firstName={firstName}
+              lastName={lastName}
+              avatarUrl={avatarUrl}
+              avatarStyle={avatarStyle}
+              size="lg"
+              className="!h-[72px] !w-[72px]"
+              fallbackClassName="bg-gs-green text-gs-surface font-bold text-[24px]"
+            />
+            {!isPreview && (
               <button
                 type="button"
-                onClick={() => previewMode === 'owner' && setShowAvatarStudio(true)}
-                disabled={previewMode !== 'owner'}
-                aria-label={t('profile.changeAvatar')}
-                className="group relative rounded-full shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#05224C] focus-visible:ring-offset-2 disabled:cursor-default"
+                aria-label="Change profile photo"
+                onClick={() => setShowAvatarStudio(true)}
+                className="absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full border border-gs-border bg-gs-surface text-gs-green shadow-xs hover:bg-gs-green-tint"
               >
-                <UserAvatar
-                  firstName={firstName}
-                  lastName={lastName}
-                  displayName={fullName}
-                  avatarUrl={canShowPhoto ? avatarUrl : null}
-                  avatarStyle={canShowPhoto ? avatarStyle : undefined}
-                  size="xl"
-                />
-              </button>
-
-              <div className="min-w-0 space-y-1">
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 leading-tight">
-                  {fullName}
-                  {otherNames && (
-                    <span className="text-slate-500 font-normal ml-1.5 text-base">
-                      ({otherNames})
-                    </span>
-                  )}
-                </h2>
-
-                {canShowTagline ? (
-                  tagline ? (
-                    <p className="text-sm text-slate-700 leading-snug">{tagline}</p>
-                  ) : previewMode === 'owner' ? (
-                    <p className="text-xs text-slate-400 italic">{t('profile.taglineEmpty')}</p>
-                  ) : null
-                ) : (
-                  <p className="text-xs text-slate-400 italic">Tagline hidden in this view</p>
-                )}
-
-                {headerSubtitleParts.length > 0 && (
-                  <p className="text-xs sm:text-sm font-medium text-slate-600">
-                    {headerSubtitleParts.join(' · ')}
-                  </p>
-                )}
-
-                {previewMode !== 'owner' && !canShowPhoto && (
-                  <div className="pt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                    <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-900 font-medium">
-                      <Lock className="w-3 h-3 shrink-0" />
-                      <span>
-                        {fieldVisibility.photo === 'private'
-                          ? 'Picture hidden (set to Private — initials shown)'
-                          : 'Picture hidden in Community view (shared with Kin only)'}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewMode('owner')}
-                      className="font-semibold text-[#05224C] underline hover:no-underline min-h-8"
-                    >
-                      Change in Owner view
-                    </button>
-                  </div>
-                )}
-
-                {previewMode === 'owner' && (
-                  <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-                    <span className="text-slate-500 truncate">{email}</span>
-                    <button
-                      type="button"
-                      onClick={() => setShowAvatarStudio(true)}
-                      className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:text-[#05224C] min-h-8"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>{t('profile.changeAvatar')}</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {previewMode === 'owner' ? (
-              <div className="flex items-center gap-2 shrink-0 self-start">
-                {onOpenEditProfile && (
-                  <button
-                    type="button"
-                    onClick={onOpenEditProfile}
-                    className="min-h-11 inline-flex items-center gap-1.5 rounded-xl bg-[#05224C] hover:bg-[#07306b] px-4 py-2 text-xs sm:text-sm font-semibold text-white transition"
-                  >
-                    <Edit3 className="w-4 h-4" />
-                    <span>{t('profile.editButton')}</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 self-start">
-                {previewMode === 'kin'
-                  ? 'Viewing as a connected relative'
-                  : 'Viewing as a community member'}
-              </div>
-            )}
-          </div>
-
-          {/* Photo Visibility Control & Exact Audience */}
-          <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-700">
-                {t('profile.photoField')}
-              </p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {previewMode === 'owner'
-                  ? describeFieldAudience(fieldVisibility.photo, audienceContext)
-                  : canShowPhoto
-                    ? 'Your profile picture or character avatar is visible in this view.'
-                    : fieldVisibility.photo === 'private'
-                      ? 'Hidden in this view because Profile photo & avatar is set to Private — only initials are shown.'
-                      : 'Hidden in Community view because Profile photo & avatar is shared with Kin only — only initials are shown.'}
-              </p>
-            </div>
-            {previewMode === 'owner' && (
-              <div className="shrink-0">
-                <FieldVisibilityControl
-                  fieldLabel={t('profile.photoField')}
-                  value={fieldVisibility.photo}
-                  disabled={savingFieldKey === 'photo'}
-                  onChange={(level) => void handleFieldVisibilityChange('photo', level)}
-                  variant="icon"
-                />
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* OWNER REVIEW INBOX: Kin-Suggested Traits & Profile Facts */}
-      {previewMode === 'owner' && currentUser?.uid && (
-        <KinSuggestionsInbox
-          uid={currentUser.uid}
-          onAccepted={() => refreshOverview()}
-        />
-      )}
-
-      {/* 2. ABOUT CARD (Every field with its own Private/Kin/Community icon control + exact audience) */}
-      <section className="bg-white rounded-2xl border border-slate-200">
-        <div className="px-4 sm:px-6 py-4 border-b border-slate-100">
-          <h2 className="text-base sm:text-lg font-bold text-[#05224C]">
-            {t('profile.aboutHeading')}
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {previewMode === 'owner'
-              ? `${sharedFieldCount} of ${PROFILE_FIELD_KEYS.length} fields shared · ${t('profile.audienceRuleNote')}`
-              : t('profile.audienceRuleNote')}
-          </p>
-        </div>
-
-        <div className="divide-y divide-slate-100">
-          {/* Tagline */}
-          <AboutFieldRow
-            label={t('profile.taglineLabel')}
-            value={tagline}
-            emptyText={t('profile.taglineEmpty')}
-            visible={canShowTagline}
-            hiddenNote={t('profile.previewHiddenNote')}
-            fieldKey="tagline"
-            visibility={fieldVisibility.tagline}
-            audienceContext={audienceContext}
-            previewMode={previewMode}
-            saving={savingFieldKey === 'tagline'}
-            onChangeVisibility={(level) => void handleFieldVisibilityChange('tagline', level)}
-          />
-
-          {/* Bio */}
-          <AboutFieldRow
-            label={t('profile.bioHeading')}
-            value={bio}
-            emptyText={t('profile.bioEmpty')}
-            multiline
-            visible={canShowBio}
-            hiddenNote={t('profile.previewHiddenNote')}
-            fieldKey="bio"
-            visibility={fieldVisibility.bio}
-            audienceContext={audienceContext}
-            previewMode={previewMode}
-            saving={savingFieldKey === 'bio'}
-            onChangeVisibility={(level) => void handleFieldVisibilityChange('bio', level)}
-          />
-
-          {/* Occupation */}
-          <AboutFieldRow
-            icon={<Briefcase className="w-4 h-4 text-sky-700 shrink-0" />}
-            label={t('profile.occupationLabel')}
-            value={occupation}
-            emptyText={t('profile.occupationEmpty')}
-            visible={canShowOccupation}
-            hiddenNote={t('profile.previewHiddenNote')}
-            fieldKey="occupation"
-            visibility={fieldVisibility.occupation}
-            audienceContext={audienceContext}
-            previewMode={previewMode}
-            saving={savingFieldKey === 'occupation'}
-            onChangeVisibility={(level) => void handleFieldVisibilityChange('occupation', level)}
-          />
-
-          {/* Current City */}
-          <AboutFieldRow
-            icon={<MapPin className="w-4 h-4 text-sky-700 shrink-0" />}
-            label={t('profile.currentCityLabel')}
-            value={currentCity}
-            emptyText={t('common.notSpecified')}
-            visible={canShowCurrentCity}
-            hiddenNote={t('profile.previewHiddenNote')}
-            fieldKey="currentCity"
-            visibility={fieldVisibility.currentCity}
-            audienceContext={audienceContext}
-            previewMode={previewMode}
-            saving={savingFieldKey === 'currentCity'}
-            onChangeVisibility={(level) => void handleFieldVisibilityChange('currentCity', level)}
-          />
-
-          {/* Home Place / Origin */}
-          <AboutFieldRow
-            icon={<Globe className="w-4 h-4 text-sky-700 shrink-0" />}
-            label={t('profile.personalOrigin')}
-            value={originSummary}
-            emptyText={t('common.notSpecified')}
-            visible={canShowOrigin}
-            hiddenNote={t('profile.previewHiddenNote')}
-            fieldKey="originSummary"
-            visibility={fieldVisibility.originSummary}
-            audienceContext={audienceContext}
-            previewMode={previewMode}
-            saving={savingFieldKey === 'originSummary'}
-            onChangeVisibility={(level) => void handleFieldVisibilityChange('originSummary', level)}
-          />
-
-          {/* Birthday */}
-          <AboutFieldRow
-            icon={<Cake className="w-4 h-4 text-sky-700 shrink-0" />}
-            label={t('profile.birthDateLabel')}
-            value={birthDate ? formatFriendlyDateYmd(birthDate) : ''}
-            emptyText={t('profile.birthDateEmpty')}
-            visible={canShowBirthDate}
-            hiddenNote={t('profile.previewHiddenNote')}
-            fieldKey="birthDate"
-            visibility={fieldVisibility.birthDate}
-            audienceContext={audienceContext}
-            previewMode={previewMode}
-            saving={savingFieldKey === 'birthDate'}
-            onChangeVisibility={(level) => void handleFieldVisibilityChange('birthDate', level)}
-          />
-
-          {/* Anniversary Date */}
-          <AboutFieldRow
-            icon={<CalendarDays className="w-4 h-4 text-sky-700 shrink-0" />}
-            label={t('profile.anniversaryDateLabel')}
-            value={anniversaryDate ? formatFriendlyDateYmd(anniversaryDate) : ''}
-            emptyText={t('profile.anniversaryDateEmpty')}
-            visible={canShowAnniversaryDate}
-            hiddenNote={t('profile.previewHiddenNote')}
-            fieldKey="anniversaryDate"
-            visibility={fieldVisibility.anniversaryDate}
-            audienceContext={audienceContext}
-            previewMode={previewMode}
-            saving={savingFieldKey === 'anniversaryDate'}
-            onChangeVisibility={(level) => void handleFieldVisibilityChange('anniversaryDate', level)}
-          />
-
-          {/* Languages */}
-          <div className="px-4 sm:px-6 py-4 flex items-start justify-between gap-3">
-            <div className="min-w-0 flex-1 space-y-1.5">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                <Languages className="w-4 h-4 text-sky-700 shrink-0" />
-                <span>{t('profile.languagesLabel')}</span>
-              </div>
-              {!canShowLanguages ? (
-                <p className="text-xs italic text-slate-400">{t('profile.previewHiddenNote')}</p>
-              ) : languages.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {languages.map((lang) => (
-                    <span
-                      key={lang}
-                      className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800"
-                    >
-                      {lang}
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm italic text-slate-400">{t('profile.languagesEmpty')}</p>
-              )}
-              {previewMode === 'owner' && (
-                <p className="text-xs text-slate-500 pt-0.5">
-                  {describeFieldAudience(fieldVisibility.languages, audienceContext)}
-                </p>
-              )}
-            </div>
-            {previewMode === 'owner' && (
-              <div className="shrink-0">
-                <FieldVisibilityControl
-                  fieldLabel={t('profile.languagesLabel')}
-                  value={fieldVisibility.languages}
-                  disabled={savingFieldKey === 'languages'}
-                  onChange={(level) => void handleFieldVisibilityChange('languages', level)}
-                  variant="icon"
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Traits, Skills & Interests */}
-          <div className="px-4 sm:px-6 py-4 flex items-start justify-between gap-3">
-            <div className="min-w-0 flex-1 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                  <Tag className="w-4 h-4 text-sky-700 shrink-0" />
-                  <span>{t('profile.traitsLabel')}</span>
-                </div>
-                {previewMode === 'owner' && (
-                  <button
-                    type="button"
-                    onClick={() => setTraitEditorOpen((prev) => !prev)}
-                    className="min-h-9 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] transition"
-                  >
-                    {traitEditorOpen ? t('profile.traitsClose') : t('profile.traitsEdit')}
-                  </button>
-                )}
-              </div>
-
-              {!canShowTraits ? (
-                <p className="text-xs italic text-slate-400">{t('profile.previewHiddenNote')}</p>
-              ) : previewMode === 'owner' && traitEditorOpen && currentUser?.uid ? (
-                <div className="pt-1">
-                  <TraitCatalogPicker
-                    uid={currentUser.uid}
-                    value={traits}
-                    disabled={savingTraits}
-                    onChange={(next) => void handleTraitsChange(next)}
-                    compact
-                  />
-                </div>
-              ) : traits.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {traits.map((trait) => (
-                    <span
-                      key={trait.id}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800"
-                    >
-                      <span>{trait.name}</span>
-                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                        {TRAIT_CATEGORY_LABELS[trait.category]}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm italic text-slate-400">{t('profile.traitsEmpty')}</p>
-              )}
-
-              {previewMode === 'owner' && (
-                <p className="text-xs text-slate-500 pt-0.5">
-                  {describeFieldAudience(fieldVisibility.traits, audienceContext)}
-                </p>
-              )}
-            </div>
-            {previewMode === 'owner' && (
-              <div className="shrink-0">
-                <FieldVisibilityControl
-                  fieldLabel={t('profile.traitsLabel')}
-                  value={fieldVisibility.traits}
-                  disabled={savingFieldKey === 'traits'}
-                  onChange={(level) => void handleFieldVisibilityChange('traits', level)}
-                  variant="icon"
-                />
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* 3. LIFE HIGHLIGHTS CARD */}
-      <section className="bg-white rounded-2xl border border-slate-200">
-        <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex flex-col gap-3">
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-            <div>
-              <h2 className="text-base sm:text-lg font-bold text-[#05224C]">
-                {t('profile.highlightsHeading')}
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {t('profile.highlightsSubtitle')}
-              </p>
-            </div>
-            {previewMode === 'owner' && !highlightEditorOpen && (
-              <button
-                type="button"
-                onClick={openNewHighlight}
-                disabled={lifeHighlights.length >= 12}
-                className="min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-[#05224C] shrink-0 self-start disabled:opacity-50 transition"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{t('profile.highlightsAdd')}</span>
+                <Camera className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
           </div>
 
-          {previewMode === 'owner' && (
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-              <p className="text-xs text-slate-500">
-                {describeFieldAudience(fieldVisibility.lifeHighlights, audienceContext)}
-              </p>
-              <div className="shrink-0">
-                <FieldVisibilityControl
-                  fieldLabel={t('profile.highlightsHeading')}
-                  value={fieldVisibility.lifeHighlights}
-                  disabled={savingFieldKey === 'lifeHighlights'}
-                  onChange={(level) => void handleFieldVisibilityChange('lifeHighlights', level)}
-                  variant="icon"
-                />
-              </div>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-[20px] font-bold leading-snug text-gs-text break-words">
+              {fullName}
+            </h1>
+            {tagline ? (
+              <p className="mt-0.5 text-[14px] text-gs-muted break-words">{tagline}</p>
+            ) : !isPreview ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditFirstName(firstName);
+                  setEditLastName(lastName);
+                  setEditTagline(tagline);
+                  setEditingSection('header');
+                }}
+                className="mt-0.5 text-left text-[13px] font-semibold text-gs-green hover:underline"
+              >
+                Add a one-line summary
+              </button>
+            ) : null}
+
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              {verificationStatus === 'verified' ? (
+                <span className="inline-flex items-center gap-1 rounded-xl bg-gs-success-bg px-2.5 py-0.5 text-[12px] font-bold text-gs-success-fg">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Community verified</span>
+                </span>
+              ) : verificationStatus === 'pending' ? (
+                <span className="inline-flex items-center gap-1 rounded-xl bg-gs-warning-bg px-2.5 py-0.5 text-[12px] font-bold text-gs-warning-fg">
+                  <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Verification pending</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-xl bg-gs-field px-2.5 py-0.5 text-[12px] font-bold text-gs-muted">
+                  <span>Not yet verified</span>
+                </span>
+              )}
+
+              {!isPreview && editingSection !== 'header' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditFirstName(firstName);
+                    setEditLastName(lastName);
+                    setEditTagline(tagline);
+                    setEditingSection('header');
+                  }}
+                  className="text-[13px] font-bold text-gs-green hover:underline"
+                >
+                  Edit
+                </button>
+              )}
             </div>
-          )}
+          </div>
         </div>
 
-        {/* Inline lightweight editor for Life Highlights */}
-        {previewMode === 'owner' && highlightEditorOpen && (
+        {/* Inline header edit form (only when editing header) */}
+        {!isPreview && editingSection === 'header' && (
           <form
-            onSubmit={handleSubmitHighlight}
-            className="p-4 sm:px-6 bg-slate-50 border-b border-slate-200 space-y-3"
+            onSubmit={handleSaveHeader}
+            className="mt-4 space-y-3 border-t border-gs-border pt-3.5"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-[#05224C]">
-                {editingHighlightId ? 'Edit life highlight' : 'Add life highlight'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setHighlightEditorOpen(false)}
-                className="text-xs font-medium text-slate-500 hover:text-slate-800"
-              >
-                {t('common.cancel')}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Milestone or title <span className="text-red-500">*</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor="profile-edit-first-name"
+                  className="block text-[13px] font-semibold text-gs-text"
+                >
+                  First name
                 </label>
                 <input
+                  id="profile-edit-first-name"
                   type="text"
                   required
-                  maxLength={120}
-                  value={hlTitle}
-                  onChange={(e) => setHlTitle(e.target.value)}
-                  placeholder={t('profile.highlightsTitlePlaceholder')}
-                  className="w-full min-h-11 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+                  maxLength={60}
+                  value={editFirstName}
+                  onChange={(e) => setEditFirstName(e.target.value)}
+                  className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 text-[14px] text-gs-text focus:border-gs-green focus:outline-none"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Year or period
+              <div className="space-y-1">
+                <label
+                  htmlFor="profile-edit-last-name"
+                  className="block text-[13px] font-semibold text-gs-text"
+                >
+                  Last name
                 </label>
                 <input
+                  id="profile-edit-last-name"
                   type="text"
-                  maxLength={40}
-                  value={hlPeriod}
-                  onChange={(e) => setHlPeriod(e.target.value)}
-                  placeholder={t('profile.highlightsPeriodPlaceholder')}
-                  className="w-full min-h-11 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+                  maxLength={60}
+                  value={editLastName}
+                  onChange={(e) => setEditLastName(e.target.value)}
+                  className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 text-[14px] text-gs-text focus:border-gs-green focus:outline-none"
                 />
               </div>
             </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Short note (optional)
+            <div className="space-y-1">
+              <label
+                htmlFor="profile-edit-tagline"
+                className="block text-[13px] font-semibold text-gs-text"
+              >
+                One-line summary
               </label>
-              <textarea
-                rows={2}
-                maxLength={400}
-                value={hlDetail}
-                onChange={(e) => setHlDetail(e.target.value)}
-                placeholder={t('profile.highlightsDetailPlaceholder')}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+              <input
+                id="profile-edit-tagline"
+                type="text"
+                maxLength={140}
+                value={editTagline}
+                onChange={(e) => setEditTagline(e.target.value)}
+                placeholder="For example: Teacher, community organiser, or student"
+                className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 text-[14px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none"
               />
             </div>
-
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setHighlightEditorOpen(false)}
-                className="min-h-10 px-3.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+                onClick={() => setEditingSection(null)}
+                className="min-h-11 rounded-[22px] border border-gs-border bg-gs-surface px-4 text-[14px] font-semibold text-gs-text"
               >
-                {t('common.cancel')}
+                Cancel
               </button>
               <button
                 type="submit"
-                disabled={savingHighlight}
-                className="min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold disabled:opacity-60 transition"
+                disabled={saving}
+                className="min-h-11 rounded-[22px] bg-gs-green px-5 text-[14px] font-bold text-gs-surface disabled:opacity-60"
               >
-                {savingHighlight ? t('common.saving') : t('common.save')}
+                {saving ? 'Saving…' : 'Save'}
               </button>
             </div>
           </form>
         )}
-
-        <div className="px-4 sm:px-6 py-4">
-          {!canShowHighlights ? (
-            <p className="text-xs italic text-slate-400 py-2">
-              {t('profile.previewHiddenNote')}
-            </p>
-          ) : lifeHighlights.length === 0 ? (
-            <p className="text-sm italic text-slate-400 py-2">
-              {t('profile.highlightsEmpty')}
-            </p>
-          ) : (
-            <ul className="divide-y divide-slate-100">
-              {lifeHighlights.map((item) => (
-                <li
-                  key={item.id}
-                  className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-baseline gap-x-2">
-                      <h3 className="text-sm font-semibold text-slate-900">{item.title}</h3>
-                      {item.period && (
-                        <span className="text-xs font-medium text-slate-500 tabular-nums">
-                          {item.period}
-                        </span>
-                      )}
-                    </div>
-                    {item.detail && (
-                      <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
-                        {item.detail}
-                      </p>
-                    )}
-                  </div>
-                  {previewMode === 'owner' && (
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => openEditHighlight(item)}
-                        aria-label={`Edit ${item.title}`}
-                        className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-[#05224C] transition"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteHighlight(item.id)}
-                        disabled={savingHighlight}
-                        aria-label={`Remove ${item.title}`}
-                        className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-700 transition disabled:opacity-50"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
       </section>
 
-      {/* 4. STORIES, PHOTOS & VOICE NOTES CARD */}
-      <section className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-        <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-[#05224C]">
-              {t('profile.storiesHeading')}
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {t('profile.storiesSubtitle')}
-            </p>
+      {/* 2. COMPLETENESS PROMPT (asks for ONE missing item at a time; hidden in preview or when 100%) */}
+      {!isPreview && completeness.nextItem && (
+        <section
+          aria-label="Complete your profile"
+          className="rounded-2xl border border-gs-border bg-gs-surface p-3.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[15px] font-bold text-gs-text">Complete your profile</h2>
+            <span className="text-[12px] font-semibold text-gs-muted">
+              {completeness.percent}%
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('family')}
-            className="min-h-10 text-xs font-semibold text-sky-700 hover:text-[#05224C] self-start sm:self-auto"
-          >
-            {t('profile.openStoriesHub')} →
-          </button>
-        </div>
-
-        <div className="p-4 sm:p-6">
-          {previewMode === 'community' ? (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 flex items-center gap-2">
-              <Lock className="w-4 h-4 text-slate-500 shrink-0" />
-              <span>
-                Personal stories, photos, and voice notes are never visible to communities — only you or connected family accounts you explicitly pick.
-              </span>
-            </div>
-          ) : (
-            <PersonMemoriesPanel
-              variant="modal"
-              showPrompts={previewMode === 'owner'}
-              lockedPersonNumericId={0}
-              lockedPersonName="You"
-              selfTreePersonId={userOverview?.person?.id}
-              members={familyMembers}
-              selfDisplayName={fullName}
+          <div className="my-2 h-2 w-full overflow-hidden rounded bg-gs-field">
+            <div
+              className="h-full rounded bg-gs-green transition-all"
+              style={{ width: `${Math.max(completeness.percent, 8)}%` }}
             />
-          )}
-        </div>
-      </section>
-
-      {/* Connected Summary & Privacy Dashboard Bar */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-4">
-        <h2 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-          {t('profile.summaryHeading')}
-        </h2>
-        <div className="grid grid-cols-3 gap-3 text-center">
-          <button
-            type="button"
-            onClick={() => onNavigate('family')}
-            className="min-h-16 p-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/70 transition group"
-          >
-            <Users className="w-4 h-4 mx-auto text-slate-600 group-hover:text-[#05224C] mb-1" />
-            <div className="text-lg font-bold text-[#05224C] tabular-nums">{stats.familyCount}</div>
-            <div className="text-[11px] font-medium text-slate-500">{t('profile.familyMembersStat')}</div>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('community')}
-            className="min-h-16 p-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/70 transition group"
-          >
-            <Compass className="w-4 h-4 mx-auto text-slate-600 group-hover:text-[#05224C] mb-1" />
-            <div className="text-lg font-bold text-[#05224C] tabular-nums">{stats.communitiesCount}</div>
-            <div className="text-[11px] font-medium text-slate-500">{t('profile.communitiesStat')}</div>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('place')}
-            className="min-h-16 p-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/70 transition group"
-          >
-            <MapPin className="w-4 h-4 mx-auto text-slate-600 group-hover:text-[#05224C] mb-1" />
-            <div className="text-lg font-bold text-[#05224C] tabular-nums">{stats.placesCount}</div>
-            <div className="text-[11px] font-medium text-slate-500">{t('profile.placesStat')}</div>
-          </button>
-        </div>
-
-        <div className="p-4 rounded-xl bg-sky-50/60 border border-sky-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
-          <div className="flex items-center space-x-2.5">
-            <Settings className="w-4 h-4 text-sky-700 shrink-0" />
-            <span>{t('profile.privacyBarText')}</span>
           </div>
-          {onOpenPrivacyDashboard && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="min-w-0 flex-1 text-[13px] text-gs-muted">
+              {completeness.nextItem.nextLabel}
+            </p>
             <button
               type="button"
-              onClick={onOpenPrivacyDashboard}
-              className="min-h-11 px-4 py-2 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition"
+              onClick={completeness.nextItem.action}
+              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-[22px] bg-gs-green px-5 text-[15px] font-bold text-gs-surface transition hover:opacity-95"
             >
-              {t('profile.openPrivacyDashboard')}
+              Add
             </button>
-          )}
+          </div>
+        </section>
+      )}
+
+      {/* 3. COLLAPSIBLE SECTIONS */}
+      {visibleSectionsForRender.length === 0 && isPreview ? (
+        <section className="rounded-2xl border border-gs-border bg-gs-surface p-5 text-center space-y-2">
+          <p className="text-[14px] text-gs-muted">
+            No sections are currently shared with{' '}
+            {previewViewer === 'everyone'
+              ? 'everyone'
+              : previewViewer === 'connection'
+                ? 'connections'
+                : 'family'}
+            .
+          </p>
+        </section>
+      ) : (
+        <section
+          aria-label="Profile sections"
+          className="rounded-2xl border border-gs-border bg-gs-surface px-3.5 divide-y divide-gs-border"
+        >
+          {visibleSectionsForRender.map((key) => {
+            const meta = PROFILE_SECTION_META[key];
+            const audience = getSectionAudience(key);
+            const isOpen = expandedSection === key || editingSection === key;
+
+            return (
+              <div
+                key={key}
+                ref={(el) => {
+                  sectionRefs.current[key] = el;
+                }}
+              >
+                <button
+                  type="button"
+                  aria-expanded={isOpen}
+                  onClick={() => {
+                    if (editingSection === key) return;
+                    setExpandedSection((prev) => (prev === key ? null : key));
+                  }}
+                  className="flex min-h-[52px] w-full items-center gap-2 py-2 text-left"
+                >
+                  <span className="min-w-0 flex-1 text-[15px] font-semibold text-gs-text">
+                    {isPreview ? meta.otherPersonTitle : meta.title}
+                  </span>
+                  {!isPreview && (
+                    <span className="shrink-0 text-right text-[12px] text-gs-muted">
+                      {formatVisibleToLabel(audience)}
+                    </span>
+                  )}
+                  <ChevronRight
+                    className={`h-[18px] w-[18px] shrink-0 text-gs-muted transition-transform ${
+                      isOpen ? 'rotate-90' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {isOpen && (
+                  <div className="pb-3.5 pt-0.5 space-y-3 text-[14px] leading-relaxed text-gs-text">
+                    {/* --- ABOUT ME --- */}
+                    {key === 'about' &&
+                      (editingSection === 'about' && !isPreview ? (
+                        <form onSubmit={handleSaveAbout} className="space-y-3">
+                          <div className="space-y-1">
+                            <label
+                              htmlFor="profile-edit-bio"
+                              className="block text-[13px] font-semibold text-gs-text"
+                            >
+                              About me
+                            </label>
+                            <textarea
+                              id="profile-edit-bio"
+                              rows={3}
+                              maxLength={1000}
+                              value={editBio}
+                              onChange={(e) => setEditBio(e.target.value)}
+                              placeholder="Share a short note about yourself and your roots."
+                              className="w-full rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <span className="block text-[13px] font-semibold text-gs-text">
+                              Languages spoken
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {SUGGESTED_PROFILE_LANGUAGES.map((lang) => {
+                                const selected = editLanguages.some(
+                                  (l) => l.toLowerCase() === lang.toLowerCase(),
+                                );
+                                return (
+                                  <button
+                                    key={lang}
+                                    type="button"
+                                    onClick={() =>
+                                      setEditLanguages((prev) =>
+                                        selected
+                                          ? prev.filter(
+                                              (l) => l.toLowerCase() !== lang.toLowerCase(),
+                                            )
+                                          : [...prev, lang],
+                                      )
+                                    }
+                                    className={`min-h-9 rounded-2xl border px-3 text-[12px] font-semibold transition ${
+                                      selected
+                                        ? 'border-gs-green bg-gs-green-tint text-gs-green'
+                                        : 'border-gs-border bg-gs-surface text-gs-muted hover:text-gs-text'
+                                    }`}
+                                  >
+                                    {lang}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="flex gap-2 pt-1">
+                              <input
+                                type="text"
+                                maxLength={40}
+                                value={customLanguage}
+                                onChange={(e) => setCustomLanguage(e.target.value)}
+                                placeholder="Add another language"
+                                className="min-h-11 flex-1 rounded-xl border border-gs-border bg-gs-bg px-3 text-[13px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const cleaned = customLanguage.trim();
+                                  if (!cleaned) return;
+                                  setEditLanguages((prev) =>
+                                    normalizeLanguagesList([...prev, cleaned]),
+                                  );
+                                  setCustomLanguage('');
+                                }}
+                                className="min-h-11 rounded-xl border border-gs-border bg-gs-surface px-3.5 text-[13px] font-bold text-gs-green"
+                              >
+                                Add
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingSection(null)}
+                              className="min-h-11 rounded-[22px] border border-gs-border bg-gs-surface px-4 text-[14px] font-semibold text-gs-text"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={saving}
+                              className="min-h-11 rounded-[22px] bg-gs-green px-5 text-[14px] font-bold text-gs-surface disabled:opacity-60"
+                            >
+                              {saving ? 'Saving…' : 'Save'}
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <div className="space-y-2">
+                          {bio ? (
+                            <p className="whitespace-pre-line break-words">{bio}</p>
+                          ) : (
+                            <p className="text-[13px] text-gs-muted">{meta.emptyPrompt}</p>
+                          )}
+                          {languages.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-1">
+                              {languages.map((lang) => (
+                                <span
+                                  key={lang}
+                                  className="inline-flex items-center rounded-2xl bg-gs-field px-2.5 py-1 text-[12px] font-semibold text-gs-text"
+                                >
+                                  {lang}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+
+                    {/* --- PLACES --- */}
+                    {key === 'places' &&
+                      (editingSection === 'places' && !isPreview ? (
+                        <form onSubmit={handleSavePlaces} className="space-y-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <label
+                                htmlFor="profile-origin-place"
+                                className="block text-[13px] font-semibold text-gs-text"
+                              >
+                                Place of origin (town or village)
+                              </label>
+                              <input
+                                id="profile-origin-place"
+                                type="text"
+                                maxLength={120}
+                                value={editOriginPlace}
+                                onChange={(e) => setEditOriginPlace(e.target.value)}
+                                placeholder="For example: Orba"
+                                className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 text-[14px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label
+                                htmlFor="profile-origin-country"
+                                className="block text-[13px] font-semibold text-gs-text"
+                              >
+                                Country
+                              </label>
+                              <input
+                                id="profile-origin-country"
+                                type="text"
+                                maxLength={100}
+                                value={editOriginCountry}
+                                onChange={(e) => setEditOriginCountry(e.target.value)}
+                                placeholder="For example: Nigeria"
+                                className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 text-[14px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                          <div className="space-y-1">
+                            <label
+                              htmlFor="profile-current-city"
+                              className="block text-[13px] font-semibold text-gs-text"
+                            >
+                              Where I live (city or country only)
+                            </label>
+                            <input
+                              id="profile-current-city"
+                              type="text"
+                              maxLength={120}
+                              value={editCurrentCity}
+                              onChange={(e) => setEditCurrentCity(e.target.value)}
+                              placeholder="For example: Enugu or London"
+                              className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 text-[14px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none"
+                            />
+                          </div>
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingSection(null)}
+                              className="min-h-11 rounded-[22px] border border-gs-border bg-gs-surface px-4 text-[14px] font-semibold text-gs-text"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={saving}
+                              className="min-h-11 rounded-[22px] bg-gs-green px-5 text-[14px] font-bold text-gs-surface disabled:opacity-60"
+                            >
+                              {saving ? 'Saving…' : 'Save'}
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <div className="space-y-2">
+                          {primaryOriginPlace.name ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[13px] text-gs-muted">Place of origin:</span>
+                              {onOpenPlace ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenPlace({
+                                      name: primaryOriginPlace.name,
+                                      country: primaryOriginPlace.country || undefined,
+                                    })
+                                  }
+                                  className="inline-flex items-center rounded-2xl bg-gs-green-tint px-3 py-1 text-[13px] font-semibold text-gs-green hover:underline"
+                                >
+                                  {[primaryOriginPlace.name, primaryOriginPlace.country]
+                                    .filter(Boolean)
+                                    .join(', ')}
+                                </button>
+                              ) : (
+                                <span className="font-semibold text-gs-text">
+                                  {[primaryOriginPlace.name, primaryOriginPlace.country]
+                                    .filter(Boolean)
+                                    .join(', ')}
+                                </span>
+                              )}
+                            </div>
+                          ) : null}
+
+                          {currentCity ? (
+                            <p className="text-[14px] text-gs-text">
+                              <span className="text-[13px] text-gs-muted">Lives in: </span>
+                              {currentCity}
+                            </p>
+                          ) : null}
+
+                          {!primaryOriginPlace.name && !currentCity && (
+                            <p className="text-[13px] text-gs-muted">{meta.emptyPrompt}</p>
+                          )}
+                        </div>
+                      ))}
+
+                    {/* --- FAMILY CONNECTIONS --- */}
+                    {key === 'family' && (
+                      <div className="space-y-2">
+                        {familyMembers.length === 0 ? (
+                          <p className="text-[13px] text-gs-muted">{meta.emptyPrompt}</p>
+                        ) : (
+                          <ul className="space-y-1.5">
+                            {familyMembers.slice(0, 6).map((m) => (
+                              <li
+                                key={m.relationshipId || m.personId}
+                                className="flex items-center justify-between gap-2 text-[14px]"
+                              >
+                                <span className="truncate font-semibold text-gs-text">
+                                  {`${m.firstName} ${m.lastName}`.trim()}
+                                </span>
+                                <span className="shrink-0 text-[12px] text-gs-muted capitalize">
+                                  {m.relationshipType}
+                                </span>
+                              </li>
+                            ))}
+                            {familyMembers.length > 6 && (
+                              <li className="text-[12px] text-gs-muted">
+                                +{familyMembers.length - 6} more in your family tree
+                              </li>
+                            )}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+
+                    {/* --- CONNECTIONS --- */}
+                    {key === 'connections' && (
+                      <div className="space-y-2">
+                        {connections.length === 0 ? (
+                          <p className="text-[13px] text-gs-muted">{meta.emptyPrompt}</p>
+                        ) : (
+                          <ul className="space-y-1.5">
+                            {connections.slice(0, 6).map((c) => {
+                              const otherName =
+                                c.uidA === currentUser?.uid ? c.nameB : c.nameA;
+                              return (
+                                <li
+                                  key={c.id}
+                                  className="flex items-center justify-between gap-2 text-[14px]"
+                                >
+                                  <span className="truncate font-semibold text-gs-text">
+                                    {otherName}
+                                  </span>
+                                  {c.reason && (
+                                    <span className="shrink-0 text-[12px] text-gs-muted">
+                                      {c.reason}
+                                    </span>
+                                  )}
+                                </li>
+                              );
+                            })}
+                            {connections.length > 6 && (
+                              <li className="text-[12px] text-gs-muted">
+                                +{connections.length - 6} more connections
+                              </li>
+                            )}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+
+                    {/* --- COMMUNITIES --- */}
+                    {key === 'communities' && (
+                      <div className="space-y-2">
+                        {communities.length === 0 ? (
+                          <p className="text-[13px] text-gs-muted">{meta.emptyPrompt}</p>
+                        ) : (
+                          <div className="flex flex-wrap gap-2">
+                            {communities.map((c) => (
+                              <span
+                                key={c.connectionId || c.communityId}
+                                className="inline-flex items-center rounded-2xl bg-gs-green-tint px-3 py-1 text-[13px] font-semibold text-gs-green"
+                              >
+                                {c.name}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* --- INTERESTS AND TRAITS --- */}
+                    {key === 'traits' &&
+                      (editingSection === 'traits' && !isPreview ? (
+                        <div className="space-y-3">
+                          <p className="text-[12px] text-gs-muted">
+                            Traits are chosen by you and never guessed by GeoSmart.
+                          </p>
+                          <TraitCatalogPicker
+                            uid={currentUser?.uid || ''}
+                            value={editTraits}
+                            onChange={setEditTraits}
+                            disabled={saving}
+                          />
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingSection(null)}
+                              className="min-h-11 rounded-[22px] border border-gs-border bg-gs-surface px-4 text-[14px] font-semibold text-gs-text"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void handleSaveTraits()}
+                              className="min-h-11 rounded-[22px] bg-gs-green px-5 text-[14px] font-bold text-gs-surface disabled:opacity-60"
+                            >
+                              {saving ? 'Saving…' : 'Save'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {traits.length === 0 ? (
+                            <p className="text-[13px] text-gs-muted">{meta.emptyPrompt}</p>
+                          ) : (
+                            <div className="flex flex-wrap gap-2">
+                              {traits.map((tr) => (
+                                <span
+                                  key={tr.id}
+                                  className="inline-flex items-center rounded-2xl border border-gs-green/25 bg-gs-green-tint px-3 py-1 text-[13px] font-semibold text-gs-green"
+                                >
+                                  {tr.name}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+
+                    {/* --- LIFE HIGHLIGHTS (including optional work and school) --- */}
+                    {key === 'highlights' &&
+                      (editingSection === 'highlights' && !isPreview ? (
+                        <form onSubmit={handleSaveHighlights} className="space-y-3">
+                          <p className="text-[12px] text-gs-muted">
+                            Work and school are optional and are used only to suggest people you
+                            may know if you allow it.
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <label
+                                htmlFor="profile-work"
+                                className="block text-[13px] font-semibold text-gs-text"
+                              >
+                                Work (optional)
+                              </label>
+                              <input
+                                id="profile-work"
+                                type="text"
+                                maxLength={160}
+                                value={editWork}
+                                onChange={(e) => setEditWork(e.target.value)}
+                                placeholder="Role or workplace"
+                                className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 text-[14px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label
+                                htmlFor="profile-school"
+                                className="block text-[13px] font-semibold text-gs-text"
+                              >
+                                School (optional)
+                              </label>
+                              <input
+                                id="profile-school"
+                                type="text"
+                                maxLength={160}
+                                value={editSchool}
+                                onChange={(e) => setEditSchool(e.target.value)}
+                                placeholder="School or university"
+                                className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 text-[14px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          {editHighlights.length > 0 && (
+                            <ul className="space-y-2">
+                              {editHighlights.map((item) => (
+                                <li
+                                  key={item.id}
+                                  className="flex items-start justify-between gap-2 rounded-xl border border-gs-border bg-gs-bg p-2.5"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-[13px] font-bold text-gs-text break-words">
+                                      {item.title}
+                                    </p>
+                                    {item.period && (
+                                      <p className="text-[12px] text-gs-muted">{item.period}</p>
+                                    )}
+                                    {item.detail && (
+                                      <p className="mt-0.5 text-[12px] text-gs-muted break-words">
+                                        {item.detail}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${item.title}`}
+                                    onClick={() =>
+                                      setEditHighlights((prev) =>
+                                        prev.filter((h) => h.id !== item.id),
+                                      )
+                                    }
+                                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gs-muted hover:bg-gs-error-bg hover:text-gs-error-fg"
+                                  >
+                                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          <div className="rounded-xl border border-gs-border bg-gs-bg p-3 space-y-2.5">
+                            <p className="text-[13px] font-semibold text-gs-text">
+                              Add a life highlight
+                            </p>
+                            <input
+                              type="text"
+                              maxLength={120}
+                              value={newHlTitle}
+                              onChange={(e) => setNewHlTitle(e.target.value)}
+                              placeholder="Milestone title"
+                              className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-surface px-3 text-[13px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none"
+                            />
+                            <input
+                              type="text"
+                              maxLength={40}
+                              value={newHlPeriod}
+                              onChange={(e) => setNewHlPeriod(e.target.value)}
+                              placeholder="Year or period (optional)"
+                              className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-surface px-3 text-[13px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none"
+                            />
+                            <textarea
+                              rows={2}
+                              maxLength={400}
+                              value={newHlDetail}
+                              onChange={(e) => setNewHlDetail(e.target.value)}
+                              placeholder="Short note (optional)"
+                              className="w-full rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[13px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none"
+                            />
+                            {newHlTitle.trim() && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditHighlights((prev) => [
+                                    ...prev,
+                                    {
+                                      id: `hl_${Date.now().toString(36)}`,
+                                      title: newHlTitle.trim().slice(0, 120),
+                                      period: newHlPeriod.trim().slice(0, 40),
+                                      detail: newHlDetail.trim().slice(0, 400),
+                                    },
+                                  ]);
+                                  setNewHlTitle('');
+                                  setNewHlPeriod('');
+                                  setNewHlDetail('');
+                                }}
+                                className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-gs-green bg-gs-surface px-3 text-[13px] font-bold text-gs-green"
+                              >
+                                <Plus className="h-4 w-4" aria-hidden="true" />
+                                <span>Add highlight to list</span>
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingSection(null)}
+                              className="min-h-11 rounded-[22px] border border-gs-border bg-gs-surface px-4 text-[14px] font-semibold text-gs-text"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={saving}
+                              className="min-h-11 rounded-[22px] bg-gs-green px-5 text-[14px] font-bold text-gs-surface disabled:opacity-60"
+                            >
+                              {saving ? 'Saving…' : 'Save'}
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <div className="space-y-2">
+                          {workValue && (
+                            <p className="text-[14px] text-gs-text break-words">
+                              <span className="text-[13px] text-gs-muted">Work: </span>
+                              {workValue}
+                            </p>
+                          )}
+                          {schoolValue && (
+                            <p className="text-[14px] text-gs-text break-words">
+                              <span className="text-[13px] text-gs-muted">School: </span>
+                              {schoolValue}
+                            </p>
+                          )}
+                          {lifeHighlights.length > 0 && (
+                            <ul className="space-y-1.5 pt-1">
+                              {lifeHighlights.map((item) => (
+                                <li key={item.id} className="text-[14px]">
+                                  <span className="font-semibold text-gs-text">{item.title}</span>
+                                  {item.period && (
+                                    <span className="text-[12px] text-gs-muted">
+                                      {' '}
+                                      · {item.period}
+                                    </span>
+                                  )}
+                                  {item.detail && (
+                                    <p className="text-[13px] text-gs-muted break-words">
+                                      {item.detail}
+                                    </p>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          {!workValue && !schoolValue && lifeHighlights.length === 0 && (
+                            <p className="text-[13px] text-gs-muted">{meta.emptyPrompt}</p>
+                          )}
+                        </div>
+                      ))}
+
+                    {/* Section action row (hidden in preview or while editing that section) */}
+                    {!isPreview && editingSection !== key && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => openSectionEditor(key)}
+                          className="inline-flex min-h-11 items-center text-[14px] font-bold text-gs-green hover:underline"
+                        >
+                          {meta.editLabel}
+                        </button>
+                        {onOpenPrivacySection && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenPrivacySection(key)}
+                            className="inline-flex min-h-11 items-center gap-1.5 text-[13px] font-semibold text-gs-muted hover:text-gs-green"
+                          >
+                            <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>Who sees this: {formatAudienceLabel(audience)}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {/* Subtle privacy shortcut at bottom of own profile */}
+      {!isPreview && onOpenPrivacyOverview && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1">
+          <button
+            type="button"
+            onClick={onOpenPrivacyOverview}
+            className="inline-flex min-h-11 items-center gap-1.5 text-[14px] font-bold text-gs-green hover:underline"
+          >
+            <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Who sees what</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPreviewViewer('everyone')}
+            className="inline-flex min-h-11 items-center gap-1.5 text-[13px] font-semibold text-gs-muted hover:text-gs-text"
+          >
+            <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Preview as others see you</span>
+          </button>
         </div>
-      </section>
+      )}
+
+      {isPreview && (
+        <p className="px-1 text-[13px] text-gs-muted">
+          You see only the sections you chose to show to{' '}
+          {previewViewer === 'everyone'
+            ? 'everyone'
+            : previewViewer === 'connection'
+              ? 'connections'
+              : 'family'}
+          . Sections not shared with this audience are hidden completely.
+        </p>
+      )}
 
       {showAvatarStudio && (
         <Suspense fallback={null}>
           <AvatarStudioModal
             isOpen={showAvatarStudio}
-            onClose={() => setShowAvatarStudio(false)}
             firstName={firstName}
             lastName={lastName}
-            displayName={fullName}
-            initialAvatarUrl={avatarUrl}
-            initialAvatarStyle={avatarStyle}
+            currentAvatarUrl={avatarUrl}
+            currentAvatarStyle={avatarStyle}
+            onClose={() => setShowAvatarStudio(false)}
             onSave={handleSaveAvatar}
           />
         </Suspense>
-      )}
-    </div>
-  );
-};
-
-interface AboutFieldRowProps {
-  icon?: React.ReactNode;
-  label: string;
-  value: string;
-  emptyText: string;
-  multiline?: boolean;
-  visible: boolean;
-  hiddenNote: string;
-  fieldKey: PersonProfileFieldKey;
-  visibility: FieldVisibilityLevel;
-  audienceContext: AudienceContext;
-  previewMode: PreviewMode;
-  saving: boolean;
-  onChangeVisibility: (level: FieldVisibilityLevel) => void;
-}
-
-const AboutFieldRow: React.FC<AboutFieldRowProps> = ({
-  icon,
-  label,
-  value,
-  emptyText,
-  multiline = false,
-  visible,
-  hiddenNote,
-  visibility,
-  audienceContext,
-  previewMode,
-  saving,
-  onChangeVisibility,
-}) => {
-  return (
-    <div className="px-4 sm:px-6 py-4 flex items-start justify-between gap-3">
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-          {icon}
-          <span>{label}</span>
-        </div>
-
-        {!visible ? (
-          <p className="text-xs italic text-slate-400">{hiddenNote}</p>
-        ) : value ? (
-          <p
-            className={`text-sm text-slate-800 leading-relaxed ${
-              multiline ? 'whitespace-pre-line' : ''
-            }`}
-          >
-            {value}
-          </p>
-        ) : (
-          <p className="text-sm italic text-slate-400">{emptyText}</p>
-        )}
-
-        {previewMode === 'owner' && (
-          <p className="text-xs text-slate-500 pt-0.5">
-            {describeFieldAudience(visibility, audienceContext)}
-          </p>
-        )}
-      </div>
-
-      {previewMode === 'owner' && (
-        <div className="shrink-0">
-          <FieldVisibilityControl
-            fieldLabel={label}
-            value={visibility}
-            disabled={saving}
-            onChange={onChangeVisibility}
-            variant="icon"
-          />
-        </div>
       )}
     </div>
   );

@@ -161,25 +161,25 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
   return (
     <section
       aria-labelledby="kin-suggestions-inbox-heading"
-      className="bg-white rounded-2xl border border-slate-200 overflow-hidden"
+      className="bg-gs-surface rounded-2xl border border-gs-border overflow-hidden"
     >
-      <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="px-4 sm:px-6 py-4 border-b border-gs-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-start gap-2.5 min-w-0">
-          <Inbox className="w-5 h-5 text-[#05224C] shrink-0 mt-0.5" />
+          <Inbox className="w-5 h-5 text-gs-green shrink-0 mt-0.5" aria-hidden="true" />
           <div className="min-w-0">
             <h2
               id="kin-suggestions-inbox-heading"
-              className="text-base font-bold text-[#05224C] flex flex-wrap items-center gap-2"
+              className="text-base font-bold text-gs-text flex flex-wrap items-center gap-2"
             >
               <span>Suggestions from Family</span>
               {pendingSuggestions.length > 0 && (
-                <span className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5 tabular-nums">
+                <span className="text-xs font-semibold text-gs-warning-fg bg-gs-warning-bg rounded-xl px-2.5 py-0.5 tabular-nums">
                   {pendingSuggestions.length} pending
                 </span>
               )}
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
-              <Lock className="w-3 h-3 shrink-0" />
+            <p className="text-xs text-gs-muted mt-0.5 flex items-center gap-1">
+              <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
               <span>
                 Visible only to you and the relative who suggested each item until you accept it.
               </span>
@@ -192,7 +192,7 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
             <button
               type="button"
               onClick={() => setShowHistory((prev) => !prev)}
-              className="min-h-10 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition whitespace-nowrap"
+              className="min-h-11 inline-flex items-center gap-1 px-3 py-1.5 rounded-[22px] border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text transition whitespace-nowrap"
             >
               <span>History ({reviewedSuggestions.length})</span>
               {showHistory ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -202,7 +202,7 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
             <button
               type="button"
               onClick={() => setShowBlocked((prev) => !prev)}
-              className="min-h-10 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition whitespace-nowrap"
+              className="min-h-11 inline-flex items-center gap-1 px-3 py-1.5 rounded-[22px] border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text transition whitespace-nowrap"
             >
               <span>Blocked ({blockedRelatives.length})</span>
               {showBlocked ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -214,9 +214,9 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
       {noticeMsg && (
         <div
           role="status"
-          className="mx-4 sm:mx-6 mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900 flex items-center gap-2"
+          className="mx-4 sm:mx-6 mt-3 rounded-xl bg-gs-success-bg px-3.5 py-2.5 text-xs font-medium text-gs-success-fg flex items-center gap-2"
         >
-          <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+          <Check className="w-4 h-4 text-gs-success-fg shrink-0" aria-hidden="true" />
           <span>{noticeMsg}</span>
         </div>
       )}
@@ -224,18 +224,18 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
       {errorMsg && (
         <div
           role="alert"
-          className="mx-4 sm:mx-6 mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+          className="mx-4 sm:mx-6 mt-3 rounded-xl bg-gs-error-bg px-3.5 py-2.5 text-xs font-medium text-gs-error-fg"
         >
           {errorMsg}
         </div>
       )}
 
       {pendingSuggestions.length === 0 ? (
-        <div className="px-4 sm:px-6 py-4 text-xs text-slate-500">
+        <div className="px-4 sm:px-6 py-4 text-xs text-gs-muted">
           No pending trait or fact suggestions from confirmed relatives right now.
         </div>
       ) : (
-        <ul className="divide-y divide-slate-100">
+        <ul className="divide-y divide-gs-border">
           {pendingSuggestions.map((sug) => {
             const isBusy = busyId === sug.id;
             const isBlockingThis = confirmBlockTarget?.sugId === sug.id;
@@ -243,59 +243,59 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
               <li key={sug.id} className="px-4 sm:px-6 py-4 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                   <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600">
-                      <span className="font-semibold text-slate-900">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gs-muted">
+                      <span className="font-semibold text-gs-text">
                         Suggested by {sug.suggesterName}
                       </span>
                       <span>·</span>
                       <span className="capitalize">{sug.relationshipLabel}</span>
                       <span>·</span>
-                      <span className="tabular-nums text-slate-400">
+                      <span className="tabular-nums text-gs-muted">
                         {new Date(sug.createdAt).toLocaleDateString()}
                       </span>
                     </div>
 
                     {sug.kind === 'trait' && sug.trait ? (
                       <div className="pt-0.5 flex flex-wrap items-center gap-2">
-                        <Tag className="w-4 h-4 text-sky-700 shrink-0" />
-                        <span className="text-sm font-semibold text-slate-900">{sug.trait.name}</span>
-                        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 border border-slate-200 bg-slate-50 rounded px-1.5 py-0.5">
+                        <Tag className="w-4 h-4 text-gs-green shrink-0" aria-hidden="true" />
+                        <span className="text-sm font-semibold text-gs-text">{sug.trait.name}</span>
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-gs-muted border border-gs-border bg-gs-field rounded-lg px-2 py-0.5">
                           {TRAIT_CATEGORY_LABELS[sug.trait.category]}
                         </span>
                       </div>
                     ) : sug.factField === 'lifeHighlight' && sug.factHighlight ? (
                       <div className="pt-0.5 space-y-0.5">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-800">
-                          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-gs-green">
+                          <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           <span>Life Highlight</span>
                         </div>
-                        <p className="text-sm font-semibold text-slate-900">
+                        <p className="text-sm font-semibold text-gs-text">
                           {sug.factHighlight.title}
                           {sug.factHighlight.period && (
-                            <span className="ml-1.5 font-normal text-slate-500">
+                            <span className="ml-1.5 font-normal text-gs-muted">
                               ({sug.factHighlight.period})
                             </span>
                           )}
                         </p>
                         {sug.factHighlight.detail && (
-                          <p className="text-xs text-slate-700 leading-relaxed">
+                          <p className="text-xs text-gs-muted leading-relaxed">
                             {sug.factHighlight.detail}
                           </p>
                         )}
                       </div>
                     ) : (
                       <div className="pt-0.5 space-y-0.5">
-                        <span className="block text-xs font-semibold text-sky-800">
+                        <span className="block text-xs font-semibold text-gs-green">
                           {sug.factField ? KIN_SUGGESTION_FACT_LABELS[sug.factField] : 'Profile fact'}
                         </span>
-                        <p className="text-sm text-slate-900 whitespace-pre-line leading-relaxed">
+                        <p className="text-sm text-gs-text whitespace-pre-line leading-relaxed">
                           {sug.factValue}
                         </p>
                       </div>
                     )}
 
                     {sug.note && (
-                      <p className="text-xs text-slate-600 italic pt-0.5">
+                      <p className="text-xs text-gs-muted italic pt-0.5">
                         Note from {sug.suggesterName}: &ldquo;{sug.note}&rdquo;
                       </p>
                     )}
@@ -303,9 +303,9 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                 </div>
 
                 {isBlockingThis ? (
-                  <div className="rounded-xl border border-red-200 bg-red-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
-                    <div className="flex items-start gap-2 text-red-900">
-                      <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <div className="rounded-xl bg-gs-error-bg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                    <div className="flex items-start gap-2 text-gs-error-fg">
+                      <ShieldAlert className="w-4 h-4 text-gs-error-fg shrink-0 mt-0.5" aria-hidden="true" />
                       <span>
                         Hide from &amp; block <strong>{sug.suggesterName}</strong>? They cannot see, search for, invite, or suggest anything about you. <strong>No notification is sent to them.</strong>
                       </span>
@@ -315,7 +315,7 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                         type="button"
                         disabled={isBusy}
                         onClick={() => setConfirmBlockTarget(null)}
-                        className="min-h-11 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        className="min-h-11 px-3.5 py-1.5 rounded-[22px] bg-gs-surface border border-gs-border text-xs font-semibold text-gs-text hover:bg-gs-field"
                       >
                         Cancel
                       </button>
@@ -323,7 +323,7 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleConfirmBlock()}
-                        className="min-h-11 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-60"
+                        className="min-h-11 px-3.5 py-1.5 rounded-[22px] bg-gs-error-fg text-white text-xs font-semibold whitespace-nowrap disabled:opacity-60"
                       >
                         {isBusy ? 'Hiding…' : 'Hide silently'}
                       </button>
@@ -335,19 +335,19 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleDecision(sug, 'accept')}
-                      className="min-h-11 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-60"
+                      className="min-h-11 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-xs font-bold whitespace-nowrap transition disabled:opacity-60"
                     >
-                      <Check className="w-4 h-4" />
+                      <Check className="w-4 h-4" aria-hidden="true" />
                       <span>{isBusy ? 'Saving…' : 'Accept & add'}</span>
                     </button>
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleDecision(sug, 'reject')}
-                      className="min-h-11 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap transition disabled:opacity-60"
+                      className="min-h-11 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[22px] border border-gs-border bg-gs-surface hover:bg-gs-field text-gs-text text-xs font-semibold whitespace-nowrap transition disabled:opacity-60"
                     >
-                      <X className="w-4 h-4" />
-                      <span>Reject</span>
+                      <X className="w-4 h-4" aria-hidden="true" />
+                      <span>Decline</span>
                     </button>
                     <button
                       type="button"
@@ -359,9 +359,9 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                           suggesterName: sug.suggesterName,
                         })
                       }
-                      className="min-h-11 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-red-700 hover:bg-red-50 text-xs font-medium whitespace-nowrap transition sm:ml-auto"
+                      className="min-h-11 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[22px] text-gs-error-fg hover:bg-gs-error-bg text-xs font-medium whitespace-nowrap transition sm:ml-auto"
                     >
-                      <UserX className="w-4 h-4" />
+                      <UserX className="w-4 h-4" aria-hidden="true" />
                       <span>Hide &amp; block</span>
                     </button>
                   </div>
@@ -373,11 +373,11 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
       )}
 
       {showHistory && reviewedSuggestions.length > 0 && (
-        <div className="border-t border-slate-200 bg-slate-50/70 px-4 sm:px-6 py-4 space-y-2.5">
-          <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+        <div className="border-t border-gs-border bg-gs-bg px-4 sm:px-6 py-4 space-y-2.5">
+          <h3 className="text-xs font-bold uppercase tracking-wide text-gs-muted">
             Reviewed Suggestions
           </h3>
-          <ul className="divide-y divide-slate-200/80 border border-slate-200 rounded-xl bg-white">
+          <ul className="divide-y divide-gs-border border border-gs-border rounded-xl bg-gs-surface">
             {reviewedSuggestions.map((sug) => {
               const summary =
                 sug.kind === 'trait' && sug.trait
@@ -393,19 +393,19 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                   className="px-3.5 py-3 flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <p className="font-semibold text-slate-900 truncate">
+                    <p className="font-semibold text-gs-text truncate">
                       {summary}
                     </p>
-                    <p className="text-slate-500">
+                    <p className="text-gs-muted">
                       Suggested by {sug.suggesterName} ·{' '}
                       <span
                         className={
                           sug.status === 'accepted'
-                            ? 'text-emerald-700 font-semibold'
-                            : 'text-slate-600 font-medium'
+                            ? 'text-gs-success-fg font-semibold'
+                            : 'text-gs-muted font-medium'
                         }
                       >
-                        {sug.status === 'accepted' ? 'Accepted' : 'Rejected'}
+                        {sug.status === 'accepted' ? 'Accepted' : 'Declined'}
                       </span>
                     </p>
                   </div>
@@ -414,9 +414,9 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                     aria-label={`Remove ${summary} from history`}
                     disabled={busyId === `del:${sug.id}`}
                     onClick={() => void handleDismissHistoryItem(sug)}
-                    className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-700 transition shrink-0"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-gs-muted hover:bg-gs-error-bg hover:text-gs-error-fg transition shrink-0"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </li>
               );
@@ -426,14 +426,14 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
       )}
 
       {showBlocked && blockedRelatives.length > 0 && (
-        <div className="border-t border-slate-200 bg-slate-50/70 px-4 sm:px-6 py-4 space-y-2.5">
-          <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+        <div className="border-t border-gs-border bg-gs-bg px-4 sm:px-6 py-4 space-y-2.5">
+          <h3 className="text-xs font-bold uppercase tracking-wide text-gs-muted">
             Hidden &amp; Blocked Relatives
           </h3>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-gs-muted">
             Hidden relatives cannot see, search for, invite, or suggest anything about you. They are never notified.
           </p>
-          <ul className="divide-y divide-slate-200/80 border border-slate-200 rounded-xl bg-white">
+          <ul className="divide-y divide-gs-border border border-gs-border rounded-xl bg-gs-surface">
             {blockedRelatives.map((rel) => {
               const unblocking = busyId === `unblock:${rel.id}`;
               return (
@@ -442,8 +442,8 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                   className="px-3.5 py-3 flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-semibold text-slate-900 truncate">{rel.blockedName}</p>
-                    <p className="text-slate-500 tabular-nums">
+                    <p className="font-semibold text-gs-text truncate">{rel.blockedName}</p>
+                    <p className="text-gs-muted tabular-nums">
                       Hidden silently on {new Date(rel.createdAt).toLocaleDateString()}
                     </p>
                   </div>
@@ -451,9 +451,9 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                     type="button"
                     disabled={unblocking}
                     onClick={() => void handleUnblock(rel)}
-                    className="min-h-11 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] whitespace-nowrap shrink-0 disabled:opacity-60"
+                    className="min-h-11 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[22px] border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text whitespace-nowrap shrink-0 disabled:opacity-60"
                   >
-                    <UserCheck className="w-3.5 h-3.5" />
+                    <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{unblocking ? 'Removing…' : 'Remove hide'}</span>
                   </button>
                 </li>

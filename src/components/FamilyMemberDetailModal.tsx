@@ -1,6 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  X,
   MapPin,
   Copy,
   Check,
@@ -16,20 +15,23 @@ import {
   FileText,
   Briefcase,
   Languages,
-  Tag,
   Sparkles,
   UserCheck,
-  UserX,
   EyeOff,
   ShieldCheck,
+  ChevronRight,
+  ChevronDown,
+  X,
 } from 'lucide-react';
 import { isUnder18Ymd } from '../lib/age-utils.ts';
-import { TRAIT_CATEGORY_LABELS } from '../lib/trait-catalog.ts';
+import { normalizeTraitTerm } from '../lib/trait-catalog.ts';
+import { getVisibleAcceptedTraitsForNode } from '../lib/family-tree-traits.ts';
 import type {
   BranchPermissionLevel,
   FamilyMemberWithPerson,
   FamilyTreeNode,
   InvitationShareMode,
+  PlaceTarget,
   RelationshipConfidence,
   RelationshipType,
 } from '../types.ts';
@@ -53,6 +55,7 @@ import {
   blockRelativeFs,
   createFamilyInvitationFs,
   listBlockedRelativesFs,
+  parsePlaceTargetFromLabel,
   recordBranchShareChannelFs,
   unblockRelativeFs,
   updateFamilyRelationshipFs,
@@ -69,6 +72,7 @@ import {
 
 interface FamilyMemberDetailModalProps {
   node: FamilyTreeNode | null;
+  selfNode?: FamilyTreeNode | null;
   onClose: () => void;
   idToken: string | null;
   onUpdated: () => void;
@@ -76,17 +80,24 @@ interface FamilyMemberDetailModalProps {
   existingMembers?: FamilyMemberWithPerson[];
   onAddRelativeFor?: (anchorPersonId: number, defaultRelType?: RelationshipType) => void;
   onSelectPerson?: (personId: number) => void;
+  onMessage?: (node: FamilyTreeNode) => void;
+  onNavigateToPlaces?: () => void;
+  onOpenPlace?: (target: PlaceTarget) => void;
   initialEditOpen?: boolean;
 }
 
 export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = ({
   node,
+  selfNode = null,
   onClose,
   onUpdated,
   onRemove,
   existingMembers = [],
   onAddRelativeFor,
   onSelectPerson,
+  onMessage,
+  onNavigateToPlaces,
+  onOpenPlace,
   initialEditOpen = false,
 }) => {
   const { currentUser } = useAuth();
@@ -369,7 +380,12 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       setEditConfidence('confirmed');
       onUpdated();
     } catch (err: any) {
-      setEditError(err.message || 'Failed to confirm relationship status');
+      setEditError(
+        formatFirestoreUiError(
+          err,
+          "We couldn't confirm that relationship right now. Check your connection and try again.",
+        ),
+      );
     } finally {
       setConfirmingStatus(false);
     }
@@ -400,7 +416,12 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       setCopiedField(null);
       onUpdated();
     } catch (err: any) {
-      setInviteError(err.message || 'Failed to create invitation');
+      setInviteError(
+        formatFirestoreUiError(
+          err,
+          "We couldn't create that invitation right now. Check your connection and try again.",
+        ),
+      );
     } finally {
       setInviting(false);
     }
@@ -451,7 +472,12 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       setEditPopupMode(null);
       onUpdated();
     } catch (err: any) {
-      setEditError(err.message || 'Failed to update relationship');
+      setEditError(
+        formatFirestoreUiError(
+          err,
+          "We couldn't save those changes right now. Check your connection and try again.",
+        ),
+      );
     } finally {
       setSavingEdit(false);
     }
@@ -630,6 +656,55 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
     });
   }
 
+  const visibleTraits = useMemo(
+    () => (isBlockedRelative ? [] : getVisibleAcceptedTraitsForNode(node)),
+    [isBlockedRelative, node],
+  );
+
+  const selfTraits = useMemo(
+    () => (selfNode ? getVisibleAcceptedTraitsForNode(selfNode) : []),
+    [selfNode],
+  );
+
+  const selfTraitKeys = useMemo(
+    () => new Set(selfTraits.map((tr) => `${tr.category}::${normalizeTraitTerm(tr.name)}`)),
+    [selfTraits],
+  );
+
+  const sharedTraits = useMemo(
+    () =>
+      isSelf || isBlockedRelative || isMinorNode
+        ? []
+        : visibleTraits.filter((tr) =>
+            selfTraitKeys.has(`${tr.category}::${normalizeTraitTerm(tr.name)}`),
+          ),
+    [isSelf, isBlockedRelative, isMinorNode, visibleTraits, selfTraitKeys],
+  );
+
+  const sameFamilyName = useMemo(() => {
+    if (isSelf || isBlockedRelative || isMinorNode) return null;
+    const myLast = (selfNode?.lastName || '').trim();
+    const theirLast = (node.lastName || '').trim();
+    if (!myLast || !theirLast) return null;
+    if (myLast.toLowerCase() !== theirLast.toLowerCase()) return null;
+    return theirLast;
+  }, [isSelf, isBlockedRelative, isMinorNode, selfNode?.lastName, node.lastName]);
+
+  const sameOriginPlace = useMemo(() => {
+    if (isSelf || isBlockedRelative || isMinorNode) return null;
+    const myPlace = (selfNode?.placeOfOrigin || '').trim();
+    const theirPlace = (node.placeOfOrigin || '').trim();
+    if (!myPlace || !theirPlace) return null;
+    if (myPlace.toLowerCase() !== theirPlace.toLowerCase()) return null;
+    return theirPlace;
+  }, [isSelf, isBlockedRelative, isMinorNode, selfNode?.placeOfOrigin, node.placeOfOrigin]);
+
+  const hasCommonCard =
+    !isSelf &&
+    !isBlockedRelative &&
+    !isMinorNode &&
+    (sharedTraits.length > 0 || Boolean(sameFamilyName) || Boolean(sameOriginPlace));
+
   const circleGroups: Array<{ label: string; entries: FamilyCircleEntry[] }> = [
     { label: familyCircle.parents.length === 1 ? 'Parent' : 'Parents', entries: familyCircle.parents },
     { label: familyCircle.spouses.length > 1 ? 'Spouses' : 'Spouse', entries: familyCircle.spouses },
@@ -637,365 +712,482 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
     { label: familyCircle.siblings.length === 1 ? 'Sibling' : 'Siblings', entries: familyCircle.siblings },
   ].filter((group) => group.entries.length > 0);
 
+  const canSeeAbout =
+    !isBlockedRelative &&
+    (isSelf ||
+      !node.isLiving ||
+      (node.hasAccount && node.visibility !== 'private')) &&
+    Boolean(
+      node.tagline ||
+        node.bio ||
+        node.notes ||
+        node.occupation ||
+        node.currentCity ||
+        (node.languages && node.languages.length > 0) ||
+        node.placeOfOrigin ||
+        (!node.isLiving && (node.birthDate || node.deathDate)),
+    );
+
+  const canSeeConnections = !isBlockedRelative && (familyCircle.hasAny || Boolean(branchContextPhrase));
+  const canSeeLifeHighlights =
+    !isBlockedRelative &&
+    !isMinorNode &&
+    (isSelf || (node.hasAccount && node.visibility !== 'private')) &&
+    Boolean(node.lifeHighlights && node.lifeHighlights.length > 0);
+
+  type AccordionSectionKey = 'about' | 'traits' | 'connections' | 'highlights' | 'stories';
+  const [openSections, setOpenSections] = useState<Set<AccordionSectionKey>>(() => {
+    const initial = new Set<AccordionSectionKey>();
+    if (visibleTraits.length > 0) initial.add('traits');
+    else if (canSeeAbout) initial.add('about');
+    return initial;
+  });
+
+  const toggleSection = (key: AccordionSectionKey) => {
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const relationshipSubtitle = isSelf
+    ? 'Your family profile'
+    : `${getDisplayRelationshipLabel(node)}${
+        !node.isLiving ? ' · In memory' : node.relationshipConfidence === 'unconfirmed' ? ' · Unconfirmed' : ''
+      }`;
+
+  const showPrimaryMessageBtn =
+    !isSelf && !isMinorNode && node.isLiving && node.hasAccount && !isBlockedRelative && Boolean(onMessage);
+  const showPrimaryInviteBtn =
+    !isSelf && !isMinorNode && node.isLiving && !node.hasAccount && !isBlockedRelative;
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="max-w-lg w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Portrait Header */}
-        <div className="bg-[#05224C] px-5 sm:px-6 py-5 text-white flex items-start justify-between gap-3">
+    <div className="max-w-2xl mx-auto px-4 py-3 pb-12 space-y-3 bg-gs-bg">
+      {/* Top Relative Identity Card (matches RelativeProfile.dc) */}
+      <section className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-3">
+        <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-3.5 min-w-0">
             <UserAvatar
               firstName={node.firstName}
               lastName={node.lastName}
               avatarUrl={node.avatarUrl}
               avatarStyle={node.avatarStyle}
-              size="lg"
-              fallbackClassName="bg-white/15 text-sky-100"
-              className="ring-2 ring-white/20 rounded-full"
+              size="xl"
+              fallbackClassName="bg-gs-green text-white font-bold"
+              className="!h-[72px] !w-[72px] shrink-0"
             />
             <div className="min-w-0">
-              <h3 className="font-bold text-xl leading-snug tracking-tight text-white truncate">
+              <h1 className="text-[20px] font-bold leading-snug text-gs-text truncate">
                 {fullName}
-              </h3>
+              </h1>
               {node.otherNames && (
-                <p className="text-xs text-sky-200/90 truncate">
-                  Also known as {node.otherNames}
-                </p>
+                <p className="text-[12px] text-gs-muted truncate">Also known as {node.otherNames}</p>
               )}
-              <p className="mt-1 text-xs font-medium text-sky-100 capitalize truncate">
-                {primarySubtitle}
+              <p className="mt-0.5 text-[14px] text-gs-muted capitalize truncate">
+                {relationshipSubtitle}
               </p>
-              <p className="text-xs text-sky-200/80 truncate">{lifeOrAccountSubtitle}</p>
+              {node.placeOfOrigin && (
+                <div className="mt-1.5">
+                  {onOpenPlace || onNavigateToPlaces ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onOpenPlace && node.placeOfOrigin) {
+                          const target = parsePlaceTargetFromLabel(node.placeOfOrigin);
+                          if (target) {
+                            onOpenPlace(target);
+                            return;
+                          }
+                        }
+                        onNavigateToPlaces?.();
+                      }}
+                      className="inline-flex items-center rounded-2xl bg-gs-green-tint px-3 py-1 text-[13px] font-semibold text-gs-green hover:bg-gs-green/15 transition"
+                    >
+                      {node.placeOfOrigin}
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center rounded-2xl bg-gs-green-tint px-3 py-1 text-[13px] font-semibold text-gs-green">
+                      {node.placeOfOrigin}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
-          <div className="flex items-center gap-1 shrink-0 -mr-1 -mt-1">
-            {overflowItems.length > 0 && (
+
+          {overflowItems.length > 0 && (
+            <div className="shrink-0 -mr-1 -mt-1">
               <OverflowMenu
                 label={`Options for ${fullName}`}
                 hasIndicatorDot={!isSelf && node.relationshipConfidence === 'unconfirmed'}
-                buttonClassName="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/10 hover:text-white"
+                buttonClassName="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-gs-muted transition hover:bg-gs-field hover:text-gs-text"
                 items={overflowItems}
               />
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close member details"
-              className="inline-flex min-h-11 min-w-11 items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 rounded-lg transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+            </div>
+          )}
         </div>
 
-        {/* Scrollable Content */}
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1 text-sm text-slate-700">
-          {/* Quiet status note when relationship is unconfirmed (confirm via 3-dot menu) */}
-          {!isSelf && node.relationshipConfidence === 'unconfirmed' && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 flex items-center gap-2 text-xs font-medium text-amber-900">
-              <HelpCircle className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>Relationship marked as unconfirmed — confirm from the menu when verified.</span>
-            </div>
-          )}
+        {showPrimaryMessageBtn && (
+          <button
+            type="button"
+            onClick={() => onMessage?.(node)}
+            className="min-h-11 w-full rounded-[22px] bg-gs-green px-5 text-[15px] font-bold text-white hover:opacity-95 transition"
+          >
+            Message
+          </button>
+        )}
 
-          {isBlockedRelative && (
-            <div className="rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-800">
-              <div className="flex items-start gap-2">
-                <EyeOff className="w-4 h-4 text-slate-700 shrink-0 mt-0.5" />
-                <span>
-                  You are silently hidden from <strong>{fullName}</strong>. They cannot see, search for, invite, or suggest anything about you (and were not notified).
-                </span>
-              </div>
+        {showPrimaryInviteBtn && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditPopupMode(null);
+              setConfirmDisconnect(false);
+              setExtendPopupOpen(false);
+              setInvitePopupOpen(true);
+            }}
+            className="min-h-11 w-full rounded-[22px] bg-gs-green px-5 text-[15px] font-bold text-white hover:opacity-95 transition"
+          >
+            Invite {node.firstName} to GeoSmart
+          </button>
+        )}
+      </section>
+
+      {/* Quiet status banners */}
+      {!isSelf && node.relationshipConfidence === 'unconfirmed' && (
+        <div className="rounded-xl border border-gs-warning-border bg-gs-warning-bg px-3.5 py-2.5 flex items-center gap-2 text-[13px] font-medium text-gs-warning-fg">
+          <HelpCircle className="w-4 h-4 shrink-0" />
+          <span>Relationship marked as unconfirmed — confirm from the menu when verified.</span>
+        </div>
+      )}
+
+      {isBlockedRelative && (
+        <div className="rounded-2xl border border-gs-border bg-gs-surface px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[13px] text-gs-text">
+          <div className="flex items-start gap-2">
+            <EyeOff className="w-4 h-4 text-gs-muted shrink-0 mt-0.5" />
+            <span>
+              You are silently hidden from <strong>{fullName}</strong>. They cannot see, search for, invite, or suggest anything about you (and were not notified).
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={blockingRelative}
+            onClick={async () => {
+              if (!currentUser?.uid) return;
+              const targetKey = blockedRecordId || node.linkedUid || targetMemberId;
+              if (!targetKey) return;
+              setBlockingRelative(true);
+              try {
+                await unblockRelativeFs(currentUser.uid, targetKey);
+                setIsBlockedRelative(false);
+                setBlockedRecordId(null);
+                onUpdated();
+              } finally {
+                setBlockingRelative(false);
+              }
+            }}
+            className="min-h-11 px-4 rounded-[22px] border border-gs-border bg-gs-bg hover:bg-gs-field text-[13px] font-semibold text-gs-text whitespace-nowrap shrink-0"
+          >
+            {blockingRelative ? 'Removing…' : 'Remove hide'}
+          </button>
+        </div>
+      )}
+
+      {isMinorNode && (
+        <div className="rounded-2xl border border-gs-border bg-gs-green-tint px-4 py-3 flex items-start gap-2.5 text-[13px] text-gs-green">
+          <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <p className="font-bold">Under-18 Child Profile Protections Active</p>
+            <p className="leading-relaxed">
+              Limited childhood fields only. Invitations, messaging, and kin suggestions are disabled under age 18.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* "In common with you" Card (strictly real shared chosen traits & shared surname/origin) */}
+      {hasCommonCard && (
+        <section className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-2.5">
+          <h2 className="text-[15px] font-bold text-gs-text">In common with you</h2>
+          <div className="flex flex-wrap gap-2">
+            {sharedTraits.map((tr) => (
+              <span
+                key={`shared-${tr.id}`}
+                className="inline-block rounded-2xl border border-gs-green/30 bg-gs-green-tint px-3 py-1.5 text-[13px] font-semibold text-gs-green"
+              >
+                {tr.name}
+              </span>
+            ))}
+            {sameFamilyName && (
+              <span className="inline-block rounded-2xl border border-gs-green/30 bg-gs-green-tint px-3 py-1.5 text-[13px] font-semibold text-gs-green">
+                Same family: {sameFamilyName}
+              </span>
+            )}
+            {sameOriginPlace && (
+              <span className="inline-block rounded-2xl border border-gs-green/30 bg-gs-green-tint px-3 py-1.5 text-[13px] font-semibold text-gs-green">
+                From {sameOriginPlace}
+              </span>
+            )}
+          </div>
+          <p className="text-[12px] text-gs-muted">Shared traits you both chose to show.</p>
+        </section>
+      )}
+
+      {/* Accordion Card: ONLY render permitted, populated sections (zero locked placeholders) */}
+      {(canSeeAbout || visibleTraits.length > 0 || canSeeConnections || canSeeLifeHighlights || !isBlockedRelative) && (
+        <section className="rounded-2xl border border-gs-border bg-gs-surface px-3.5 divide-y divide-gs-border">
+          {canSeeAbout && (
+            <div>
               <button
                 type="button"
-                disabled={blockingRelative}
-                onClick={async () => {
-                  if (!currentUser?.uid) return;
-                  const targetKey = blockedRecordId || node.linkedUid || targetMemberId;
-                  if (!targetKey) return;
-                  setBlockingRelative(true);
-                  try {
-                    await unblockRelativeFs(currentUser.uid, targetKey);
-                    setIsBlockedRelative(false);
-                    setBlockedRecordId(null);
-                    onUpdated();
-                  } finally {
-                    setBlockingRelative(false);
-                  }
-                }}
-                className="min-h-10 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] whitespace-nowrap shrink-0"
+                aria-expanded={openSections.has('about')}
+                onClick={() => toggleSection('about')}
+                className="flex min-h-[52px] w-full items-center justify-between gap-2 text-left"
               >
-                {blockingRelative ? 'Removing…' : 'Remove hide'}
+                <span className="text-[15px] font-semibold text-gs-text">About</span>
+                {openSections.has('about') ? (
+                  <ChevronDown className="h-4 w-4 text-gs-muted shrink-0" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-gs-muted shrink-0" />
+                )}
               </button>
-            </div>
-          )}
-
-          {isMinorNode && (
-            <div className="rounded-xl border border-sky-200 bg-sky-50/80 px-4 py-3 flex items-start gap-2.5 text-xs text-sky-950">
-              <ShieldCheck className="w-4 h-4 text-[#05224C] shrink-0 mt-0.5" />
-              <div className="space-y-0.5">
-                <p className="font-semibold text-[#05224C]">Under-18 Child Profile Protections Active</p>
-                <p className="text-sky-900 leading-relaxed">
-                  Limited childhood fields only. Invitations, messaging, and kin suggestions are disabled under age 18, and only close family chosen by the parent or guardian can view this child&apos;s profile.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* 1. Personal Story, Tagline & Character First */}
-          {(node.tagline || node.bio || node.notes) && (
-            <section className="space-y-2">
-              {node.tagline && (isSelf || node.hasAccount) && (
-                <p className="text-sm font-medium text-[#05224C]">{node.tagline}</p>
-              )}
-              {node.bio && (isSelf || node.hasAccount) && (
-                <div className="space-y-1">
-                  <h4 className="text-xs font-semibold text-slate-500">
-                    {isSelf ? 'About you' : `About ${node.firstName}`}
-                  </h4>
-                  <p className="text-[15px] leading-relaxed text-slate-800 whitespace-pre-line">
-                    {node.bio}
-                  </p>
-                </div>
-              )}
-              {node.notes && (
-                <div className="space-y-1">
-                  <h4 className="text-xs font-semibold text-slate-500">
-                    {!node.isLiving
-                      ? `Remembering ${node.firstName}`
-                      : isSelf
-                      ? 'Your note'
-                      : `Family note about ${node.firstName}`}
-                  </h4>
-                  <p className="text-[15px] leading-relaxed text-slate-800 whitespace-pre-line">
-                    {node.notes}
-                  </p>
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* 2. Roots, Shared Living Details, Life Dates & Family Circle */}
-          <section className="divide-y divide-slate-100 border-y border-slate-100">
-            {/* Shared Occupation, Current City, Languages & Traits (linked living relatives only) */}
-            {(isSelf || node.hasAccount) &&
-              (node.occupation ||
-                node.currentCity ||
-                (node.languages && node.languages.length > 0) ||
-                (node.traits && node.traits.length > 0)) && (
-                <div className="py-3 space-y-2.5">
-                  {node.occupation && (
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <Briefcase className="w-4 h-4 text-[#05224C]/70 shrink-0 mt-0.5" />
-                      <div className="min-w-0">
-                        <span className="block text-xs font-medium text-slate-500">Occupation</span>
-                        <span className="block text-sm font-medium text-slate-800 mt-0.5">
-                          {node.occupation}
-                        </span>
+              {openSections.has('about') && (
+                <div className="pb-3.5 space-y-2.5 text-[14px] text-gs-text">
+                  {node.tagline && (isSelf || node.hasAccount) && (
+                    <p className="font-semibold text-gs-green">{node.tagline}</p>
+                  )}
+                  {node.bio && (isSelf || node.hasAccount) && (
+                    <p className="leading-relaxed whitespace-pre-line">{node.bio}</p>
+                  )}
+                  {node.notes && (
+                    <div className="space-y-0.5">
+                      <span className="block text-[12px] font-semibold text-gs-muted">
+                        {!node.isLiving ? `Remembering ${node.firstName}` : 'Family note'}
+                      </span>
+                      <p className="leading-relaxed whitespace-pre-line">{node.notes}</p>
+                    </div>
+                  )}
+                  {!node.isLiving && (node.birthDate || node.deathDate) && (
+                    <div className="grid grid-cols-2 gap-4 pt-1 text-[13px]">
+                      <div>
+                        <span className="block text-[12px] text-gs-muted">Born</span>
+                        <span className="font-semibold">{node.birthDate || 'Not recorded'}</span>
+                      </div>
+                      <div>
+                        <span className="block text-[12px] text-gs-muted">Passed</span>
+                        <span className="font-semibold">{node.deathDate || 'Not recorded'}</span>
                       </div>
                     </div>
                   )}
-                  {node.currentCity && (
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <MapPin className="w-4 h-4 text-[#05224C]/70 shrink-0 mt-0.5" />
-                      <div className="min-w-0">
-                        <span className="block text-xs font-medium text-slate-500">Current city</span>
-                        <span className="block text-sm font-medium text-slate-800 mt-0.5">
-                          {node.currentCity}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                  {node.languages && node.languages.length > 0 && (
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <Languages className="w-4 h-4 text-[#05224C]/70 shrink-0 mt-0.5" />
-                      <div className="min-w-0">
-                        <span className="block text-xs font-medium text-slate-500">Languages</span>
-                        <span className="block text-sm font-medium text-slate-800 mt-0.5">
-                          {node.languages.join(', ')}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                  {node.traits && node.traits.length > 0 && (
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <Tag className="w-4 h-4 text-[#05224C]/70 shrink-0 mt-0.5" />
-                      <div className="min-w-0">
-                        <span className="block text-xs font-medium text-slate-500">
-                          Traits &amp; interests
-                        </span>
-                        <div className="flex flex-wrap gap-1.5 mt-1">
-                          {node.traits.map((trait) => (
-                            <span
-                              key={trait.id}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-800"
-                            >
-                              <span>{trait.name}</span>
-                              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                                {TRAIT_CATEGORY_LABELS[trait.category]}
-                              </span>
-                            </span>
-                          ))}
+                  {(isSelf || node.hasAccount) && (node.occupation || node.currentCity || (node.languages && node.languages.length > 0)) && (
+                    <div className="space-y-1.5 pt-1 text-[13px]">
+                      {node.occupation && (
+                        <div className="flex items-center gap-2 text-gs-text">
+                          <Briefcase className="h-4 w-4 text-gs-muted shrink-0" />
+                          <span>{node.occupation}</span>
                         </div>
-                      </div>
+                      )}
+                      {node.currentCity && (
+                        <div className="flex items-center gap-2 text-gs-text">
+                          <MapPin className="h-4 w-4 text-gs-muted shrink-0" />
+                          <span>Lives in {node.currentCity}</span>
+                        </div>
+                      )}
+                      {node.languages && node.languages.length > 0 && (
+                        <div className="flex items-center gap-2 text-gs-text">
+                          <Languages className="h-4 w-4 text-gs-muted shrink-0" />
+                          <span>{node.languages.join(', ')}</span>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
               )}
+            </div>
+          )}
 
-            {/* Shared Life Highlights */}
-            {(isSelf || node.hasAccount) && node.lifeHighlights && node.lifeHighlights.length > 0 && (
-              <div className="py-3 space-y-2">
-                <span className="block text-xs font-medium text-slate-500">Life highlights</span>
-                <ul className="space-y-2">
-                  {node.lifeHighlights.map((hl) => (
-                    <li key={hl.id} className="text-xs text-slate-700">
-                      <span className="font-semibold text-slate-900">{hl.title}</span>
-                      {hl.period && <span className="text-slate-500 ml-1.5">({hl.period})</span>}
-                      {hl.detail && <p className="text-slate-600 mt-0.5 leading-relaxed">{hl.detail}</p>}
+          {visibleTraits.length > 0 && (
+            <div>
+              <button
+                type="button"
+                aria-expanded={openSections.has('traits')}
+                onClick={() => toggleSection('traits')}
+                className="flex min-h-[52px] w-full items-center justify-between gap-2 text-left"
+              >
+                <span className="text-[15px] font-semibold text-gs-text">Interests and traits</span>
+                {openSections.has('traits') ? (
+                  <ChevronDown className="h-4 w-4 text-gs-muted shrink-0" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-gs-muted shrink-0" />
+                )}
+              </button>
+              {openSections.has('traits') && (
+                <div className="flex flex-wrap gap-2 pb-3.5">
+                  {visibleTraits.map((trait) => {
+                    const isShared =
+                      !isSelf &&
+                      selfTraitKeys.has(`${trait.category}::${normalizeTraitTerm(trait.name)}`);
+                    return (
+                      <span
+                        key={trait.id}
+                        className={`inline-block rounded-2xl border px-3 py-1.5 text-[13px] font-semibold ${
+                          isShared
+                            ? 'border-gs-green/30 bg-gs-green-tint text-gs-green'
+                            : 'border-gs-border bg-gs-surface text-gs-text'
+                        }`}
+                      >
+                        {trait.name}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {canSeeConnections && (
+            <div>
+              <button
+                type="button"
+                aria-expanded={openSections.has('connections')}
+                onClick={() => toggleSection('connections')}
+                className="flex min-h-[52px] w-full items-center justify-between gap-2 text-left"
+              >
+                <span className="text-[15px] font-semibold text-gs-text">Family connections</span>
+                {openSections.has('connections') ? (
+                  <ChevronDown className="h-4 w-4 text-gs-muted shrink-0" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-gs-muted shrink-0" />
+                )}
+              </button>
+              {openSections.has('connections') && (
+                <div className="pb-3.5 space-y-2.5">
+                  {circleGroups.map((group) => (
+                    <div key={group.label} className="flex items-baseline gap-2.5">
+                      <span className="w-16 shrink-0 text-[12px] text-gs-muted">{group.label}</span>
+                      <div className="flex flex-wrap gap-1.5 min-w-0">
+                        {group.entries.map((entry) =>
+                          onSelectPerson ? (
+                            <button
+                              key={`${group.label}-${entry.personId}`}
+                              type="button"
+                              onClick={() => onSelectPerson(entry.personId)}
+                              className="min-h-9 rounded-2xl border border-gs-border bg-gs-bg px-3 py-1 text-[13px] font-semibold text-gs-green hover:bg-gs-green-tint transition text-left"
+                            >
+                              {entry.name}
+                            </button>
+                          ) : (
+                            <span
+                              key={`${group.label}-${entry.personId}`}
+                              className="text-[13px] font-medium text-gs-text"
+                            >
+                              {entry.name}
+                            </span>
+                          ),
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {branchContextPhrase && (
+                    <p className="text-[12px] text-gs-muted">Branch link: {branchContextPhrase}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {canSeeLifeHighlights && (
+            <div>
+              <button
+                type="button"
+                aria-expanded={openSections.has('highlights')}
+                onClick={() => toggleSection('highlights')}
+                className="flex min-h-[52px] w-full items-center justify-between gap-2 text-left"
+              >
+                <span className="text-[15px] font-semibold text-gs-text">Life highlights</span>
+                {openSections.has('highlights') ? (
+                  <ChevronDown className="h-4 w-4 text-gs-muted shrink-0" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-gs-muted shrink-0" />
+                )}
+              </button>
+              {openSections.has('highlights') && (
+                <ul className="pb-3.5 space-y-2">
+                  {node.lifeHighlights!.map((hl) => (
+                    <li key={hl.id} className="text-[13px] text-gs-text">
+                      <span className="font-bold">{hl.title}</span>
+                      {hl.period && <span className="text-gs-muted ml-1.5">({hl.period})</span>}
+                      {hl.detail && <p className="text-gs-muted mt-0.5 leading-relaxed">{hl.detail}</p>}
                     </li>
                   ))}
                 </ul>
-              </div>
-            )}
-
-            {/* Geographic Roots */}
-            <div className="py-3 flex items-start gap-2.5 min-w-0">
-              <MapPin className="w-4 h-4 text-[#05224C]/70 shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <span className="block text-xs font-medium text-slate-500">
-                  Geographic roots
-                </span>
-                <span className="block text-sm font-medium text-slate-800 mt-0.5">
-                  {node.placeOfOrigin || 'Not recorded yet'}
-                </span>
-              </div>
-            </div>
-
-            {/* Life Span (for remembered relatives) */}
-            {!node.isLiving && (node.birthDate || node.deathDate) && (
-              <div className="py-3 grid grid-cols-2 gap-6">
-                <div>
-                  <span className="block text-xs font-medium text-slate-500">Born</span>
-                  <span className="block text-sm font-medium text-slate-800 mt-0.5">
-                    {node.birthDate || 'Not recorded'}
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-xs font-medium text-slate-500">Passed</span>
-                  <span className="block text-sm font-medium text-slate-800 mt-0.5">
-                    {node.deathDate || 'Not recorded'}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Family Circle */}
-            {(familyCircle.hasAny || branchContextPhrase) && (
-              <div className="py-3 space-y-2.5">
-                <span className="block text-xs font-medium text-slate-500">
-                  Family circle
-                </span>
-                {circleGroups.length > 0 && (
-                  <div className="space-y-2">
-                    {circleGroups.map((group) => (
-                      <div key={group.label} className="flex items-baseline gap-2.5">
-                        <span className="w-16 shrink-0 text-xs text-slate-400">
-                          {group.label}
-                        </span>
-                        <div className="flex flex-wrap gap-1.5 min-w-0">
-                          {group.entries.map((entry) =>
-                            onSelectPerson ? (
-                              <button
-                                key={`${group.label}-${entry.personId}`}
-                                type="button"
-                                onClick={() => onSelectPerson(entry.personId)}
-                                className="min-h-8 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1 text-xs font-medium text-[#05224C] hover:bg-sky-50 hover:border-sky-200 transition text-left"
-                              >
-                                {entry.name}
-                              </button>
-                            ) : (
-                              <span
-                                key={`${group.label}-${entry.personId}`}
-                                className="text-xs font-medium text-slate-800"
-                              >
-                                {entry.name}
-                              </span>
-                            ),
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {branchContextPhrase && (
-                  <p className="text-xs text-slate-500">
-                    Branch link: {branchContextPhrase}
-                  </p>
-                )}
-              </div>
-            )}
-          </section>
-
-          {!isSelf && node.isLiving && !isMinorNode && (
-            <section className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="min-w-0 space-y-0.5">
-                <p className="text-xs font-semibold text-slate-900">
-                  {isBlockedRelative
-                    ? `You are silently hidden from ${node.firstName}`
-                    : node.relationshipConfidence === 'unconfirmed'
-                      ? `Confirm ${node.firstName}'s relationship to suggest profile additions`
-                      : `Know a skill, hobby, or fact about ${node.firstName}?`}
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  {!node.hasAccount
-                    ? `Stays private to you until ${node.firstName} joins GeoSmart.`
-                    : isBlockedRelative
-                      ? 'They cannot see, search for, invite, or suggest anything about you.'
-                      : `Only you and ${node.firstName} see your suggestion until accepted.`}
-                </p>
-              </div>
-              {!isBlockedRelative && node.relationshipConfidence === 'confirmed' && (
-                <button
-                  type="button"
-                  onClick={() => setSuggestModalOpen(true)}
-                  className="min-h-11 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-[#05224C] whitespace-nowrap shrink-0 transition"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Suggest trait or fact</span>
-                </button>
               )}
-            </section>
+            </div>
           )}
 
-          {/* 3. Stories, Photos & Voice Notes */}
-          <PersonMemoriesPanel
-            variant="modal"
-            lockedPersonNumericId={isSelf ? 0 : node.personId}
-            lockedPersonName={isSelf ? 'You' : fullName}
-            selfTreePersonId={isSelf ? node.personId : undefined}
-            onStoriesChanged={() => {
-              onUpdated();
-            }}
-          />
+          {!isBlockedRelative && (
+            <div>
+              <button
+                type="button"
+                aria-expanded={openSections.has('stories')}
+                onClick={() => toggleSection('stories')}
+                className="flex min-h-[52px] w-full items-center justify-between gap-2 text-left"
+              >
+                <span className="text-[15px] font-semibold text-gs-text">Stories &amp; memories</span>
+                {openSections.has('stories') ? (
+                  <ChevronDown className="h-4 w-4 text-gs-muted shrink-0" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-gs-muted shrink-0" />
+                )}
+              </button>
+              {openSections.has('stories') && (
+                <div className="pb-3.5">
+                  <PersonMemoriesPanel
+                    variant="modal"
+                    lockedPersonNumericId={isSelf ? 0 : node.personId}
+                    lockedPersonName={isSelf ? 'You' : fullName}
+                    selfTreePersonId={isSelf ? node.personId : undefined}
+                    onStoriesChanged={() => {
+                      onUpdated();
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
-        </div>
-
-        {/* Footer */}
-        <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end">
+      {/* Suggest trait/fact card for confirmed living adult relatives */}
+      {!isSelf && node.isLiving && !isMinorNode && node.relationshipConfidence === 'confirmed' && !isBlockedRelative && (
+        <section className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-[14px] font-bold text-gs-text">
+              Know a skill, hobby, or fact about {node.firstName}?
+            </p>
+            <p className="text-[12px] text-gs-muted">
+              {!node.hasAccount
+                ? `Stays private to you until ${node.firstName} joins GeoSmart.`
+                : `Only you and ${node.firstName} see your suggestion until accepted.`}
+            </p>
+          </div>
           <button
             type="button"
-            onClick={onClose}
-            className="min-h-11 px-4 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition"
+            onClick={() => setSuggestModalOpen(true)}
+            className="min-h-11 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[22px] border border-gs-border bg-gs-bg hover:bg-gs-field text-[13px] font-bold text-gs-text whitespace-nowrap shrink-0 transition"
           >
-            Close
+            <Sparkles className="w-4 h-4 text-gs-green" />
+            <span>Suggest edit</span>
           </button>
-        </div>
-      </div>
+        </section>
+      )}
 
       {/* Grow Family Branch Popup (opened from 3-dot menu) */}
       {onAddRelativeFor && extendPopupOpen && (
         <div
-          className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setExtendPopupOpen(false);
           }}
@@ -1004,16 +1196,16 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             role="dialog"
             aria-modal="true"
             aria-labelledby="extend-branch-popup-title"
-            className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
+            className="w-full max-w-sm bg-gs-surface rounded-2xl shadow-2xl border border-gs-border overflow-hidden"
           >
-            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between gap-3">
+            <div className="border-b border-gs-border bg-gs-surface px-5 py-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <GitBranchPlus className="w-5 h-5 text-sky-200 shrink-0" />
+                <GitBranchPlus className="w-5 h-5 text-gs-green shrink-0" />
                 <div className="min-w-0">
-                  <h4 id="extend-branch-popup-title" className="font-bold text-base truncate">
+                  <h4 id="extend-branch-popup-title" className="font-bold text-base text-gs-text truncate">
                     Grow family branch
                   </h4>
-                  <p className="text-xs text-sky-200/90 truncate">
+                  <p className="text-xs text-gs-muted truncate">
                     {isSelf
                       ? 'Add a relative directly to your profile'
                       : `Connect someone directly to ${node.firstName}`}
@@ -1024,13 +1216,13 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                 type="button"
                 onClick={() => setExtendPopupOpen(false)}
                 aria-label="Close grow branch dialog"
-                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition shrink-0"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field hover:text-gs-text transition shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-5 space-y-4">
-              <p className="text-xs leading-relaxed text-slate-600">
+              <p className="text-xs leading-relaxed text-gs-muted">
                 {isSelf
                   ? 'Choose which relationship to add to your generation or branch.'
                   : `Choose how this new person is connected to ${node.firstName}.`}
@@ -1043,7 +1235,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     onClose();
                     onAddRelativeFor(isSelf ? 0 : node.personId, 'parent');
                   }}
-                  className="min-h-12 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-[#05224C] hover:bg-sky-50 hover:border-sky-200 transition whitespace-nowrap"
+                  className="min-h-12 rounded-xl border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-green-tint hover:text-gs-green transition whitespace-nowrap"
                 >
                   + Parent
                 </button>
@@ -1054,7 +1246,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     onClose();
                     onAddRelativeFor(isSelf ? 0 : node.personId, 'spouse');
                   }}
-                  className="min-h-12 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-[#05224C] hover:bg-sky-50 hover:border-sky-200 transition whitespace-nowrap"
+                  className="min-h-12 rounded-xl border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-green-tint hover:text-gs-green transition whitespace-nowrap"
                 >
                   + Spouse
                 </button>
@@ -1065,7 +1257,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     onClose();
                     onAddRelativeFor(isSelf ? 0 : node.personId, 'sibling');
                   }}
-                  className="min-h-12 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-[#05224C] hover:bg-sky-50 hover:border-sky-200 transition whitespace-nowrap"
+                  className="min-h-12 rounded-xl border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-green-tint hover:text-gs-green transition whitespace-nowrap"
                 >
                   + Sibling
                 </button>
@@ -1076,7 +1268,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     onClose();
                     onAddRelativeFor(isSelf ? 0 : node.personId, 'child');
                   }}
-                  className="min-h-12 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-xs font-semibold text-[#05224C] hover:bg-sky-50 hover:border-sky-200 transition whitespace-nowrap"
+                  className="min-h-12 rounded-xl border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-green-tint hover:text-gs-green transition whitespace-nowrap"
                 >
                   + Child
                 </button>
@@ -1089,7 +1281,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       {/* Invite Living Relative Popup (opened from 3-dot menu) */}
       {!isSelf && !node.hasAccount && node.isLiving && invitePopupOpen && (
         <div
-          className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !inviting) {
               setInvitePopupOpen(false);
@@ -1100,16 +1292,16 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             role="dialog"
             aria-modal="true"
             aria-labelledby="invite-member-popup-title"
-            className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[88vh]"
+            className="w-full max-w-md bg-gs-surface rounded-2xl shadow-2xl border border-gs-border overflow-hidden flex flex-col max-h-[88vh]"
           >
-            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between gap-3">
+            <div className="border-b border-gs-border bg-gs-surface px-5 py-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <Share2 className="w-5 h-5 text-sky-200 shrink-0" />
+                <Share2 className="w-5 h-5 text-gs-green shrink-0" />
                 <div className="min-w-0">
-                  <h4 id="invite-member-popup-title" className="font-bold text-base truncate">
+                  <h4 id="invite-member-popup-title" className="font-bold text-base text-gs-text truncate">
                     Invite {node.firstName} to GeoSmart
                   </h4>
-                  <p className="text-xs text-sky-200/90 truncate">
+                  <p className="text-xs text-gs-muted truncate">
                     Share a branch invitation with their chosen permission level
                   </p>
                 </div>
@@ -1119,25 +1311,25 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                 disabled={inviting}
                 onClick={() => setInvitePopupOpen(false)}
                 aria-label="Close invite dialog"
-                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition shrink-0"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field hover:text-gs-text transition shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-4 flex-1 text-sm text-slate-700">
-              <p className="text-xs text-slate-600 leading-relaxed">
+            <div className="p-5 overflow-y-auto space-y-4 flex-1 text-sm text-gs-text">
+              <p className="text-xs text-gs-muted leading-relaxed">
                 Choose which family branch {node.firstName} can access and their permission level. They will create their own account and choose to accept or decline. You stay the single owner of this branch.
               </p>
 
               {inviteResult ? (
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 pb-2">
+                <div className="p-3.5 bg-gs-bg rounded-xl border border-gs-border space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gs-border pb-2">
                     <div>
-                      <span className="text-xs font-semibold text-slate-500 block">
+                      <span className="text-xs font-semibold text-gs-muted block">
                         Invitation ready to share
                       </span>
-                      <p className="text-xs font-bold text-[#05224C]">
+                      <p className="text-xs font-bold text-gs-text">
                         {inviteResult.branchLabel} · Permission: {formatPermissionLabel(inviteResult.permissionLevel)}
                       </p>
                     </div>
@@ -1147,14 +1339,14 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                         setInviteResult(null);
                         setCopiedField(null);
                       }}
-                      className="text-xs font-semibold text-sky-700 hover:underline"
+                      className="text-xs font-semibold text-gs-green hover:underline"
                     >
                       Create new
                     </button>
                   </div>
 
                   <div className="space-y-1">
-                    <span className="text-xs font-semibold text-slate-500 block">
+                    <span className="text-xs font-semibold text-gs-muted block">
                       Invite link
                     </span>
                     <div className="flex flex-col sm:flex-row gap-2">
@@ -1163,12 +1355,12 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                         readOnly
                         value={inviteResult.inviteUrl}
                         aria-label="Invitation link"
-                        className="flex-1 px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 font-mono"
+                        className="flex-1 px-2.5 py-2 text-xs bg-gs-surface border border-gs-border rounded-lg text-gs-text font-mono"
                       />
                       <button
                         type="button"
                         onClick={() => copyInviteValue('link', inviteResult.inviteUrl)}
-                        className="min-h-11 px-3.5 bg-[#05224C] text-white rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-[#083068] transition shrink-0 whitespace-nowrap"
+                        className="min-h-11 px-3.5 bg-gs-green text-white rounded-[22px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition shrink-0 whitespace-nowrap"
                       >
                         {copiedField === 'link' ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
                         <span>{copiedField === 'link' ? 'Link copied' : 'Copy link'}</span>
@@ -1177,7 +1369,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                   </div>
 
                   <div className="space-y-1.5">
-                    <span className="text-xs font-semibold text-slate-500 block">
+                    <span className="text-xs font-semibold text-gs-muted block">
                       Share via SMS or WhatsApp
                     </span>
                     <textarea
@@ -1185,15 +1377,15 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                       rows={3}
                       value={shareMessageText}
                       aria-label="SMS and WhatsApp share message"
-                      className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 resize-none"
+                      className="w-full px-2.5 py-2 text-xs bg-gs-surface border border-gs-border rounded-lg text-gs-text resize-none"
                     />
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <button
                         type="button"
                         onClick={() => copyInviteValue('text', shareMessageText)}
-                        className="min-h-11 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                        className="min-h-11 px-3 rounded-[22px] border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
                       >
-                        {copiedField === 'text' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedField === 'text' ? <Check className="w-3.5 h-3.5 text-gs-green" /> : <Copy className="w-3.5 h-3.5" />}
                         <span>{copiedField === 'text' ? 'Copied text' : 'Copy text'}</span>
                       </button>
                       <a
@@ -1212,7 +1404,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                             });
                           }
                         }}
-                        className="min-h-11 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                        className="min-h-11 px-3 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
                         <span>WhatsApp</span>
@@ -1231,7 +1423,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                             });
                           }
                         }}
-                        className="min-h-11 px-3 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                        className="min-h-11 px-3 rounded-[22px] border border-gs-border bg-gs-green-tint hover:opacity-90 text-gs-green text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
                         <span>SMS message</span>
@@ -1239,19 +1431,19 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 gap-2">
+                  <div className="flex items-center justify-between pt-2 border-t border-gs-border gap-2">
                     <div>
-                      <span className="text-xs font-medium text-slate-400 block">One-time code</span>
-                      <span className="font-mono text-sm font-bold text-[#05224C] tracking-wider">
+                      <span className="text-xs font-medium text-gs-muted block">One-time code</span>
+                      <span className="font-mono text-sm font-bold text-gs-text tracking-wider">
                         {inviteResult.inviteCode}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => copyInviteValue('code', inviteResult.inviteCode)}
-                      className="min-h-11 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap"
+                      className="min-h-11 px-3 rounded-[22px] border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-medium text-gs-text inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
-                      {copiedField === 'code' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedField === 'code' ? <Check className="w-3.5 h-3.5 text-gs-green" /> : <Copy className="w-3.5 h-3.5" />}
                       <span>{copiedField === 'code' ? 'Copied' : 'Copy code'}</span>
                     </button>
                   </div>
@@ -1259,13 +1451,13 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
               ) : (
                 <form onSubmit={handleCreateInvite} className="space-y-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label className="block text-xs font-semibold text-gs-text mb-1">
                       Family branch to share
                     </label>
                     <select
                       value={selectedBranchId}
                       onChange={(e) => setSelectedBranchId(e.target.value)}
-                      className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#05224C]"
+                      className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                     >
                       {branchOptions.map((option) => (
                         <option key={option.branchId} value={option.branchId}>
@@ -1276,44 +1468,44 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                   </div>
 
                   <div>
-                    <span className="block text-xs font-semibold text-slate-700 mb-1">
+                    <span className="block text-xs font-semibold text-gs-text mb-1">
                       Permission level
                     </span>
-                    <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                    <div className="grid grid-cols-3 items-stretch gap-1 rounded-[22px] bg-gs-field p-1">
                       {(['view', 'add', 'edit'] as BranchPermissionLevel[]).map((level) => (
                         <button
                           key={level}
                           type="button"
                           aria-pressed={permissionLevel === level}
                           onClick={() => setPermissionLevel(level)}
-                          className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition ${
+                          className={`min-h-11 rounded-[18px] px-1.5 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
                             permissionLevel === level
-                              ? 'bg-[#05224C] text-white'
-                              : 'text-slate-600 hover:bg-white'
+                              ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
+                              : 'text-gs-muted hover:text-gs-text'
                           }`}
                         >
                           {formatPermissionLabel(level)}
                         </button>
                       ))}
                     </div>
-                    <p className="mt-1 text-xs text-slate-600">
+                    <p className="mt-1 text-xs text-gs-muted">
                       {describePermissionLevel(permissionLevel)}
                     </p>
                   </div>
 
                   <div>
-                    <span className="block text-xs font-semibold text-slate-700 mb-1">
+                    <span className="block text-xs font-semibold text-gs-text mb-1">
                       How to send
                     </span>
-                    <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                    <div className="grid grid-cols-2 items-stretch gap-1 rounded-[22px] bg-gs-field p-1">
                       <button
                         type="button"
                         aria-pressed={shareMode === 'link'}
                         onClick={() => setShareMode('link')}
-                        className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition ${
+                        className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
                           shareMode === 'link'
-                            ? 'bg-[#05224C] text-white'
-                            : 'text-slate-600 hover:bg-white'
+                            ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
+                            : 'text-gs-muted hover:text-gs-text'
                         }`}
                       >
                         Link / SMS / WhatsApp
@@ -1322,13 +1514,13 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                         type="button"
                         aria-pressed={shareMode === 'email'}
                         onClick={() => setShareMode('email')}
-                        className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition ${
+                        className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
                           shareMode === 'email'
-                            ? 'bg-[#05224C] text-white'
-                            : 'text-slate-600 hover:bg-white'
+                            ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
+                            : 'text-gs-muted hover:text-gs-text'
                         }`}
                       >
-                        Specific email only
+                        Email only
                       </button>
                     </div>
                   </div>
@@ -1341,15 +1533,15 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                       required
                       maxLength={254}
                       placeholder="Enter their verified email"
-                      className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] bg-white"
+                      className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green bg-gs-surface text-gs-text"
                     />
                   )}
 
-                  {inviteError && <p className="text-xs text-red-600">{inviteError}</p>}
+                  {inviteError && <p className="text-xs text-gs-error-fg">{inviteError}</p>}
                   <button
                     type="submit"
                     disabled={inviting}
-                    className="w-full min-h-11 py-2 bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold rounded-lg transition disabled:opacity-60"
+                    className="w-full min-h-11 py-2 bg-gs-green hover:opacity-95 text-white text-xs font-bold rounded-[22px] transition disabled:opacity-60"
                   >
                     {inviting
                       ? 'Creating invitation...'
@@ -1367,7 +1559,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       {/* Focused Edit Popup (Note, Roots & Dates, or Full Details) */}
       {!isSelf && (node.relationshipId || node.personId) && editPopupMode && (
         <div
-          className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !savingEdit) {
               setEditPopupMode(null);
@@ -1380,11 +1572,11 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             aria-modal="true"
             aria-labelledby="member-edit-popup-title"
             onSubmit={handleSaveEdit}
-            className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[88vh]"
+            className="w-full max-w-md bg-gs-surface rounded-2xl shadow-2xl border border-gs-border overflow-hidden flex flex-col max-h-[88vh]"
           >
-            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between gap-3">
+            <div className="border-b border-gs-border bg-gs-surface px-5 py-4 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <h4 id="member-edit-popup-title" className="font-bold text-base truncate">
+                <h4 id="member-edit-popup-title" className="font-bold text-base text-gs-text truncate">
                   {editPopupMode === 'note'
                     ? !editIsLiving
                       ? `Remembering ${node.firstName}`
@@ -1395,7 +1587,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     ? `Edit ${node.firstName}'s details`
                     : 'Edit relationship'}
                 </h4>
-                <p className="text-xs text-sky-200/90 truncate">
+                <p className="text-xs text-gs-muted truncate">
                   {editPopupMode === 'note'
                     ? 'Capture their personality, trade, or a favorite memory'
                     : editPopupMode === 'roots_dates'
@@ -1411,17 +1603,17 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                   setEditError(null);
                 }}
                 aria-label="Close editor"
-                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition shrink-0"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field hover:text-gs-text transition shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-4 flex-1 text-sm text-slate-700">
+            <div className="p-5 overflow-y-auto space-y-4 flex-1 text-sm text-gs-text">
               {editPopupMode === 'note' && (
                 <>
                   <div>
-                    <label htmlFor="popup-note-input" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    <label htmlFor="popup-note-input" className="block text-xs font-semibold text-gs-text mb-1.5">
                       {!editIsLiving ? 'Personal note & life story' : 'Personal note'}
                     </label>
                     <textarea
@@ -1436,14 +1628,14 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                           ? `What was ${node.firstName} known for? Share their trade, personality, favorite saying, or resting place…`
                           : `Add a personal note about ${node.firstName}…`
                       }
-                      className="w-full px-3.5 py-2.5 text-sm leading-relaxed border border-slate-300 rounded-xl bg-white resize-none focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                      className="w-full px-3.5 py-2.5 text-sm leading-relaxed border border-gs-border rounded-xl bg-gs-surface text-gs-text resize-none focus:outline-none focus:ring-2 focus:ring-gs-green"
                     />
-                    <div className="mt-1.5 flex items-center justify-between text-xs text-slate-500">
+                    <div className="mt-1.5 flex items-center justify-between text-xs text-gs-muted">
                       <span>{editNotes.length}/600 characters</span>
                       <button
                         type="button"
                         onClick={() => setEditPopupMode('full')}
-                        className="font-semibold text-[#05224C] hover:underline"
+                        className="font-semibold text-gs-green hover:underline"
                       >
                         Edit full profile instead
                       </button>
@@ -1456,7 +1648,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label className="block text-xs font-semibold text-gs-text mb-1">
                         Origin Town / City
                       </label>
                       <input
@@ -1466,11 +1658,11 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                         value={editOriginName}
                         onChange={(e) => setEditOriginName(e.target.value)}
                         placeholder="e.g. Enugu"
-                        className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label className="block text-xs font-semibold text-gs-text mb-1">
                         Origin Country
                       </label>
                       <input
@@ -1479,14 +1671,14 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                         value={editOriginCountry}
                         onChange={(e) => setEditOriginCountry(e.target.value)}
                         placeholder="e.g. Nigeria"
-                        className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label className="block text-xs font-semibold text-gs-text mb-1">
                         Birth Year / Date
                       </label>
                       <input
@@ -1495,11 +1687,11 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                         value={editBirthDate}
                         onChange={(e) => setEditBirthDate(e.target.value)}
                         placeholder="e.g. 1942"
-                        className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label className="block text-xs font-semibold text-gs-text mb-1">
                         Passing Year / Date
                       </label>
                       <input
@@ -1508,13 +1700,13 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                         value={editDeathDate}
                         onChange={(e) => setEditDeathDate(e.target.value)}
                         placeholder="e.g. 2018"
-                        className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label className="block text-xs font-semibold text-gs-text mb-1">
                       Middle / Maiden / Other Names
                     </label>
                     <input
@@ -1523,7 +1715,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                       value={editOtherNames}
                       onChange={(e) => setEditOtherNames(e.target.value)}
                       placeholder="Optional"
-                      className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                      className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                     />
                   </div>
 
@@ -1531,7 +1723,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     <button
                       type="button"
                       onClick={() => setEditPopupMode('full')}
-                      className="text-xs font-semibold text-[#05224C] hover:underline"
+                      className="text-xs font-semibold text-gs-green hover:underline"
                     >
                       Edit relationship &amp; name too
                     </button>
@@ -1542,18 +1734,18 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
               {editPopupMode === 'full' && (
                 <>
                   <div>
-                    <span className="block text-xs font-medium text-slate-600 mb-1">
+                    <span className="block text-xs font-medium text-gs-muted mb-1">
                       Relationship Status
                     </span>
-                    <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-1">
+                    <div className="grid grid-cols-2 items-stretch gap-1 rounded-[22px] bg-gs-field p-1">
                       <button
                         type="button"
                         aria-pressed={editConfidence === 'confirmed'}
                         onClick={() => setEditConfidence('confirmed')}
-                        className={`min-h-11 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                        className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
                           editConfidence === 'confirmed'
-                            ? 'bg-emerald-700 text-white'
-                            : 'text-slate-600 hover:bg-white'
+                            ? 'bg-gs-green text-white font-bold'
+                            : 'text-gs-muted hover:text-gs-text'
                         }`}
                       >
                         Confirmed
@@ -1562,10 +1754,10 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                         type="button"
                         aria-pressed={editConfidence === 'unconfirmed'}
                         onClick={() => setEditConfidence('unconfirmed')}
-                        className={`min-h-11 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                        className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
                           editConfidence === 'unconfirmed'
-                            ? 'bg-amber-600 text-white'
-                            : 'text-slate-600 hover:bg-white'
+                            ? 'bg-gs-warning-bg text-gs-warning-fg font-bold'
+                            : 'text-gs-muted hover:text-gs-text'
                         }`}
                       >
                         Unconfirmed
@@ -1576,13 +1768,13 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                   {canEditUnclaimedProfile && (
                     <>
                       <div>
-                        <span className="block text-xs font-medium text-slate-600 mb-1">Relative Status</span>
-                        <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-1">
+                        <span className="block text-xs font-medium text-gs-muted mb-1">Relative Status</span>
+                        <div className="grid grid-cols-2 items-stretch gap-1 rounded-[22px] bg-gs-field p-1">
                           <button
                             type="button"
                             onClick={() => setEditIsLiving(true)}
-                            className={`min-h-11 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
-                              editIsLiving ? 'bg-[#05224C] text-white' : 'text-slate-600 hover:bg-white'
+                            className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
+                              editIsLiving ? 'border border-gs-border bg-gs-surface text-gs-text font-bold' : 'text-gs-muted hover:text-gs-text'
                             }`}
                           >
                             Living
@@ -1590,8 +1782,8 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                           <button
                             type="button"
                             onClick={() => setEditIsLiving(false)}
-                            className={`min-h-11 rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
-                              !editIsLiving ? 'bg-[#05224C] text-white' : 'text-slate-600 hover:bg-white'
+                            className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
+                              !editIsLiving ? 'border border-gs-border bg-gs-surface text-gs-text font-bold' : 'text-gs-muted hover:text-gs-text'
                             }`}
                           >
                             Deceased (In Memory)
@@ -1599,27 +1791,27 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div>
-                          <label className="block text-xs font-medium text-slate-600 mb-1">First Name *</label>
+                          <label className="block text-xs font-medium text-gs-muted mb-1">First Name *</label>
                           <input
                             type="text"
                             required
                             maxLength={80}
                             value={editFirstName}
                             onChange={(e) => setEditFirstName(e.target.value)}
-                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-slate-600 mb-1">Last Name *</label>
+                          <label className="block text-xs font-medium text-gs-muted mb-1">Last Name *</label>
                           <input
                             type="text"
                             required
                             maxLength={80}
                             value={editLastName}
                             onChange={(e) => setEditLastName(e.target.value)}
-                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                           />
                         </div>
                       </div>
@@ -1627,24 +1819,24 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                   )}
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">Gender</label>
+                    <label className="block text-xs font-medium text-gs-muted mb-1">Gender</label>
                     <select
                       value={editGender}
                       onChange={(e) => setEditGender(e.target.value)}
                       disabled={!canEditUnclaimedProfile}
-                      className="w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs disabled:bg-slate-100 disabled:text-slate-500"
+                      className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-surface px-3 py-1.5 text-xs text-gs-text disabled:bg-gs-field disabled:text-gs-muted"
                     >
                       {familyGenderOptions.map((option) => (
                         <option key={option.value} value={option.value}>{option.label}</option>
                       ))}
                     </select>
                     {!canEditUnclaimedProfile && (
-                      <p className="mt-1 text-xs text-slate-500">Only this account holder can change their gender.</p>
+                      <p className="mt-1 text-xs text-gs-muted">Only this account holder can change their gender.</p>
                     )}
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">Connected to</label>
+                    <label className="block text-xs font-medium text-gs-muted mb-1">Connected to</label>
                     <select
                       value={editAnchorPersonId}
                       onChange={(e) => {
@@ -1665,7 +1857,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                           setEditCoAnchorPersonId(0);
                         }
                       }}
-                      className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                      className="w-full min-h-11 px-3 py-1.5 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                     >
                       <option value={0}>You (Your Profile)</option>
                       {existingMembers
@@ -1691,7 +1883,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                    <label className="block text-xs font-medium text-gs-muted mb-1">
                       Relationship to{' '}
                       {editAnchorPersonId
                         ? existingMembers.find((m) => m.personId === editAnchorPersonId)?.firstName || 'Selected Relative'
@@ -1706,7 +1898,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                           setEditCoAnchorPersonId(0);
                         }
                       }}
-                      className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                      className="w-full min-h-11 px-3 py-1.5 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                     >
                       {getRelationshipOptions(editGender).map((option) => (
                         <option key={option.value} value={option.value}>{option.label}</option>
@@ -1729,13 +1921,13 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     if (partnerCandidates.length === 0 && !savedExtra) return null;
                     return (
                       <div>
-                        <label className="block text-xs font-medium text-slate-600 mb-1">
+                        <label className="block text-xs font-medium text-gs-muted mb-1">
                           Second Parent (Optional)
                         </label>
                         <select
                           value={editCoAnchorPersonId}
                           onChange={(e) => setEditCoAnchorPersonId(Number(e.target.value))}
-                          className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                          className="w-full min-h-11 px-3 py-1.5 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                         >
                           <option value={0}>None (single / other parent)</option>
                           {partnerCandidates.map((candidate) => (
@@ -1749,7 +1941,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                             </option>
                           )}
                         </select>
-                        <p className="mt-1 text-xs text-slate-500">
+                        <p className="mt-1 text-xs text-gs-muted">
                           Shows both parents together when married or co-parenting; leave &quot;None&quot; for another relationship.
                         </p>
                       </div>
@@ -1759,7 +1951,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                   {canEditUnclaimedProfile && !editIsLiving && (
                     <>
                       <div>
-                        <label className="block text-xs font-medium text-slate-600 mb-1">
+                        <label className="block text-xs font-medium text-gs-muted mb-1">
                           Middle / Maiden / Other Names
                         </label>
                         <input
@@ -1768,56 +1960,56 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                           value={editOtherNames}
                           onChange={(e) => setEditOtherNames(e.target.value)}
                           placeholder="Optional"
-                          className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                          className="w-full min-h-11 px-3 py-1.5 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                         />
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div>
-                          <label className="block text-xs font-medium text-slate-600 mb-1">Birth Year / Date</label>
+                          <label className="block text-xs font-medium text-gs-muted mb-1">Birth Year / Date</label>
                           <input
                             type="text"
                             maxLength={32}
                             value={editBirthDate}
                             onChange={(e) => setEditBirthDate(e.target.value)}
                             placeholder="e.g. 1942"
-                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-slate-600 mb-1">Passing Year / Date</label>
+                          <label className="block text-xs font-medium text-gs-muted mb-1">Passing Year / Date</label>
                           <input
                             type="text"
                             maxLength={32}
                             value={editDeathDate}
                             onChange={(e) => setEditDeathDate(e.target.value)}
                             placeholder="e.g. 2018"
-                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                           />
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div>
-                          <label className="block text-xs font-medium text-slate-600 mb-1">Origin Town / City</label>
+                          <label className="block text-xs font-medium text-gs-muted mb-1">Origin Town / City</label>
                           <input
                             type="text"
                             maxLength={120}
                             value={editOriginName}
                             onChange={(e) => setEditOriginName(e.target.value)}
                             placeholder="e.g. Enugu"
-                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-slate-600 mb-1">Origin Country</label>
+                          <label className="block text-xs font-medium text-gs-muted mb-1">Origin Country</label>
                           <input
                             type="text"
                             maxLength={100}
                             value={editOriginCountry}
                             onChange={(e) => setEditOriginCountry(e.target.value)}
                             placeholder="e.g. Nigeria"
-                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-1.5 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                           />
                         </div>
                       </div>
@@ -1826,7 +2018,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
 
                   {canEditNotes && (
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                      <label className="block text-xs font-medium text-gs-muted mb-1">
                         {!editIsLiving ? 'Life Details & Remembrance Notes' : 'Notes'}
                       </label>
                       <textarea
@@ -1836,7 +2028,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                         value={editNotes}
                         onChange={(e) => setEditNotes(e.target.value)}
                         placeholder="Life story, resting place, or family memories..."
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white resize-none"
+                        className="w-full px-3 py-2 text-xs border border-gs-border rounded-xl bg-gs-surface text-gs-text resize-none"
                       />
                     </div>
                   )}
@@ -1844,9 +2036,9 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
               )}
 
               {editValidation.errors.length > 0 && (
-                <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 space-y-1">
-                  <div className="flex items-center gap-1.5 font-semibold text-red-900">
-                    <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                <div className="rounded-xl border border-gs-error-fg/20 bg-gs-error-bg p-3 text-xs text-gs-error-fg space-y-1">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                     <span>Impossible family record detected</span>
                   </div>
                   {editValidation.errors.map((err, idx) => (
@@ -1856,9 +2048,9 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
               )}
 
               {editValidation.errors.length === 0 && editValidation.warnings.length > 0 && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                <div className="rounded-xl border border-gs-warning-fg/20 bg-gs-warning-bg p-3 text-xs text-gs-warning-fg space-y-1">
                   <div className="flex items-center gap-1.5 font-semibold">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     <span>Please double-check these dates</span>
                   </div>
                   {editValidation.warnings.map((warn, idx) => (
@@ -1868,11 +2060,11 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
               )}
 
               {editError && (
-                <p className="text-xs text-red-600 font-medium">{editError}</p>
+                <p className="text-xs text-gs-error-fg font-medium">{editError}</p>
               )}
             </div>
 
-            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+            <div className="px-5 py-3.5 bg-gs-bg border-t border-gs-border flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 disabled={savingEdit}
@@ -1880,14 +2072,14 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                   setEditPopupMode(null);
                   setEditError(null);
                 }}
-                className="min-h-11 px-4 rounded-xl bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100 transition"
+                className="min-h-11 px-4 py-2 rounded-[22px] bg-gs-surface border border-gs-border text-xs font-medium text-gs-text hover:bg-gs-field transition"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEdit || editValidation.errors.length > 0}
-                className="min-h-11 px-4 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition disabled:opacity-50 whitespace-nowrap"
+                className="min-h-11 px-4 py-2 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-xs font-bold leading-tight text-center transition disabled:opacity-50"
               >
                 {savingEdit
                   ? 'Saving…'
@@ -1905,7 +2097,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       {/* Disconnect Confirmation Popup */}
       {!isSelf && (node.relationshipId || node.personId) && confirmDisconnect && (
         <div
-          className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !disconnecting) {
               setConfirmDisconnect(false);
@@ -1917,23 +2109,23 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             role="dialog"
             aria-modal="true"
             aria-labelledby="disconnect-member-title"
-            className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
+            className="w-full max-w-sm bg-gs-surface rounded-2xl shadow-2xl border border-gs-border p-6 space-y-4"
           >
-            <div className="flex items-start gap-2.5 text-red-800">
-              <Trash2 className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2.5 text-gs-error-fg">
+              <Trash2 className="w-5 h-5 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <h4 id="disconnect-member-title" className="text-base font-bold text-slate-900">
+                <h4 id="disconnect-member-title" className="text-base font-bold text-gs-text">
                   Disconnect {fullName}?
                 </h4>
-                <p className="text-xs leading-relaxed text-slate-600">
+                <p className="text-xs leading-relaxed text-gs-muted">
                   This will remove {fullName} and their relationship link from your family tree.
                 </p>
               </div>
             </div>
             {disconnectError && (
-              <p className="text-xs text-red-600 font-medium">{disconnectError}</p>
+              <p className="text-xs text-gs-error-fg font-medium">{disconnectError}</p>
             )}
-            <div className="flex gap-2 pt-1">
+            <div className="flex flex-wrap gap-2 pt-1">
               <button
                 type="button"
                 disabled={disconnecting}
@@ -1941,7 +2133,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                   setConfirmDisconnect(false);
                   setDisconnectError(null);
                 }}
-                className="min-h-11 flex-1 rounded-xl bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 transition disabled:opacity-50"
+                className="min-h-11 flex-1 rounded-[22px] border border-gs-border bg-gs-field px-4 py-2 text-xs font-medium text-gs-text hover:opacity-90 transition disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -1955,11 +2147,16 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     await onRemove(node.relationshipId || node.personId, fullName);
                     onClose();
                   } catch (err: any) {
-                    setDisconnectError(err.message || 'Failed to disconnect');
+                    setDisconnectError(
+                      formatFirestoreUiError(
+                        err,
+                        "We couldn't disconnect this person right now. Check your connection and try again.",
+                      ),
+                    );
                     setDisconnecting(false);
                   }
                 }}
-                className="min-h-11 flex-1 rounded-xl bg-red-600 hover:bg-red-700 px-4 py-2 text-xs font-bold text-white transition disabled:opacity-50 whitespace-nowrap"
+                className="min-h-11 flex-1 rounded-[22px] bg-gs-error-fg hover:opacity-90 px-4 py-2 text-xs font-bold leading-tight text-center text-white transition disabled:opacity-50"
               >
                 {disconnecting ? 'Disconnecting…' : 'Confirm disconnect'}
               </button>
@@ -1971,7 +2168,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       {/* Block & Hide Relative Confirmation Popup */}
       {canSilentBlock && confirmBlockRelative && (
         <div
-          className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !blockingRelative) {
               setConfirmBlockRelative(false);
@@ -1983,26 +2180,26 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             role="dialog"
             aria-modal="true"
             aria-labelledby="block-relative-title"
-            className="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 space-y-4"
+            className="w-full max-w-sm bg-gs-surface rounded-2xl shadow-2xl border border-gs-border p-6 space-y-4"
           >
-            <div className="flex items-start gap-2.5 text-red-800">
-              <EyeOff className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2.5 text-gs-error-fg">
+              <EyeOff className="w-5 h-5 shrink-0 mt-0.5" />
               <div className="space-y-1.5">
-                <h4 id="block-relative-title" className="text-base font-bold text-slate-900">
+                <h4 id="block-relative-title" className="text-base font-bold text-gs-text">
                   Hide from &amp; block {fullName}?
                 </h4>
-                <ul className="text-xs leading-relaxed text-slate-600 space-y-1 list-disc pl-4">
+                <ul className="text-xs leading-relaxed text-gs-muted space-y-1 list-disc pl-4">
                   <li>{fullName} cannot see your profile, stories, events, or shared branches.</li>
                   <li>They cannot search for, invite, or suggest anything about you.</li>
                   <li>Any active branch access or invitations with them are quietly closed.</li>
-                  <li><strong>They are never notified.</strong></li>
+                  <li><strong className="text-gs-text">They are never notified.</strong></li>
                 </ul>
               </div>
             </div>
             {blockRelativeError && (
-              <p className="text-xs text-red-600 font-medium">{blockRelativeError}</p>
+              <p className="text-xs text-gs-error-fg font-medium">{blockRelativeError}</p>
             )}
-            <div className="flex gap-2 pt-1">
+            <div className="flex flex-wrap gap-2 pt-1">
               <button
                 type="button"
                 disabled={blockingRelative}
@@ -2010,7 +2207,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                   setConfirmBlockRelative(false);
                   setBlockRelativeError(null);
                 }}
-                className="min-h-11 flex-1 rounded-xl bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 transition disabled:opacity-50"
+                className="min-h-11 flex-1 rounded-[22px] border border-gs-border bg-gs-field px-4 py-2 text-xs font-medium text-gs-text hover:opacity-90 transition disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -2040,7 +2237,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     setBlockingRelative(false);
                   }
                 }}
-                className="min-h-11 flex-1 rounded-xl bg-red-600 hover:bg-red-700 px-4 py-2 text-xs font-bold text-white transition disabled:opacity-50 whitespace-nowrap"
+                className="min-h-11 flex-1 rounded-[22px] bg-gs-error-fg hover:opacity-90 px-4 py-2 text-xs font-bold leading-tight text-center text-white transition disabled:opacity-50"
               >
                 {blockingRelative ? 'Hiding…' : 'Hide silently'}
               </button>

@@ -237,3 +237,63 @@ export async function deleteProfileAvatar(uid: string): Promise<void> {
     }).catch(() => {});
   }
 }
+
+const MSG_MEDIA_LOCAL_DIR = path.join(process.cwd(), '.geosmart-msg-media');
+export const MAX_MESSAGE_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_GROUP_PHOTO_BYTES = 512 * 1024; // 512 KB
+
+function safeMessageMediaFiles(convId: string, mediaId: string) {
+  const safeConv = convId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeMedia = mediaId.replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeConv || safeConv !== convId || !safeMedia || safeMedia !== mediaId) {
+    throw new Error('Invalid conversation or media identifier.');
+  }
+  const convDir = path.join(MSG_MEDIA_LOCAL_DIR, safeConv);
+  return {
+    convDir,
+    imagePath: path.join(convDir, `${safeMedia}.bin`),
+    metaPath: path.join(convDir, `${safeMedia}.json`),
+  };
+}
+
+export async function saveMessageMedia(
+  convId: string,
+  mediaId: string,
+  contentType: 'image/jpeg' | 'image/png' | 'image/webp',
+  bytes: Buffer,
+  uploaderUid: string,
+  maxBytes = MAX_MESSAGE_PHOTO_BYTES,
+): Promise<void> {
+  if (bytes.length === 0 || bytes.length > maxBytes) {
+    throw new Error('Image exceeds the allowed size limit.');
+  }
+  const { convDir, imagePath, metaPath } = safeMessageMediaFiles(convId, mediaId);
+  await fs.mkdir(convDir, { recursive: true });
+  await fs.writeFile(imagePath, bytes);
+  await fs.writeFile(
+    metaPath,
+    JSON.stringify({ contentType, uploaderUid, createdAt: Date.now() }),
+    'utf8',
+  );
+}
+
+export async function readMessageMedia(
+  convId: string,
+  mediaId: string,
+): Promise<{ bytes: Buffer; contentType: string; uploaderUid: string } | null> {
+  try {
+    const { imagePath, metaPath } = safeMessageMediaFiles(convId, mediaId);
+    const [bytes, metaRaw] = await Promise.all([
+      fs.readFile(imagePath),
+      fs.readFile(metaPath, 'utf8'),
+    ]);
+    const meta = JSON.parse(metaRaw) as { contentType?: string; uploaderUid?: string };
+    const ct = meta.contentType && ALLOWED_AVATAR_MIME_TYPES.has(meta.contentType)
+      ? meta.contentType
+      : 'image/webp';
+    return { bytes, contentType: ct, uploaderUid: String(meta.uploaderUid || '') };
+  } catch {
+    return null;
+  }
+}
+

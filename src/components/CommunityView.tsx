@@ -2,179 +2,230 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Compass,
-  Eye,
-  EyeOff,
-  Landmark,
-  Lock,
-  LogOut,
-  MapPin,
-  Pencil,
   Plus,
   Search,
-  ShieldCheck,
-  Tag,
-  Trash2,
   Users,
   X,
 } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
-import { OverflowMenu } from './OverflowMenu.tsx';
 import { formatFirestoreUiError } from '../lib/firebase.ts';
 import type {
-  CommunityConnectionType,
   CommunityDiscovery,
   CommunityMemberType,
-  CommunityMembership,
   CommunityMembershipSummary,
-  CommunityPublicProfile,
+  CommunityNotice,
+  CommunityNoticeCategory,
   CommunityStewardGroup,
-  CommunityType,
-  CommunityWithConnection,
+  PlaceTarget,
   PlaceWithConnection,
   Release2CommunityKind,
 } from '../types.ts';
-import { CommunityWorkspace, type WorkspaceTab } from './CommunityWorkspace.tsx';
-import { CommunityProfileView } from './CommunityProfileView.tsx';
 import {
-  addCommunityConnectionFs,
-  doesPrimaryHomePlaceMatchCommunity,
-  formatHomePlaceSummary,
-  getUserCommunitiesFs,
+  CommunityPage,
+  type CommunityPageSubscreen,
+  type CommunityPageTab,
+} from './CommunityPage.tsx';
+import {
+  CommunityManagement,
+  type CommunityManagementSection,
+} from './CommunityManagement.tsx';
+import type { WorkspaceTab } from './CommunityWorkspace.tsx';
+import {
+  createCommunityNoticeFs,
+  getCommunityWorkspaceFs,
   getUserPlacesFs,
-  listEnabledPublicProfilesFs,
   listMyCommunityMembershipsFs,
   proposeCommunityFs,
-  removeCommunityConnectionFs,
-  requestJoinCommunityFs,
   resolvePrimaryHomePlace,
-  searchCommunityDiscoveriesFs,
-  updateCommunityConnectionFs,
   withdrawOrLeaveCommunityFs,
 } from '../lib/firestore-repo.ts';
-import { searchCommunities } from '../lib/community-search.ts';
 import { OFFLINE_SYNC_COMPLETE_EVENT } from '../lib/offline-sync.ts';
-import { useTranslation } from '../i18n/LanguageContext.tsx';
+
+export interface RequestedOpenCommunity {
+  communityId: string;
+  tab?: WorkspaceTab | CommunityPageTab;
+  managementSection?: CommunityManagementSection;
+  inviteId?: string;
+  openJoin?: boolean;
+  nonce: number;
+}
 
 interface CommunityViewProps {
   onNavigateToPlaces?: () => void;
+  onOpenPlace?: (target: PlaceTarget) => void;
+  onOpenMessages?: (target?: import('../types.ts').OpenChatTarget) => void;
+  externalSearchQuery?: string;
+  onExternalSearchChange?: (q: string) => void;
+  onSearchEverywhere?: (q: string) => void;
+  requestedOpenCommunity?: RequestedOpenCommunity | null;
+  requestedJoinCommunity?: { community: CommunityDiscovery; nonce: number } | null;
+  closeWorkspaceSignal?: number;
+  onWorkspaceOpenChange?: (isOpen: boolean, communityName?: string, subtitle?: string) => void;
 }
 
-const COMMUNITY_KIND_LABELS: Record<Release2CommunityKind, string> = {
-  village: 'Village',
-  clan: 'Clan',
-  association: 'Association',
+interface CombinedNoticeItem {
+  communityId: string;
+  communityName: string;
+  notice: CommunityNotice;
+  createdAtMs: number;
+}
+
+type OpenCommunityState = {
+  communityId: string;
+  initialTab?: CommunityPageTab;
+  initialSubscreen?: CommunityPageSubscreen;
+  managementSection?: CommunityManagementSection;
+  openJoin?: boolean;
+  inviteId?: string;
+  manage: boolean;
+  openedManageDirectly?: boolean;
+  title?: string;
+  nonce: number;
 };
 
-function formatLocationLine(c: {
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0].charAt(0)}${parts[1].charAt(0)}`.toUpperCase();
+  }
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return 'GS';
+}
+
+function formatPlaceShort(c: {
   village?: string;
   district?: string;
   region?: string;
   country?: string;
 }): string {
-  return [c.village, c.district, c.region, c.country]
-    .map((part) => (part || '').trim())
-    .filter(Boolean)
-    .join(', ');
+  return (
+    c.village?.trim() ||
+    c.district?.trim() ||
+    c.region?.trim() ||
+    c.country?.trim() ||
+    ''
+  );
 }
 
-function formatLegacyType(t: string): string {
-  return t.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+function formatRelativeTime(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  const diffDays = Math.floor(diffSec / 86400);
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
-function formatMembershipVerificationText(membership: CommunityMembership): string {
-  const vouches = Array.isArray(membership.vouchers) ? membership.vouchers.length : 0;
-  if (membership.verificationTier === 'verified') {
-    const roleLabel =
-      membership.verifiedByRole === 'field_agent' ? 'approved field agent' : 'steward';
-    return `Verified (confirmed by ${roleLabel} with evidence note)`;
+function mapRequestedTab(tab?: WorkspaceTab | CommunityPageTab): {
+  manage: boolean;
+  pageTab?: CommunityPageTab;
+  subscreen?: CommunityPageSubscreen;
+} {
+  if (tab === 'steward_tools') {
+    return { manage: true };
   }
-  if (membership.verificationTier === 'community-confirmed') {
-    return `Community-confirmed (${vouches} member vouches)`;
+  if (tab === 'heritage_map') {
+    return { manage: false, pageTab: 'about', subscreen: 'heritage_map' };
   }
-  return `Self-reported (${vouches} of 2 member vouches needed)`;
+  if (tab === 'disputes') {
+    return { manage: false, pageTab: 'about', subscreen: 'disputes' };
+  }
+  if (tab === 'updates' || tab === 'notices') {
+    return { manage: false, pageTab: 'updates' };
+  }
+  if (tab === 'people' || tab === 'directory') {
+    return { manage: false, pageTab: 'people' };
+  }
+  if (tab === 'resources') {
+    return { manage: false, pageTab: 'resources' };
+  }
+  if (tab === 'about' || tab === 'profile' || tab === 'rules' || tab === 'overview') {
+    return { manage: false, pageTab: 'about' };
+  }
+  return { manage: false };
 }
 
-export const CommunityView: React.FC<CommunityViewProps> = ({ onNavigateToPlaces }) => {
+export const CommunityView: React.FC<CommunityViewProps> = ({
+  onNavigateToPlaces,
+  onOpenPlace,
+  onOpenMessages,
+  externalSearchQuery,
+  onExternalSearchChange,
+  onSearchEverywhere,
+  requestedOpenCommunity,
+  requestedJoinCommunity,
+  closeWorkspaceSignal = 0,
+  onWorkspaceOpenChange,
+}) => {
   const { currentUser, userOverview, refreshOverview } = useAuth();
-  const { t } = useTranslation();
 
-  // Release 2 data state
-  const [discoveries, setDiscoveries] = useState<CommunityDiscovery[]>([]);
-  const [publicProfiles, setPublicProfiles] = useState<CommunityPublicProfile[]>([]);
   const [myMemberships, setMyMemberships] = useState<CommunityMembershipSummary[]>([]);
   const [places, setPlaces] = useState<PlaceWithConnection[]>([]);
-  const [legacyCommunities, setLegacyCommunities] = useState<CommunityWithConnection[]>([]);
+  const [noticesByCommunity, setNoticesByCommunity] = useState<Record<string, CommunityNotice[]>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [actionErrorMsg, setActionErrorMsg] = useState<string | null>(null);
+  const [busyWithdrawCid, setBusyWithdrawCid] = useState<string | null>(null);
 
-  // Search & filter state
-  const [searchQuery, setSearchQuery] = useState('');
-  const [kindFilter, setKindFilter] = useState<Release2CommunityKind | 'all'>('all');
+  // Search state (falls back to internal state if header search isn't wired)
+  const [internalSearchQuery, setInternalSearchQuery] = useState('');
+  const searchQuery = externalSearchQuery !== undefined ? externalSearchQuery : internalSearchQuery;
+  const setSearchQuery = (q: string) => {
+    if (onExternalSearchChange) {
+      onExternalSearchChange(q);
+    } else {
+      setInternalSearchQuery(q);
+    }
+  };
 
-  // Join Request Modal state
-  const [joinTarget, setJoinTarget] = useState<CommunityDiscovery | null>(null);
-  const [joinMemberType, setJoinMemberType] = useState<CommunityMemberType>('resident');
-  const [joinSubmitting, setJoinSubmitting] = useState(false);
-  const [joinError, setJoinError] = useState<string | null>(null);
+  // Deeper Community Page / Manage Tools state
+  const [openCommunity, setOpenCommunity] = useState<OpenCommunityState | null>(null);
+  const [mgmtHeader, setMgmtHeader] = useState<{ title: string; subtitle?: string } | null>(null);
+  const [mgmtBackSignal, setMgmtBackSignal] = useState(0);
+  const [pageSubHeader, setPageSubHeader] = useState<{ title: string; subtitle?: string } | null>(
+    null,
+  );
+  const [pageBackSignal, setPageBackSignal] = useState(0);
 
-  // Propose New Community Modal state
-  const [showProposeModal, setShowProposeModal] = useState(false);
-  const [propName, setPropName] = useState('');
-  const [propKind, setPropKind] = useState<Release2CommunityKind>('village');
-  const [propMemberType, setPropMemberType] = useState<CommunityMemberType>('resident');
-  const [propCountry, setPropCountry] = useState('');
-  const [propRegion, setPropRegion] = useState('');
-  const [propDistrict, setPropDistrict] = useState('');
-  const [propVillage, setPropVillage] = useState('');
-  const [propDescription, setPropDescription] = useState('');
-  const [propStewardGroup, setPropStewardGroup] = useState<CommunityStewardGroup>('general');
-  const [propSubmitting, setPropSubmitting] = useState(false);
-  const [propError, setPropError] = useState<string | null>(null);
+  // Floating "+ Share an update" compose modal
+  const [showComposeModal, setShowComposeModal] = useState(false);
+  const [composeCommunityId, setComposeCommunityId] = useState('');
+  const [composeCategory, setComposeCategory] = useState<CommunityNoticeCategory>('announcement');
+  const [composeTitle, setComposeTitle] = useState('');
+  const [composeText, setComposeText] = useState('');
+  const [composeEventDate, setComposeEventDate] = useState('');
+  const [composeEventLocation, setComposeEventLocation] = useState('');
+  const [composeBusy, setComposeBusy] = useState(false);
+  const [composeError, setComposeError] = useState<string | null>(null);
 
-  // Active Community Workspace view
-  const [openCommunityId, setOpenCommunityId] = useState<string | null>(null);
-  const [openWorkspaceTab, setOpenWorkspaceTab] = useState<WorkspaceTab>('overview');
-  const [viewingPublicProfile, setViewingPublicProfile] = useState<{
-    profile: CommunityPublicProfile;
-    discovery?: CommunityDiscovery;
-  } | null>(null);
-
-  // Withdraw / Leave confirmation modal
-  const [leaveTarget, setLeaveTarget] = useState<CommunityMembershipSummary | null>(null);
-  const [busyLeaveCid, setBusyLeaveCid] = useState<string | null>(null);
-
-  // Legacy R1 personal community note modal (kept only when user interacts with existing private notes)
-  const [showLegacyModal, setShowLegacyModal] = useState(false);
-  const [editingLegacy, setEditingLegacy] = useState<CommunityWithConnection | null>(null);
-  const [legacyName, setLegacyName] = useState('');
-  const [legacyType, setLegacyType] = useState<CommunityType>('hometown');
-  const [legacyConnType, setLegacyConnType] = useState<CommunityConnectionType>('member');
-  const [legacyLabel, setLegacyLabel] = useState('');
-  const [legacyDesc, setLegacyDesc] = useState('');
-  const [legacyNotes, setLegacyNotes] = useState('');
-  const [legacySaving, setLegacySaving] = useState(false);
-  const [legacyErr, setLegacyErr] = useState<string | null>(null);
+  // Start a new community modal
+  const [showStartModal, setShowStartModal] = useState(false);
+  const [startName, setStartName] = useState('');
+  const [startKind, setStartKind] = useState<Release2CommunityKind>('village');
+  const [startCountry, setStartCountry] = useState('');
+  const [startRegion, setStartRegion] = useState('');
+  const [startDistrict, setStartDistrict] = useState('');
+  const [startVillage, setStartVillage] = useState('');
+  const [startMemberType, setStartMemberType] = useState<CommunityMemberType>('resident');
+  const [startStewardGroup, setStartStewardGroup] = useState<CommunityStewardGroup>('general');
+  const [startDescription, setStartDescription] = useState('');
+  const [startRulesText, setStartRulesText] = useState('');
+  const [startBusy, setStartBusy] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
 
   const primaryHomePlace = useMemo(
     () => resolvePrimaryHomePlace(places, userOverview?.user?.primaryHomePlaceId || null),
     [places, userOverview?.user?.primaryHomePlaceId],
-  );
-
-  const membershipByCommunityId = useMemo(() => {
-    const map = new Map<string, CommunityMembershipSummary>();
-    for (const item of myMemberships) {
-      map.set(item.communityId, item);
-    }
-    return map;
-  }, [myMemberships]);
-
-  const pendingMemberships = useMemo(
-    () => myMemberships.filter((m) => m.membership.status === 'pending'),
-    [myMemberships],
   );
 
   const confirmedMemberships = useMemo(
@@ -182,53 +233,73 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ onNavigateToPlaces
     [myMemberships],
   );
 
-  const searchHits = useMemo(
-    () => searchCommunities(discoveries, searchQuery, kindFilter),
-    [discoveries, searchQuery, kindFilter],
+  const pendingMemberships = useMemo(
+    () => myMemberships.filter((m) => m.membership.status === 'pending'),
+    [myMemberships],
   );
 
-  const publicProfileByCommunityId = useMemo(() => {
-    const map = new Map<string, CommunityPublicProfile>();
-    for (const p of publicProfiles) {
-      if (p.enabled && p.visibility?.visibleToNonMembers) {
-        map.set(p.communityId, p);
-      }
-    }
-    return map;
-  }, [publicProfiles]);
+  const activeConfirmedMemberships = useMemo(
+    () =>
+      confirmedMemberships.filter(
+        (m) => (m.community?.status || m.discovery.status) === 'active',
+      ),
+    [confirmedMemberships],
+  );
 
-  const fetchAllCommunityData = async () => {
+  const fetchCommunityTabData = async () => {
     if (!currentUser?.uid) return;
     setLoading(true);
     setLoadError(null);
     try {
-      const [discList, pubList, memList, placeList, legacyList] = await Promise.all([
-        searchCommunityDiscoveriesFs(),
-        listEnabledPublicProfilesFs(),
+      const [memList, placeList] = await Promise.all([
         listMyCommunityMembershipsFs(currentUser.uid),
-        getUserPlacesFs(currentUser.uid),
-        getUserCommunitiesFs(currentUser.uid).catch(() => [] as CommunityWithConnection[]),
+        getUserPlacesFs(currentUser.uid).catch(() => [] as PlaceWithConnection[]),
       ]);
-      setDiscoveries(discList);
-      setPublicProfiles(pubList);
       setMyMemberships(memList);
       setPlaces(placeList);
-      setLegacyCommunities(legacyList);
+
+      const confirmedActive = memList.filter(
+        (m) =>
+          m.membership.status === 'confirmed' &&
+          (m.community?.status || m.discovery.status) === 'active',
+      );
+
+      if (confirmedActive.length > 0) {
+        const noticeEntries = await Promise.all(
+          confirmedActive.slice(0, 10).map(async (m) => {
+            try {
+              const ws = await getCommunityWorkspaceFs(currentUser.uid, m.communityId);
+              const published = ws.notices.filter(
+                (n) => n.status === 'published' && n.moderationState === 'approved',
+              );
+              return [m.communityId, published] as const;
+            } catch {
+              return [m.communityId, [] as CommunityNotice[]] as const;
+            }
+          }),
+        );
+        const map: Record<string, CommunityNotice[]> = {};
+        for (const [cid, list] of noticeEntries) {
+          map[cid] = list;
+        }
+        setNoticesByCommunity(map);
+      } else {
+        setNoticesByCommunity({});
+      }
     } catch (err) {
-      console.error('Failed to load communities:', err);
-      setLoadError(formatFirestoreUiError(err, 'Could not load communities right now.'));
+      setLoadError(formatFirestoreUiError(err, 'Could not load your communities right now.'));
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    void fetchAllCommunityData();
+    void fetchCommunityTabData();
   }, [currentUser?.uid]);
 
   useEffect(() => {
     const onSync = () => {
-      void fetchAllCommunityData();
+      void fetchCommunityTabData();
       void refreshOverview();
     };
     window.addEventListener(OFFLINE_SYNC_COMPLETE_EVENT, onSync);
@@ -239,16 +310,92 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ onNavigateToPlaces
     };
   }, [currentUser?.uid]);
 
+  // Handle requestedOpenCommunity (Home, Discover, ShellSearchPanel, Profile Menu, Invite links)
   useEffect(() => {
-    if (!loading && openCommunityId) {
-      const stillConfirmed = myMemberships.some(
-        (m) => m.communityId === openCommunityId && m.membership.status === 'confirmed',
-      );
-      if (!stillConfirmed) {
-        setOpenCommunityId(null);
-      }
+    if (!requestedOpenCommunity?.communityId) return;
+    const mapped = mapRequestedTab(requestedOpenCommunity.tab);
+    setMgmtHeader(null);
+    setPageSubHeader(null);
+    setOpenCommunity({
+      communityId: requestedOpenCommunity.communityId,
+      initialTab: mapped.pageTab,
+      initialSubscreen: mapped.subscreen,
+      managementSection: requestedOpenCommunity.managementSection,
+      openJoin: requestedOpenCommunity.openJoin,
+      inviteId: requestedOpenCommunity.inviteId,
+      manage: mapped.manage || Boolean(requestedOpenCommunity.managementSection),
+      openedManageDirectly: mapped.manage || Boolean(requestedOpenCommunity.managementSection),
+      nonce: requestedOpenCommunity.nonce,
+    });
+  }, [
+    requestedOpenCommunity?.nonce,
+    requestedOpenCommunity?.communityId,
+    requestedOpenCommunity?.tab,
+    requestedOpenCommunity?.managementSection,
+    requestedOpenCommunity?.inviteId,
+    requestedOpenCommunity?.openJoin,
+  ]);
+
+  // Handle requestedJoinCommunity (Home "Join" prompt) -> opens CommunityPage with join sheet
+  useEffect(() => {
+    if (!requestedJoinCommunity?.community?.communityId) return;
+    setMgmtHeader(null);
+    setPageSubHeader(null);
+    setOpenCommunity({
+      communityId: requestedJoinCommunity.community.communityId,
+      initialTab: 'about',
+      openJoin: true,
+      manage: false,
+      title: requestedJoinCommunity.community.name,
+      nonce: requestedJoinCommunity.nonce,
+    });
+  }, [requestedJoinCommunity?.nonce, requestedJoinCommunity?.community]);
+
+  // Handle Back button in shell header
+  useEffect(() => {
+    if (closeWorkspaceSignal <= 0) return;
+    if (openCommunity?.manage) {
+      setMgmtBackSignal((n) => n + 1);
+      return;
     }
-  }, [loading, openCommunityId, myMemberships]);
+    if (pageSubHeader) {
+      setPageBackSignal((n) => n + 1);
+      return;
+    }
+    setOpenCommunity(null);
+  }, [closeWorkspaceSignal]);
+
+  // Keep shell header title, subtitle, and bottom bar visibility synchronized
+  useEffect(() => {
+    if (!onWorkspaceOpenChange) return;
+    if (!openCommunity) {
+      onWorkspaceOpenChange(false, undefined, undefined);
+      return;
+    }
+    const matched = myMemberships.find((m) => m.communityId === openCommunity.communityId);
+    const resolvedName =
+      openCommunity.title ||
+      matched?.community?.name ||
+      matched?.discovery?.name ||
+      'Community';
+    if (openCommunity.manage) {
+      onWorkspaceOpenChange(
+        true,
+        mgmtHeader?.title || 'Manage community',
+        mgmtHeader?.subtitle || resolvedName,
+      );
+      return;
+    }
+    if (pageSubHeader) {
+      onWorkspaceOpenChange(
+        true,
+        pageSubHeader.title,
+        pageSubHeader.subtitle || resolvedName,
+      );
+      return;
+    }
+    onWorkspaceOpenChange(true, resolvedName, undefined);
+  }, [openCommunity, mgmtHeader, pageSubHeader, myMemberships, onWorkspaceOpenChange]);
 
   const showTempSuccess = (msg: string) => {
     setActionErrorMsg(null);
@@ -256,1402 +403,1094 @@ export const CommunityView: React.FC<CommunityViewProps> = ({ onNavigateToPlaces
     window.setTimeout(() => setFeedbackMsg(null), 5000);
   };
 
-  const openJoinModal = (community: CommunityDiscovery) => {
-    setJoinTarget(community);
-    setJoinMemberType('resident');
-    setJoinError(null);
-  };
-
-  const openProposeModal = (prefillName?: string) => {
-    setPropName((prefillName || '').trim());
-    setPropKind('village');
-    setPropMemberType('resident');
-    setPropCountry(primaryHomePlace?.country || '');
-    setPropRegion(primaryHomePlace?.stateRegion || '');
-    setPropDistrict(primaryHomePlace?.districtLga || '');
-    setPropVillage(primaryHomePlace?.villageLocality || primaryHomePlace?.townCity || primaryHomePlace?.name || '');
-    setPropDescription('');
-    setPropStewardGroup('general');
-    setPropError(null);
-    setShowProposeModal(true);
-  };
-
-  const proposeHomeMatchPreview = useMemo(() => {
-    if (!showProposeModal) return null;
-    if (!propCountry.trim()) return null;
-    return doesPrimaryHomePlaceMatchCommunity(primaryHomePlace, {
-      name: propName.trim() || propVillage.trim() || propDistrict.trim() || propRegion.trim(),
-      communityKind: propKind,
-      country: propCountry.trim(),
-      region: propRegion.trim(),
-      district: propDistrict.trim(),
-      village: propVillage.trim(),
-    });
-  }, [showProposeModal, primaryHomePlace, propName, propKind, propCountry, propRegion, propDistrict, propVillage]);
-
-  const handleSubmitJoin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentUser?.uid || !joinTarget) return;
-    setJoinSubmitting(true);
-    setJoinError(null);
-    try {
-      await requestJoinCommunityFs(currentUser.uid, joinTarget.communityId, joinMemberType);
-      await fetchAllCommunityData();
-      await refreshOverview();
-      const joinedName = joinTarget.name;
-      setJoinTarget(null);
-      showTempSuccess(`Request sent to join ${joinedName}. Waiting for steward approval.`);
-    } catch (err) {
-      setJoinError(formatFirestoreUiError(err, 'Could not send your join request.'));
-    } finally {
-      setJoinSubmitting(false);
-    }
-  };
-
-  const handleSubmitPropose = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleWithdrawPending = async (summary: CommunityMembershipSummary) => {
     if (!currentUser?.uid) return;
-    setPropSubmitting(true);
-    setPropError(null);
-    try {
-      await proposeCommunityFs(currentUser.uid, {
-        name: propName.trim(),
-        communityKind: propKind,
-        country: propCountry.trim(),
-        region: propRegion.trim(),
-        district: propDistrict.trim(),
-        village: propVillage.trim(),
-        description: propDescription.trim(),
-        memberType: propMemberType,
-        stewardGroup: propStewardGroup,
-      });
-      const createdName = propName.trim();
-      setShowProposeModal(false);
-      await fetchAllCommunityData();
-      await refreshOverview();
-      showTempSuccess(
-        `"${createdName}" proposed in Forming status. Directory, notice board, and counts stay locked until 20 confirmed members join.`,
-      );
-    } catch (err) {
-      setPropError(formatFirestoreUiError(err, 'Could not propose this community.'));
-    } finally {
-      setPropSubmitting(false);
-    }
-  };
-
-  const handleConfirmWithdrawOrLeave = async (summary: CommunityMembershipSummary) => {
-    if (!currentUser?.uid) return;
-    setBusyLeaveCid(summary.communityId);
+    setBusyWithdrawCid(summary.communityId);
     setActionErrorMsg(null);
     try {
       await withdrawOrLeaveCommunityFs(currentUser.uid, summary.communityId);
-      await fetchAllCommunityData();
+      await fetchCommunityTabData();
       await refreshOverview();
-      const wasPending = summary.membership.status === 'pending';
-      setLeaveTarget(null);
-      showTempSuccess(
-        wasPending
-          ? `Withdrew your request to join ${summary.discovery.name}.`
-          : `You left ${summary.discovery.name}. Your personal and family records stay safe and untouched.`,
-      );
+      showTempSuccess(`Withdrew your request to join ${summary.discovery.name}.`);
     } catch (err) {
-      setActionErrorMsg(formatFirestoreUiError(err, 'Could not complete your request.'));
+      setActionErrorMsg(formatFirestoreUiError(err, 'Could not withdraw your request.'));
     } finally {
-      setBusyLeaveCid(null);
+      setBusyWithdrawCid(null);
     }
   };
 
-  const handleSaveLegacyNote = async (e: React.FormEvent) => {
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+
+  const filteredJoinedCommunities = useMemo(() => {
+    if (!trimmedQuery) return confirmedMemberships;
+    return confirmedMemberships.filter((item) => {
+      const source = item.community || item.discovery;
+      const notices = noticesByCommunity[item.communityId] || [];
+      const textParts = [
+        source.name,
+        source.village,
+        source.district,
+        source.region,
+        source.country,
+        ...notices.slice(0, 5).map((n) => `${n.title} ${n.text}`),
+      ];
+      return textParts.join(' ').toLowerCase().includes(trimmedQuery);
+    });
+  }, [confirmedMemberships, noticesByCommunity, trimmedQuery]);
+
+  const combinedActivity = useMemo<CombinedNoticeItem[]>(() => {
+    const items: CombinedNoticeItem[] = [];
+    for (const item of confirmedMemberships) {
+      const commName = item.community?.name || item.discovery.name;
+      const notices = noticesByCommunity[item.communityId] || [];
+      for (const notice of notices) {
+        const ms = Date.parse(notice.createdAt || notice.updatedAt) || 0;
+        items.push({
+          communityId: item.communityId,
+          communityName: commName,
+          notice,
+          createdAtMs: ms,
+        });
+      }
+    }
+    items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+    const filtered = !trimmedQuery
+      ? items
+      : items.filter((entry) =>
+          `${entry.communityName} ${entry.notice.title} ${entry.notice.text} ${entry.notice.authorName}`
+            .toLowerCase()
+            .includes(trimmedQuery),
+        );
+    return filtered.slice(0, 15);
+  }, [confirmedMemberships, noticesByCommunity, trimmedQuery]);
+
+  const openCommunityPage = (
+    communityId: string,
+    initialTab?: CommunityPageTab,
+    title?: string,
+  ) => {
+    setOpenCommunity({
+      communityId,
+      initialTab,
+      manage: false,
+      title,
+      nonce: Date.now(),
+    });
+  };
+
+  const openComposeModal = () => {
+    const firstActive = activeConfirmedMemberships[0]?.communityId || '';
+    setComposeCommunityId(firstActive);
+    setComposeCategory('announcement');
+    setComposeTitle('');
+    setComposeText('');
+    setComposeEventDate('');
+    setComposeEventLocation('');
+    setComposeError(null);
+    setShowComposeModal(true);
+  };
+
+  const openStartModal = () => {
+    const place = primaryHomePlace?.place;
+    setStartName(
+      place?.villageOrTown?.trim()
+        ? `${place.villageOrTown.trim()} Community`
+        : '',
+    );
+    setStartKind('village');
+    setStartCountry(place?.country?.trim() || '');
+    setStartRegion(place?.region?.trim() || '');
+    setStartDistrict(place?.district?.trim() || '');
+    setStartVillage(place?.villageOrTown?.trim() || '');
+    setStartMemberType('resident');
+    setStartStewardGroup('general');
+    setStartDescription('');
+    setStartRulesText(
+      'All members keep ownership of their own family and personal records. Residents and extended members are counted separately. Leaders act fairly under published community rules.',
+    );
+    setStartError(null);
+    setShowStartModal(true);
+  };
+
+  const handleSubmitStartCommunity = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser?.uid || !editingLegacy) return;
-    setLegacySaving(true);
-    setLegacyErr(null);
-    try {
-      await updateCommunityConnectionFs(currentUser.uid, editingLegacy.connectionId, {
-        name: legacyName.trim(),
-        communityType: legacyType,
-        connectionType: legacyConnType,
-        humanLabel: legacyLabel.trim() || undefined,
-        description: legacyDesc.trim() || undefined,
-        notes: legacyNotes.trim() || undefined,
-      });
-      await fetchAllCommunityData();
-      await refreshOverview();
-      setShowLegacyModal(false);
-      setEditingLegacy(null);
-      showTempSuccess('Private community note updated.');
-    } catch (err) {
-      setLegacyErr(formatFirestoreUiError(err, 'Could not update note.'));
-    } finally {
-      setLegacySaving(false);
-    }
-  };
-
-  const handleDeleteLegacyNote = async (item: CommunityWithConnection) => {
     if (!currentUser?.uid) return;
+    setStartBusy(true);
+    setStartError(null);
     try {
-      await removeCommunityConnectionFs(currentUser.uid, item.connectionId);
-      await fetchAllCommunityData();
+      const created = await proposeCommunityFs(currentUser.uid, {
+        name: startName.trim(),
+        communityKind: startKind,
+        country: startCountry.trim(),
+        region: startRegion.trim(),
+        district: startDistrict.trim(),
+        village: startVillage.trim(),
+        memberType: startMemberType,
+        stewardGroup: startStewardGroup,
+        description: startDescription.trim(),
+        rulesText: startRulesText.trim(),
+      });
+      setShowStartModal(false);
+      await fetchCommunityTabData();
       await refreshOverview();
-      showTempSuccess(`Removed private note "${item.name}".`);
+      setPageSubHeader(null);
+      setOpenCommunity({
+        communityId: created.communityId,
+        initialTab: 'about',
+        manage: false,
+        title: startName.trim(),
+        nonce: Date.now(),
+      });
     } catch (err) {
-      setActionErrorMsg(formatFirestoreUiError(err, 'Could not remove private note.'));
+      setStartError(formatFirestoreUiError(err, 'Could not start this community right now.'));
+    } finally {
+      setStartBusy(false);
     }
   };
 
-  if (openCommunityId && currentUser?.uid) {
+  const handleSubmitCompose = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser?.uid || !composeCommunityId) return;
+    setComposeBusy(true);
+    setComposeError(null);
+    try {
+      const cleanText = composeText.trim();
+      const derivedTitle = composeTitle.trim() || cleanText.slice(0, 80);
+      await createCommunityNoticeFs(currentUser.uid, composeCommunityId, {
+        category: composeCategory,
+        title: derivedTitle,
+        text: cleanText,
+        eventDate: composeCategory === 'event' ? composeEventDate.trim() : '',
+        eventLocation: composeCategory === 'event' ? composeEventLocation.trim() : '',
+        status: 'published',
+      });
+      setShowComposeModal(false);
+      await fetchCommunityTabData();
+      showTempSuccess('Update shared with your community.');
+    } catch (err) {
+      setComposeError(formatFirestoreUiError(err, 'Could not share your update.'));
+    } finally {
+      setComposeBusy(false);
+    }
+  };
+
+  // Deeper screens: Community Management tools OR the Community Page
+  if (openCommunity && currentUser?.uid) {
+    if (openCommunity.manage) {
+      return (
+        <CommunityManagement
+          key={`mgmt:${openCommunity.communityId}:${openCommunity.nonce}`}
+          communityId={openCommunity.communityId}
+          initialSection={openCommunity.managementSection}
+          backSignal={mgmtBackSignal}
+          onHeaderChange={(title, subtitle) =>
+            setMgmtHeader((prev) =>
+              prev && prev.title === title && prev.subtitle === subtitle
+                ? prev
+                : { title, subtitle },
+            )
+          }
+          onBack={() => {
+            setMgmtHeader(null);
+            if (openCommunity.openedManageDirectly) {
+              setOpenCommunity(null);
+            } else {
+              setOpenCommunity((prev) => (prev ? { ...prev, manage: false } : null));
+            }
+          }}
+          onChanged={async () => {
+            await fetchCommunityTabData();
+            await refreshOverview();
+          }}
+        />
+      );
+    }
+
     return (
-      <CommunityWorkspace
+      <CommunityPage
+        key={`${openCommunity.communityId}:${openCommunity.nonce}`}
         uid={currentUser.uid}
-        communityId={openCommunityId}
-        initialTab={openWorkspaceTab}
-        onBack={() => setOpenCommunityId(null)}
+        communityId={openCommunity.communityId}
+        initialTab={openCommunity.initialTab}
+        initialSubscreen={openCommunity.initialSubscreen}
+        initialOpenJoin={openCommunity.openJoin}
+        initialInviteId={openCommunity.inviteId}
+        backSignal={pageBackSignal}
+        onSubHeaderChange={(header) =>
+          setPageSubHeader((prev) =>
+            prev?.title === header?.title && prev?.subtitle === header?.subtitle ? prev : header,
+          )
+        }
+        onBack={() => {
+          setPageSubHeader(null);
+          setOpenCommunity(null);
+        }}
+        onNavigateToPlaces={onNavigateToPlaces}
+        onOpenPlace={onOpenPlace}
+        onOpenMessages={onOpenMessages}
+        onOpenManageCommunity={(cid) => {
+          setMgmtHeader(null);
+          setPageSubHeader(null);
+          setOpenCommunity((prev) =>
+            prev
+              ? { ...prev, communityId: cid, manage: true }
+              : { communityId: cid, manage: true, nonce: Date.now() },
+          );
+        }}
         onChanged={async () => {
-          await fetchAllCommunityData();
+          await fetchCommunityTabData();
           await refreshOverview();
         }}
+        onTitleResolved={(name) =>
+          setOpenCommunity((prev) =>
+            prev && prev.communityId === openCommunity.communityId && prev.title !== name
+              ? { ...prev, title: name }
+              : prev,
+          )
+        }
       />
     );
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-3 sm:px-6 py-4 sm:py-8 space-y-5 sm:space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
-            {t('community.title')}
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-600 mt-1">
-            Search for your home village, clan, or association, or propose a new one. Linking is always voluntary.
-          </p>
-        </div>
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 pb-24 sm:px-6 sm:pt-5 lg:pb-20">
+      {/* Inline search fallback when header search isn't passed */}
+      {externalSearchQuery === undefined && (
+        <label className="flex h-11 w-full items-center gap-2 rounded-[22px] bg-gs-field px-3.5 text-gs-muted focus-within:ring-2 focus-within:ring-gs-green">
+          <Search className="h-5 w-5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search communities"
+            aria-label="Search communities"
+            className="min-w-0 flex-1 border-0 bg-transparent text-[15px] text-gs-text outline-none"
+          />
+          {searchQuery.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gs-muted hover:text-gs-text"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </label>
+      )}
 
-        <button
-          type="button"
-          onClick={() => openProposeModal(searchQuery)}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold transition shadow-xs"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Propose a community</span>
-        </button>
-      </div>
-
-      {/* Feedback Banners */}
       {feedbackMsg && (
-        <div role="status" className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm flex items-start gap-2.5">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-2xl bg-gs-success-bg px-4 py-3 text-[13px] font-semibold text-gs-success-fg"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{feedbackMsg}</span>
         </div>
       )}
 
       {actionErrorMsg && (
-        <div role="alert" className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs sm:text-sm flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-2xl bg-gs-error-bg px-4 py-3 text-[13px] font-semibold text-gs-error-fg"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{actionErrorMsg}</span>
         </div>
       )}
 
-      {/* Primary Home Place Card */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0">
-          <div className="p-2.5 rounded-xl bg-sky-50 text-[#05224C] shrink-0">
-            <Landmark className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-              Your Primary Home Place
-            </p>
-            {primaryHomePlace ? (
-              <>
-                <p className="text-sm sm:text-base font-bold text-slate-900 mt-0.5">
-                  {formatHomePlaceSummary(primaryHomePlace)}
-                </p>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Must match the community you join or propose. Where you currently live (residence) stays separate.
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="text-sm font-semibold text-amber-900 mt-0.5">
-                  No primary home place added yet
-                </p>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Add your village, origin, or family home place in Places before requesting to join or proposing a community.
-                </p>
-              </>
-            )}
-          </div>
-        </div>
-
-        {onNavigateToPlaces && (
-          <button
-            type="button"
-            onClick={onNavigateToPlaces}
-            className="min-h-11 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-[#05224C] shrink-0 transition"
-          >
-            {primaryHomePlace ? 'Manage in Places' : 'Add home place'}
-          </button>
-        )}
-      </section>
-
       {loadError ? (
-        <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center space-y-3">
-          <AlertCircle className="w-7 h-7 text-red-600 mx-auto" />
-          <p className="text-sm font-semibold text-red-900">{loadError}</p>
+        <div
+          role="alert"
+          className="rounded-2xl border border-gs-border bg-gs-surface p-6 text-center space-y-3"
+        >
+          <AlertCircle className="mx-auto h-7 w-7 text-gs-error-fg" aria-hidden="true" />
+          <p className="text-[15px] font-semibold text-gs-text">{loadError}</p>
           <button
             type="button"
-            onClick={() => void fetchAllCommunityData()}
-            className="min-h-11 rounded-xl bg-[#05224C] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#07306b]"
+            onClick={() => void fetchCommunityTabData()}
+            className="inline-flex h-11 items-center justify-center rounded-[22px] bg-gs-green px-5 text-[14px] font-bold text-white"
           >
-            {t('common.tryAgain')}
+            Try again
           </button>
         </div>
       ) : loading ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">
-          {t('community.loading')}
+        <div className="rounded-2xl border border-gs-border bg-gs-surface p-8 text-center text-[14px] text-gs-muted">
+          Loading communities…
         </div>
-      ) : (
-        <>
-          {/* Section 1: Search & Find a Community */}
-          <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-4">
-            <div className="space-y-1">
-              <h2 className="text-base sm:text-lg font-bold text-slate-900">Find a Community</h2>
-              <p className="text-xs sm:text-sm text-slate-600">
-                Search by community name, village, district, region, or country. Close spelling variants also match.
-              </p>
-            </div>
+      ) : confirmedMemberships.length === 0 ? (
+        /* Empty State: 0 joined communities */
+        <div className="flex min-h-[calc(100dvh-230px)] flex-col items-center justify-center gap-4 px-2 py-6 text-center">
+          <div className="flex h-28 w-28 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
+            <Users className="h-14 w-14" strokeWidth={1.5} aria-hidden="true" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="m-0 text-[20px] font-bold text-gs-text">
+              You haven&apos;t joined a community yet
+            </h1>
+            <p className="m-0 text-[15px] leading-[1.45] text-gs-muted">
+              Explore communities near your place of origin.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onSearchEverywhere?.('')}
+            className="mt-1 inline-flex h-11 items-center justify-center rounded-[22px] bg-gs-green px-7 text-[15px] font-bold text-white transition hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+          >
+            Find a community
+          </button>
 
-            {/* Search Input */}
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search name, village, district, region, or country..."
-                aria-label="Search communities by name, village, district, region, or country"
-                className="w-full min-h-11 pl-10 pr-10 py-2.5 text-sm border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-[#05224C] focus:outline-none"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 min-h-9 min-w-9 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
+          {!primaryHomePlace && onNavigateToPlaces && (
+            <button
+              type="button"
+              onClick={onNavigateToPlaces}
+              className="inline-flex min-h-11 items-center px-3 text-[14px] font-bold text-gs-green hover:underline"
+            >
+              Add your place of origin
+            </button>
+          )}
 
-            {/* Kind Filter */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label="Filter by community kind">
-              {([
-                { id: 'all', label: 'All types' },
-                { id: 'village', label: 'Villages' },
-                { id: 'clan', label: 'Clans' },
-                { id: 'association', label: 'Associations' },
-              ] as const).map((opt) => {
-                const active = kindFilter === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setKindFilter(opt.id)}
-                    className={`min-h-11 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition ${
-                      active
-                        ? 'bg-[#05224C] text-white border-[#05224C]'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+          <button
+            type="button"
+            onClick={openStartModal}
+            className="inline-flex min-h-11 items-center px-3 text-[14px] font-bold text-gs-green hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+          >
+            Start a new community
+          </button>
 
-            {/* Search Results */}
-            {searchHits.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center space-y-3">
-                <div className="w-11 h-11 rounded-full bg-white border border-slate-200 text-slate-500 flex items-center justify-center mx-auto">
-                  <Compass className="w-5 h-5" />
-                </div>
-                <div className="space-y-1">
-                  <p className="text-sm font-bold text-slate-900">
-                    {searchQuery.trim()
-                      ? `No community matched "${searchQuery.trim()}"`
-                      : 'No communities listed yet'}
-                  </p>
-                  <p className="text-xs text-slate-600 max-w-md mx-auto">
-                    If your community does not exist here yet, you can propose it. New communities start in Forming status.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => openProposeModal(searchQuery)}
-                  className="inline-flex min-h-11 items-center gap-2 px-4 py-2.5 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold transition"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>
-                    {searchQuery.trim()
-                      ? `Propose "${searchQuery.trim()}"`
-                      : 'Propose a new community'}
-                  </span>
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span>
-                    Showing {searchHits.length} {searchHits.length === 1 ? 'community' : 'communities'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {searchHits.map((hit) => {
-                    const comm = hit.community;
-                    const existingSummary = membershipByCommunityId.get(comm.communityId);
-                    const status = existingSummary?.membership.status;
-                    const homeMatch = doesPrimaryHomePlaceMatchCommunity(primaryHomePlace, comm);
-                    const locationText = formatLocationLine(comm);
-                    const publicProfile = publicProfileByCommunityId.get(comm.communityId);
-
-                    return (
-                      <div
-                        key={comm.communityId}
-                        className="p-4 rounded-xl border border-slate-200 bg-white flex flex-col justify-between gap-4 shadow-2xs"
-                      >
-                        <div className="space-y-2">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <h3 className="text-base font-bold text-slate-900 leading-snug">
-                                {comm.name}
-                              </h3>
-                              <p className="text-xs font-medium text-slate-500 mt-0.5">
-                                {COMMUNITY_KIND_LABELS[comm.communityKind]} ·{' '}
-                                {comm.status === 'active' ? 'Active community' : 'Forming'}
-                              </p>
-                            </div>
-                          </div>
-
-                          {locationText && (
-                            <p className="text-xs text-slate-700 flex items-start gap-1.5">
-                              <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                              <span>{locationText}</span>
-                            </p>
-                          )}
-
-                          {searchQuery.trim() && hit.matchKind === 'variant' && (
-                            <p className="text-[11px] font-medium text-sky-800">
-                              Matched similar spelling variant
-                            </p>
-                          )}
-
-                          {status === 'confirmed' && existingSummary ? (
-                            <div className="space-y-0.5">
-                              <p className="text-xs font-semibold text-emerald-800">
-                                Confirmed member (
-                                {existingSummary.membership.memberType === 'extended'
-                                  ? 'Extended member'
-                                  : 'Resident'}
-                                )
-                              </p>
-                              <p className="text-[11px] text-slate-600">
-                                Tier: {formatMembershipVerificationText(existingSummary.membership)}
-                              </p>
-                            </div>
-                          ) : status === 'pending' && existingSummary ? (
-                            <div className="space-y-0.5">
-                              <p className="text-xs font-semibold text-amber-800">
-                                Waiting for steward approval (
-                                {existingSummary.membership.memberType === 'extended'
-                                  ? 'Extended member'
-                                  : 'Resident'}
-                                )
-                              </p>
-                              <p className="text-[11px] text-slate-600">
-                                Tier: {formatMembershipVerificationText(existingSummary.membership)}
-                              </p>
-                            </div>
-                          ) : !homeMatch.matches ? (
-                            <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
-                              {homeMatch.reason}
-                            </p>
-                          ) : (
-                            <p className="text-xs text-emerald-800">
-                              {homeMatch.reason}
-                            </p>
-                          )}
-
-                          {!publicProfile && (
-                            <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                              <EyeOff className="w-3.5 h-3.5 shrink-0" />
-                              <span>Community-only visibility (profile hidden from non-members)</span>
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
-                          {publicProfile && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setViewingPublicProfile({ profile: publicProfile, discovery: comm })
-                              }
-                              className="w-full min-h-11 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-[#05224C] inline-flex items-center justify-center gap-1.5 transition"
-                            >
-                              <Eye className="w-4 h-4 shrink-0" />
-                              <span>View community profile</span>
-                            </button>
-                          )}
-                          {status === 'confirmed' && existingSummary ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenWorkspaceTab(
-                                  existingSummary.isSteward || existingSummary.stewardRole === 'field_agent'
-                                    ? 'steward_tools'
-                                    : 'overview',
-                                );
-                                setOpenCommunityId(comm.communityId);
-                              }}
-                              className="w-full min-h-11 px-4 py-2 rounded-xl border border-[#05224C] bg-white hover:bg-sky-50 text-xs sm:text-sm font-semibold text-[#05224C] transition"
-                            >
-                              {existingSummary.isSteward
-                                ? 'Open Steward Tools'
-                                : existingSummary.stewardRole === 'field_agent'
-                                  ? 'Open Verification Queue'
-                                  : 'Open community'}
-                            </button>
-                          ) : status === 'pending' && existingSummary ? (
-                            <button
-                              type="button"
-                              disabled={busyLeaveCid === comm.communityId}
-                              onClick={() => void handleConfirmWithdrawOrLeave(existingSummary)}
-                              className="w-full min-h-11 px-4 py-2 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-xs sm:text-sm font-semibold text-red-700 transition disabled:opacity-50"
-                            >
-                              {busyLeaveCid === comm.communityId ? 'Withdrawing…' : 'Withdraw join request'}
-                            </button>
-                          ) : homeMatch.matches ? (
-                            <button
-                              type="button"
-                              onClick={() => openJoinModal(comm)}
-                              className="w-full min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold transition"
-                            >
-                              Request to join
-                            </button>
-                          ) : onNavigateToPlaces ? (
-                            <button
-                              type="button"
-                              onClick={onNavigateToPlaces}
-                              className="w-full min-h-11 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-[#05224C] transition"
-                            >
-                              Check primary home place
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* Section 2: Pending Join Requests */}
           {pendingMemberships.length > 0 && (
-            <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base sm:text-lg font-bold text-slate-900">
-                    Requests Waiting for Steward Approval
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                    Community details stay locked until a steward confirms your request. You can withdraw anytime.
-                  </p>
-                </div>
-                <span className="text-xs font-semibold text-slate-500 tabular-nums">
-                  {pendingMemberships.length}
-                </span>
-              </div>
-
-              <div className="space-y-3">
+            <section className="mt-4 w-full max-w-md rounded-2xl border border-gs-border bg-gs-surface p-3.5 text-left space-y-2.5">
+              <h2 className="text-[14px] font-bold text-gs-text">
+                Requests waiting for approval
+              </h2>
+              <div className="divide-y divide-gs-border">
                 {pendingMemberships.map((item) => (
                   <div
                     key={item.communityId}
-                    className="p-4 rounded-xl border border-amber-200 bg-amber-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
                   >
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <Clock className="w-4 h-4 text-amber-700 shrink-0" />
-                        <h3 className="text-sm sm:text-base font-bold text-slate-900">
-                          {item.discovery.name}
-                        </h3>
-                      </div>
-                      <p className="text-xs text-slate-700">
-                        {formatLocationLine(item.discovery)} ·{' '}
-                        Requested as{' '}
-                        <span className="font-semibold">
-                          {item.membership.memberType === 'extended' ? 'Extended member' : 'Resident'}
-                        </span>
-                      </p>
-                      <p className="text-xs text-amber-900">
-                        Waiting for steward approval · Status: {item.discovery.status === 'active' ? 'Active' : 'Forming'}
-                      </p>
-                      <p className="text-xs text-slate-700">
-                        Verification tier:{' '}
-                        <span className="font-semibold">
-                          {formatMembershipVerificationText(item.membership)}
-                        </span>
-                      </p>
-                    </div>
-
                     <button
                       type="button"
-                      disabled={busyLeaveCid === item.communityId}
-                      onClick={() => void handleConfirmWithdrawOrLeave(item)}
-                      className="min-h-11 px-4 py-2 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-xs sm:text-sm font-semibold text-red-700 shrink-0 transition disabled:opacity-50"
+                      onClick={() =>
+                        openCommunityPage(item.communityId, 'about', item.discovery.name)
+                      }
+                      className="min-w-0 flex-1 text-left"
                     >
-                      {busyLeaveCid === item.communityId ? 'Withdrawing…' : 'Withdraw request'}
+                      <div className="flex items-center gap-1.5">
+                        <Clock className="h-3.5 w-3.5 shrink-0 text-gs-warning-fg" aria-hidden="true" />
+                        <span className="truncate text-[14px] font-semibold text-gs-text">
+                          {item.discovery.name}
+                        </span>
+                      </div>
+                      <span className="block truncate text-[12px] text-gs-muted">
+                        Waiting for steward approval
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyWithdrawCid === item.communityId}
+                      onClick={() => void handleWithdrawPending(item)}
+                      className="min-h-11 shrink-0 rounded-[22px] border border-gs-border bg-gs-surface px-3.5 text-[13px] font-bold text-gs-text hover:bg-gs-field disabled:opacity-50"
+                    >
+                      {busyWithdrawCid === item.communityId ? 'Withdrawing…' : 'Withdraw'}
                     </button>
                   </div>
                 ))}
               </div>
             </section>
           )}
+        </div>
+      ) : (
+        /* Populated Community Tab: Joined communities + Combined Activity */
+        <>
+          <h1 className="m-0 pt-1 text-[22px] font-bold text-gs-text">Community</h1>
 
-          {/* Section 3: My Confirmed Communities */}
-          <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base sm:text-lg font-bold text-slate-900">My Communities</h2>
-                <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                  Communities you belong to. Your personal and family records always remain yours.
-                </p>
+          {trimmedQuery &&
+          filteredJoinedCommunities.length === 0 &&
+          combinedActivity.length === 0 ? (
+            <section className="rounded-2xl border border-gs-border bg-gs-surface p-6 text-center space-y-3">
+              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
+                <Compass className="h-5 w-5" aria-hidden="true" />
               </div>
-              <span className="text-xs font-semibold text-slate-500 tabular-nums">
-                {confirmedMemberships.length}
-              </span>
-            </div>
-
-            {confirmedMemberships.length === 0 ? (
-              <div className="py-8 text-center space-y-2">
-                <Users className="w-8 h-8 text-slate-300 mx-auto" />
-                <p className="text-sm font-semibold text-slate-700">
-                  You have not joined a community yet
-                </p>
-                <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  Use the search box above to find your community or propose a new one in Forming status.
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {confirmedMemberships.map((item) => {
-                  const comm = item.community;
-                  const status = comm?.status || item.discovery.status;
-                  const threshold = comm?.activationThreshold ?? 20;
-                  const minGroup = comm?.minGroupSize ?? 5;
-                  const progressPct = Math.max(
-                    0,
-                    Math.min(100, comm?.activationProgressPercent ?? (status === 'active' ? 100 : 0)),
-                  );
-                  const locationText = formatLocationLine(comm || item.discovery);
-
-                  return (
-                    <div
-                      key={item.communityId}
-                      className="p-4 sm:p-5 rounded-xl border border-slate-200 bg-white flex flex-col justify-between gap-4 shadow-2xs"
-                    >
-                      <div className="space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <h3 className="text-base font-bold text-slate-900 leading-snug">
-                              {comm?.name || item.discovery.name}
-                            </h3>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                              {COMMUNITY_KIND_LABELS[comm?.communityKind || item.discovery.communityKind]} ·{' '}
-                              {status === 'active' ? 'Active community' : 'Forming'}
-                              {item.isSteward
-                                ? ` · ${
-                                    item.stewardRole === 'founding_steward'
-                                      ? 'Founding steward'
-                                      : item.stewardRole === 'elder_advisor'
-                                        ? 'Elder advisor'
-                                        : 'Steward'
-                                  }`
-                                : item.stewardRole === 'field_agent'
-                                  ? ' · Approved field agent'
-                                  : ''}
-                            </p>
-                            {locationText && (
-                              <p className="text-xs text-slate-700 mt-1 flex items-start gap-1.5">
-                                <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                                <span>{locationText}</span>
-                              </p>
-                            )}
-                          </div>
-                          <OverflowMenu
-                            label={`Options for ${comm?.name || item.discovery.name}`}
-                            items={[
-                              {
-                                id: 'open-overview',
-                                label: 'Overview & stewards',
-                                onClick: () => {
-                                  setOpenWorkspaceTab('overview');
-                                  setOpenCommunityId(item.communityId);
-                                },
-                              },
-                              {
-                                id: 'open-profile',
-                                label: 'Community profile',
-                                onClick: () => {
-                                  setOpenWorkspaceTab('profile');
-                                  setOpenCommunityId(item.communityId);
-                                },
-                              },
-                              {
-                                id: 'open-heritage-map',
-                                label: 'Heritage map',
-                                onClick: () => {
-                                  setOpenWorkspaceTab('heritage_map');
-                                  setOpenCommunityId(item.communityId);
-                                },
-                              },
-                              {
-                                id: 'open-directory',
-                                label: status === 'active' ? 'Directory' : 'Directory (locked)',
-                                onClick: () => {
-                                  setOpenWorkspaceTab('directory');
-                                  setOpenCommunityId(item.communityId);
-                                },
-                              },
-                              {
-                                id: 'open-notices',
-                                label: status === 'active' ? 'Notice board' : 'Notice board (locked)',
-                                onClick: () => {
-                                  setOpenWorkspaceTab('notices');
-                                  setOpenCommunityId(item.communityId);
-                                },
-                              },
-                              {
-                                id: 'open-rules',
-                                label: 'Published rules',
-                                onClick: () => {
-                                  setOpenWorkspaceTab('rules');
-                                  setOpenCommunityId(item.communityId);
-                                },
-                              },
-                              {
-                                id: 'leave-comm',
-                                label: 'Leave community',
-                                icon: <LogOut className="w-4 h-4" />,
-                                destructive: true,
-                                dividerBefore: true,
-                                onClick: () => setLeaveTarget(item),
-                              },
-                            ]}
-                          />
-                        </div>
-
-                        <div className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
-                          <p>
-                            <span className="font-semibold text-slate-900">Your link:</span>{' '}
-                            {item.membership.memberType === 'extended' ? 'Extended member' : 'Resident'}
-                          </p>
-                          <p>
-                            <span className="font-semibold text-slate-900">Verification tier:</span>{' '}
-                            <span
-                              className={`font-semibold ${
-                                item.membership.verificationTier === 'verified'
-                                  ? 'text-emerald-800'
-                                  : item.membership.verificationTier === 'community-confirmed'
-                                    ? 'text-sky-800'
-                                    : 'text-slate-700'
-                              }`}
-                            >
-                              {formatMembershipVerificationText(item.membership)}
-                            </span>
-                          </p>
-                          {item.membership.verificationTier === 'verified' &&
-                            item.membership.verificationEvidenceNote && (
-                              <p className="text-[11px] text-slate-600">
-                                Evidence note: {item.membership.verificationEvidenceNote}
-                              </p>
-                            )}
-
-                          {status === 'forming' ? (
-                            <div className="pt-1 space-y-1.5">
-                              <div className="flex items-center justify-between text-[11px]">
-                                <span className="font-semibold text-slate-800">
-                                  Activation progress
-                                </span>
-                                <span className="font-bold text-[#05224C] tabular-nums">
-                                  {progressPct}%
-                                </span>
-                              </div>
-                              <div
-                                role="progressbar"
-                                aria-label="Community activation progress"
-                                aria-valuenow={progressPct}
-                                aria-valuemin={0}
-                                aria-valuemax={100}
-                                className="h-2 w-full rounded-sm bg-slate-200 overflow-hidden"
-                              >
-                                <div
-                                  className="h-full bg-[#05224C] transition-all"
-                                  style={{ width: `${progressPct}%` }}
-                                />
-                              </div>
-                              <p className="text-slate-600 flex items-start gap-1.5">
-                                <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
-                                <span>
-                                  Directory, notice board, and member counts stay locked until {threshold} confirmed members join. Names and small counts stay hidden below {minGroup} per group.
-                                </span>
-                              </p>
-                            </div>
-                          ) : (
-                            <div className="space-y-1.5 pt-1">
-                              <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                  <span className="text-[11px] text-slate-500 block">Residents</span>
-                                  <span className="text-xs font-bold text-slate-900 tabular-nums">
-                                    {comm?.residentDisplayCount !== null &&
-                                    comm?.residentDisplayCount !== undefined &&
-                                    comm?.extendedDisplayCount !== null &&
-                                    comm?.extendedDisplayCount !== undefined
-                                      ? comm.residentDisplayCount
-                                      : `Hidden (< ${minGroup})`}
-                                  </span>
-                                </div>
-                                <div>
-                                  <span className="text-[11px] text-slate-500 block">Extended members</span>
-                                  <span className="text-xs font-bold text-slate-900 tabular-nums">
-                                    {comm?.residentDisplayCount !== null &&
-                                    comm?.residentDisplayCount !== undefined &&
-                                    comm?.extendedDisplayCount !== null &&
-                                    comm?.extendedDisplayCount !== undefined
-                                      ? comm.extendedDisplayCount
-                                      : `Hidden (< ${minGroup})`}
-                                  </span>
-                                </div>
-                              </div>
-                              {(comm?.residentDisplayCount === null ||
-                                comm?.residentDisplayCount === undefined ||
-                                comm?.extendedDisplayCount === null ||
-                                comm?.extendedDisplayCount === undefined) && (
-                                <p className="text-[11px] text-slate-500">
-                                  Counts appear once both resident and extended groups reach {minGroup} members.
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </div>
-
-                        {comm?.description && (
-                          <p className="text-xs text-slate-600 leading-relaxed">{comm.description}</p>
-                        )}
-                      </div>
-
-                      <div className="pt-2 border-t border-slate-100">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenWorkspaceTab(
-                              item.isSteward || item.stewardRole === 'field_agent'
-                                ? 'steward_tools'
-                                : 'overview',
-                            );
-                            setOpenCommunityId(item.communityId);
-                          }}
-                          className="w-full min-h-11 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-xs sm:text-sm font-semibold text-white transition"
-                        >
-                          <ShieldCheck className="w-4 h-4" />
-                          <span>
-                            {item.isSteward
-                              ? 'Open Steward Tools'
-                              : item.stewardRole === 'field_agent'
-                                ? 'Open Verification Queue'
-                                : 'Open community'}
-                          </span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* Optional Existing Private Community Notes (Legacy R1 notes) */}
-          {legacyCommunities.length > 0 && (
-            <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-6 space-y-4">
-              <div>
-                <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                  Private Community Notes
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Personal notes visible only to you.
-                </p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {legacyCommunities.map((c) => (
-                  <div
-                    key={c.connectionId}
-                    className="p-4 rounded-xl border border-slate-200 bg-white flex flex-col justify-between gap-3"
+              <p className="text-[15px] font-semibold text-gs-text">
+                No joined communities matched &ldquo;{searchQuery.trim()}&rdquo;
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                {onSearchEverywhere && (
+                  <button
+                    type="button"
+                    onClick={() => onSearchEverywhere(searchQuery.trim())}
+                    className="inline-flex h-11 items-center justify-center rounded-[22px] bg-gs-green px-5 text-[14px] font-bold text-white"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-bold text-slate-900">{c.name}</h3>
-                        <p className="text-xs text-slate-500">{formatLegacyType(c.communityType)}</p>
-                        {c.description && <p className="text-xs text-slate-600 mt-1.5">{c.description}</p>}
-                        {c.notes && (
-                          <p className="text-xs text-slate-500 italic mt-1.5 border-l-2 border-slate-200 pl-2">
-                            &ldquo;{c.notes}&rdquo;
-                          </p>
-                        )}
-                      </div>
-                      <OverflowMenu
-                        label={`Options for ${c.name}`}
-                        items={[
-                          {
-                            id: 'edit-note',
-                            label: 'Edit note',
-                            icon: <Pencil className="w-4 h-4" />,
-                            onClick: () => {
-                              setEditingLegacy(c);
-                              setLegacyName(c.name || '');
-                              setLegacyType(c.communityType || 'hometown');
-                              setLegacyConnType(c.connectionType || 'member');
-                              setLegacyLabel(c.humanLabel || '');
-                              setLegacyDesc(c.description || '');
-                              setLegacyNotes(c.notes || '');
-                              setLegacyErr(null);
-                              setShowLegacyModal(true);
-                            },
-                          },
-                          {
-                            id: 'delete-note',
-                            label: 'Delete note',
-                            icon: <Trash2 className="w-4 h-4" />,
-                            destructive: true,
-                            dividerBefore: true,
-                            onClick: () => void handleDeleteLegacyNote(c),
-                          },
-                        ]}
-                      />
-                    </div>
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-                      <span className="inline-flex items-center gap-1 capitalize font-medium text-[#05224C]">
-                        <Tag className="w-3 h-3 text-slate-400" />
-                        {c.humanLabel || formatLegacyType(c.connectionType)}
-                      </span>
-                      <span>Private</span>
-                    </div>
-                  </div>
-                ))}
+                    Search everywhere
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="inline-flex h-11 items-center justify-center rounded-[22px] border border-gs-border bg-gs-surface px-4 text-[14px] font-bold text-gs-text hover:bg-gs-field"
+                >
+                  Clear search
+                </button>
               </div>
             </section>
+          ) : (
+            <>
+              {/* Your communities */}
+              {filteredJoinedCommunities.length > 0 && (
+                <section className="space-y-2">
+                  <h2 className="m-0 text-[15px] font-bold text-gs-text">Your communities</h2>
+                  <div className="rounded-2xl border border-gs-border bg-gs-surface px-3.5 divide-y divide-gs-border">
+                    {filteredJoinedCommunities.map((item, idx) => {
+                      const source = item.community || item.discovery;
+                      const commName = source.name;
+                      const placeShort = formatPlaceShort(source);
+                      const status = item.community?.status || item.discovery.status;
+                      const notices = noticesByCommunity[item.communityId] || [];
+                      const latestNotice = notices[0] || null;
+                      const latestIso = latestNotice
+                        ? latestNotice.createdAt || latestNotice.updatedAt
+                        : '';
+                      const latestLabel = latestNotice
+                        ? latestNotice.title || latestNotice.text
+                        : status === 'forming'
+                          ? 'Forming community'
+                          : 'Active community';
+                      const subtitle = placeShort
+                        ? `${placeShort} · ${latestLabel}`
+                        : latestLabel;
+                      const timeText = latestIso ? formatRelativeTime(latestIso) : '';
+                      const highlightAvatar = idx === 0 || item.isSteward;
+
+                      return (
+                        <button
+                          key={item.communityId}
+                          type="button"
+                          onClick={() => openCommunityPage(item.communityId, 'updates', commName)}
+                          className="flex min-h-[72px] w-full items-center gap-3 py-3 text-left transition hover:bg-gs-bg/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                        >
+                          {source.photoUrl ? (
+                            <img
+                              src={source.photoUrl}
+                              alt=""
+                              aria-hidden="true"
+                              className="h-12 w-12 shrink-0 rounded-[14px] border border-gs-border object-cover"
+                            />
+                          ) : (
+                            <span
+                              aria-hidden="true"
+                              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] text-[16px] font-bold ${
+                                highlightAvatar
+                                  ? 'bg-gs-green text-white'
+                                  : 'bg-gs-green-tint text-gs-green'
+                              }`}
+                            >
+                              {getInitials(commName)}
+                            </span>
+                          )}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[16px] font-semibold text-gs-text">
+                              {commName}
+                            </span>
+                            <span className="block truncate text-[13px] text-gs-muted">
+                              {subtitle}
+                            </span>
+                          </span>
+                          {timeText && (
+                            <span className="shrink-0 self-start pt-1 text-[12px] text-gs-muted">
+                              {timeText}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* Pending join requests (if user also has pending ones) */}
+              {!trimmedQuery && pendingMemberships.length > 0 && (
+                <section className="space-y-2">
+                  <h2 className="m-0 text-[15px] font-bold text-gs-text">Pending requests</h2>
+                  <div className="rounded-2xl border border-gs-border bg-gs-surface px-3.5 divide-y divide-gs-border">
+                    {pendingMemberships.map((item) => (
+                      <div
+                        key={item.communityId}
+                        className="flex min-h-[64px] items-center justify-between gap-3 py-2.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openCommunityPage(item.communityId, 'about', item.discovery.name)
+                          }
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <span className="block truncate text-[15px] font-semibold text-gs-text">
+                            {item.discovery.name}
+                          </span>
+                          <span className="block truncate text-[12px] text-gs-warning-fg font-semibold">
+                            Waiting for steward approval
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyWithdrawCid === item.communityId}
+                          onClick={() => void handleWithdrawPending(item)}
+                          className="min-h-11 shrink-0 rounded-[22px] border border-gs-border bg-gs-surface px-3.5 text-[13px] font-bold text-gs-text hover:bg-gs-field disabled:opacity-50"
+                        >
+                          {busyWithdrawCid === item.communityId ? 'Withdrawing…' : 'Withdraw'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Combined Activity feed */}
+              <section className="space-y-2">
+                <h2 className="m-0 text-[15px] font-bold text-gs-text">Activity</h2>
+                {combinedActivity.length === 0 ? (
+                  <div className="rounded-2xl border border-gs-border bg-gs-surface p-4 text-[14px] text-gs-muted">
+                    Updates from your communities will appear here.
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2.5">
+                    {combinedActivity.map((item) => {
+                      const timeLabel = formatRelativeTime(
+                        item.notice.createdAt || item.notice.updatedAt,
+                      );
+                      const bodyText =
+                        item.notice.title && item.notice.title !== item.notice.text
+                          ? `${item.notice.title} — ${item.notice.text}`
+                          : item.notice.text;
+                      return (
+                        <button
+                          key={`${item.communityId}:${item.notice.id}`}
+                          type="button"
+                          onClick={() =>
+                            openCommunityPage(item.communityId, 'updates', item.communityName)
+                          }
+                          className="w-full rounded-2xl border border-gs-border bg-gs-surface p-3.5 text-left transition hover:bg-gs-bg/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                        >
+                          <div className="text-[12px] text-gs-muted">
+                            {item.communityName}
+                            {timeLabel ? ` · ${timeLabel}` : ''}
+                          </div>
+                          <div className="mt-1 line-clamp-3 break-words text-[14px] leading-[1.4] text-gs-text">
+                            {bodyText}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </>
           )}
+
+          {/* Find more communities + Start a new community */}
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+            {onSearchEverywhere && (
+              <button
+                type="button"
+                onClick={() => onSearchEverywhere('')}
+                className="inline-flex min-h-11 items-center gap-1.5 text-[15px] font-bold text-gs-green hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+              >
+                <span>Find more communities</span>
+                <ChevronRight className="h-[18px] w-[18px]" aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={openStartModal}
+              className="inline-flex min-h-11 items-center gap-1 text-[14px] font-bold text-gs-green hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+            >
+              <span>Start a new community</span>
+            </button>
+          </div>
+
+          {/* Floating "+ Share an update" pill button */}
+          <button
+            type="button"
+            onClick={openComposeModal}
+            className="fixed right-4 bottom-[88px] z-20 inline-flex h-[52px] items-center gap-2 rounded-[26px] bg-gs-green px-5 text-[15px] font-bold text-white shadow-md transition hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green lg:right-6 lg:bottom-6"
+          >
+            <Plus className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
+            <span>Share an update</span>
+          </button>
         </>
       )}
 
-      {/* Modal: Request to Join Community */}
-      {joinTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh]">
-            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between shrink-0">
-              <div className="min-w-0">
-                <h3 className="font-bold text-base truncate">Request to join {joinTarget.name}</h3>
-                <p className="text-xs text-slate-200 mt-0.5">{formatLocationLine(joinTarget)}</p>
-              </div>
+      {/* MODAL: Share an update */}
+      {showComposeModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="compose-community-update-title"
+        >
+          <div className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-gs-border bg-gs-surface shadow-xl">
+            <div className="flex items-center justify-between border-b border-gs-border px-5 py-4">
+              <h3 id="compose-community-update-title" className="text-[18px] font-bold text-gs-text">
+                Share an update
+              </h3>
               <button
                 type="button"
-                aria-label={t('common.close')}
-                onClick={() => setJoinTarget(null)}
-                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-slate-200 hover:text-white hover:bg-white/10 font-bold"
+                aria-label="Close"
+                onClick={() => setShowComposeModal(false)}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field"
               >
-                ✕
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitJoin} className="p-5 space-y-4 overflow-y-auto">
-              {joinError && (
-                <div role="alert" className="p-3 rounded-xl border border-red-200 bg-red-50 text-xs text-red-900 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
-                  <span>{joinError}</span>
-                </div>
-              )}
-
-              <div className="space-y-2">
-                <p className="text-xs font-bold uppercase tracking-wide text-slate-700">
-                  How are you connected?
+            {activeConfirmedMemberships.length === 0 ? (
+              <div className="p-5 space-y-4">
+                <p className="text-[14px] leading-relaxed text-gs-muted">
+                  Your joined communities are still forming. Updates open once a community reaches its activation size.
                 </p>
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setJoinMemberType('resident')}
-                    className={`w-full min-h-11 p-3.5 rounded-xl border text-left transition ${
-                      joinMemberType === 'resident'
-                        ? 'border-[#05224C] bg-sky-50/70 ring-1 ring-[#05224C]'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
-                    }`}
-                  >
-                    <p className="text-sm font-bold text-slate-900">Resident member</p>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      I live in this community or home area.
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setJoinMemberType('extended')}
-                    className={`w-full min-h-11 p-3.5 rounded-xl border text-left transition ${
-                      joinMemberType === 'extended'
-                        ? 'border-[#05224C] bg-sky-50/70 ring-1 ring-[#05224C]'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
-                    }`}
-                  >
-                    <p className="text-sm font-bold text-slate-900">Extended member</p>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      My home place is here by origin or family ties, and I live elsewhere.
-                    </p>
-                  </button>
-                </div>
-              </div>
-
-              {primaryHomePlace && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-emerald-950 space-y-1">
-                  <p className="font-semibold flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-                    <span>Primary home place verified</span>
-                  </p>
-                  <p className="text-emerald-900">{formatHomePlaceSummary(primaryHomePlace)}</p>
-                </div>
-              )}
-
-              <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 leading-relaxed">
-                Your request waits for steward approval. Joining is voluntary: your personal and family records stay private and owned by you, and you can withdraw or leave at any time.
-              </p>
-
-              <div className="flex flex-col-reverse sm:flex-row gap-2 pt-1">
                 <button
                   type="button"
-                  disabled={joinSubmitting}
-                  onClick={() => setJoinTarget(null)}
-                  className="w-full sm:w-auto min-h-11 px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  onClick={() => setShowComposeModal(false)}
+                  className="h-11 w-full rounded-[22px] bg-gs-green text-[14px] font-bold text-white"
                 >
-                  {t('common.cancel')}
-                </button>
-                <button
-                  type="submit"
-                  disabled={joinSubmitting}
-                  className="w-full sm:flex-1 min-h-11 px-5 py-2.5 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold transition disabled:opacity-60"
-                >
-                  {joinSubmitting ? 'Sending request…' : 'Send join request'}
+                  Close
                 </button>
               </div>
-            </form>
+            ) : (
+              <form onSubmit={handleSubmitCompose} className="space-y-3.5 overflow-y-auto p-5">
+                {composeError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-gs-error-bg px-3 py-2 text-[13px] font-semibold text-gs-error-fg"
+                  >
+                    {composeError}
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="compose-community-select"
+                    className="mb-1 block text-[12px] font-bold uppercase text-gs-muted"
+                  >
+                    Community
+                  </label>
+                  <select
+                    id="compose-community-select"
+                    value={composeCommunityId}
+                    onChange={(e) => setComposeCommunityId(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-gs-border bg-gs-surface px-3 text-[14px] text-gs-text focus:outline-2 focus:outline-gs-green"
+                  >
+                    {activeConfirmedMemberships.map((m) => (
+                      <option key={m.communityId} value={m.communityId}>
+                        {m.community?.name || m.discovery.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-[12px] font-bold uppercase text-gs-muted">
+                    Type
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {(
+                      [
+                        { id: 'announcement', label: 'Announcement' },
+                        { id: 'event', label: 'Event' },
+                        { id: 'request', label: 'Request' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setComposeCategory(opt.id)}
+                        className={`min-h-11 rounded-[22px] px-4 text-[13px] font-bold transition ${
+                          composeCategory === opt.id
+                            ? 'bg-gs-green text-white'
+                            : 'border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="compose-title-input"
+                    className="mb-1 block text-[12px] font-bold uppercase text-gs-muted"
+                  >
+                    Heading (optional)
+                  </label>
+                  <input
+                    id="compose-title-input"
+                    type="text"
+                    maxLength={140}
+                    value={composeTitle}
+                    onChange={(e) => setComposeTitle(e.target.value)}
+                    placeholder="Short heading"
+                    className="h-11 w-full rounded-xl border border-gs-border bg-gs-surface px-3 text-[14px] text-gs-text focus:outline-2 focus:outline-gs-green"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="compose-message-input"
+                    className="mb-1 block text-[12px] font-bold uppercase text-gs-muted"
+                  >
+                    Message
+                  </label>
+                  <textarea
+                    id="compose-message-input"
+                    required
+                    rows={4}
+                    maxLength={4000}
+                    value={composeText}
+                    onChange={(e) => setComposeText(e.target.value)}
+                    placeholder="Write your update..."
+                    className="w-full rounded-xl border border-gs-border bg-gs-surface px-3 py-2.5 text-[14px] text-gs-text focus:outline-2 focus:outline-gs-green"
+                  />
+                </div>
+
+                {composeCategory === 'event' && (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="compose-event-date"
+                        className="mb-1 block text-[12px] font-bold uppercase text-gs-muted"
+                      >
+                        Date &amp; time
+                      </label>
+                      <input
+                        id="compose-event-date"
+                        type="text"
+                        maxLength={80}
+                        value={composeEventDate}
+                        onChange={(e) => setComposeEventDate(e.target.value)}
+                        placeholder="e.g. Saturday, 10:00"
+                        className="h-11 w-full rounded-xl border border-gs-border bg-gs-surface px-3 text-[14px] text-gs-text focus:outline-2 focus:outline-gs-green"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="compose-event-place"
+                        className="mb-1 block text-[12px] font-bold uppercase text-gs-muted"
+                      >
+                        Location
+                      </label>
+                      <input
+                        id="compose-event-place"
+                        type="text"
+                        maxLength={140}
+                        value={composeEventLocation}
+                        onChange={(e) => setComposeEventLocation(e.target.value)}
+                        placeholder="e.g. Village square"
+                        className="h-11 w-full rounded-xl border border-gs-border bg-gs-surface px-3 text-[14px] text-gs-text focus:outline-2 focus:outline-gs-green"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row">
+                  <button
+                    type="button"
+                    disabled={composeBusy}
+                    onClick={() => setShowComposeModal(false)}
+                    className="h-11 flex-1 rounded-[22px] border border-gs-border bg-gs-surface text-[14px] font-bold text-gs-text hover:bg-gs-field"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={composeBusy || !composeText.trim()}
+                    className="h-11 flex-1 rounded-[22px] bg-gs-green text-[14px] font-bold text-white disabled:opacity-50"
+                  >
+                    {composeBusy ? 'Posting…' : 'Post update'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
 
-      {/* Modal: Propose New Community */}
-      {showProposeModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="max-w-lg w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh]">
-            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between shrink-0">
+      {/* MODAL: Start a new community */}
+      {showStartModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="start-community-modal-title"
+        >
+          <div className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-gs-border bg-gs-surface shadow-xl">
+            <div className="flex items-center justify-between border-b border-gs-border px-5 py-4 shrink-0">
               <div>
-                <h3 className="font-bold text-base">Propose a new community</h3>
-                <p className="text-xs text-slate-200 mt-0.5">
-                  Starts in Forming status until members join
+                <h3 id="start-community-modal-title" className="text-[17px] font-bold text-gs-text">
+                  Start a new community
+                </h3>
+                <p className="text-[12px] text-gs-muted mt-0.5">
+                  Creates a forming community for your place of origin
                 </p>
               </div>
               <button
                 type="button"
-                aria-label={t('common.close')}
-                onClick={() => setShowProposeModal(false)}
-                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-slate-200 hover:text-white hover:bg-white/10 font-bold"
+                aria-label="Close"
+                onClick={() => setShowStartModal(false)}
+                className="flex h-11 w-11 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field"
               >
-                ✕
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitPropose} className="p-5 space-y-4 overflow-y-auto">
-              {propError && (
-                <div role="alert" className="p-3 rounded-xl border border-red-200 bg-red-50 text-xs text-red-900 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
-                  <span>{propError}</span>
-                </div>
-              )}
-
-              {!primaryHomePlace && (
-                <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-950 space-y-2">
-                  <p className="font-semibold">
-                    You need a primary home place before proposing a community.
-                  </p>
+            {!primaryHomePlace ? (
+              <div className="p-5 space-y-4">
+                <p className="text-[14px] leading-relaxed text-gs-muted">
+                  To start a community, add your primary place of origin first. New communities are linked to your home place so relatives and neighbours can find them.
+                </p>
+                <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={() => setShowStartModal(false)}
+                    className="h-11 flex-1 rounded-[22px] border border-gs-border bg-gs-surface text-[14px] font-bold text-gs-text"
+                  >
+                    Close
+                  </button>
                   {onNavigateToPlaces && (
                     <button
                       type="button"
                       onClick={() => {
-                        setShowProposeModal(false);
+                        setShowStartModal(false);
                         onNavigateToPlaces();
                       }}
-                      className="min-h-10 px-3 py-1.5 rounded-lg bg-[#05224C] text-white font-semibold"
+                      className="h-11 flex-1 rounded-[22px] bg-gs-green text-[14px] font-bold text-white"
                     >
-                      Go to Places to add home place
+                      Add place of origin
                     </button>
                   )}
                 </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Community Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={propName}
-                  onChange={(e) => setPropName(e.target.value)}
-                  placeholder="e.g. Umuahia Heritage Union"
-                  className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#05224C] focus:outline-none"
-                />
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Community Kind
-                  </label>
-                  <select
-                    value={propKind}
-                    onChange={(e) => setPropKind(e.target.value as Release2CommunityKind)}
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+            ) : (
+              <form onSubmit={handleSubmitStartCommunity} className="space-y-3.5 overflow-y-auto p-5">
+                {startError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-gs-error-bg px-3 py-2.5 text-[13px] font-semibold text-gs-error-fg flex items-start gap-2"
                   >
-                    <option value="village">Village</option>
-                    <option value="clan">Clan</option>
-                    <option value="association">Association</option>
-                  </select>
-                </div>
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{startError}</span>
+                  </div>
+                )}
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Your Member Type
-                  </label>
-                  <select
-                    value={propMemberType}
-                    onChange={(e) => setPropMemberType(e.target.value as CommunityMemberType)}
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+                  <label
+                    htmlFor="start-comm-name"
+                    className="mb-1 block text-[12px] font-semibold text-gs-muted"
                   >
-                    <option value="resident">Resident</option>
-                    <option value="extended">Extended member</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Country
+                    Community name
                   </label>
                   <input
+                    id="start-comm-name"
                     type="text"
                     required
-                    value={propCountry}
-                    onChange={(e) => setPropCountry(e.target.value)}
-                    placeholder="e.g. Nigeria"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+                    minLength={2}
+                    maxLength={120}
+                    value={startName}
+                    onChange={(e) => setStartName(e.target.value)}
+                    placeholder="e.g. Umuagu Community"
+                    className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text focus:outline-2 focus:outline-gs-green"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="start-comm-kind"
+                      className="mb-1 block text-[12px] font-semibold text-gs-muted"
+                    >
+                      Type
+                    </label>
+                    <select
+                      id="start-comm-kind"
+                      value={startKind}
+                      onChange={(e) => setStartKind(e.target.value as Release2CommunityKind)}
+                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
+                    >
+                      <option value="village">Village or town</option>
+                      <option value="clan">Clan or kindred</option>
+                      <option value="association">Association</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="start-comm-member-type"
+                      className="mb-1 block text-[12px] font-semibold text-gs-muted"
+                    >
+                      Your connection
+                    </label>
+                    <select
+                      id="start-comm-member-type"
+                      value={startMemberType}
+                      onChange={(e) => setStartMemberType(e.target.value as CommunityMemberType)}
+                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
+                    >
+                      <option value="resident">Resident (live there now)</option>
+                      <option value="extended">Extended (roots or family there)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="start-comm-country"
+                      className="mb-1 block text-[12px] font-semibold text-gs-muted"
+                    >
+                      Country
+                    </label>
+                    <input
+                      id="start-comm-country"
+                      type="text"
+                      required
+                      maxLength={100}
+                      value={startCountry}
+                      onChange={(e) => setStartCountry(e.target.value)}
+                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="start-comm-region"
+                      className="mb-1 block text-[12px] font-semibold text-gs-muted"
+                    >
+                      Region or state
+                    </label>
+                    <input
+                      id="start-comm-region"
+                      type="text"
+                      maxLength={120}
+                      value={startRegion}
+                      onChange={(e) => setStartRegion(e.target.value)}
+                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="start-comm-district"
+                      className="mb-1 block text-[12px] font-semibold text-gs-muted"
+                    >
+                      District
+                    </label>
+                    <input
+                      id="start-comm-district"
+                      type="text"
+                      maxLength={120}
+                      value={startDistrict}
+                      onChange={(e) => setStartDistrict(e.target.value)}
+                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="start-comm-village"
+                      className="mb-1 block text-[12px] font-semibold text-gs-muted"
+                    >
+                      Village or town
+                    </label>
+                    <input
+                      id="start-comm-village"
+                      type="text"
+                      maxLength={120}
+                      value={startVillage}
+                      onChange={(e) => setStartVillage(e.target.value)}
+                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="start-comm-group"
+                    className="mb-1 block text-[12px] font-semibold text-gs-muted"
+                  >
+                    Community group you represent (optional)
+                  </label>
+                  <select
+                    id="start-comm-group"
+                    value={startStewardGroup}
+                    onChange={(e) => setStartStewardGroup(e.target.value as CommunityStewardGroup)}
+                    className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
+                  >
+                    <option value="general">General community</option>
+                    <option value="elders">Elders</option>
+                    <option value="women">Women</option>
+                    <option value="youth">Youth</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="start-comm-desc"
+                    className="mb-1 block text-[12px] font-semibold text-gs-muted"
+                  >
+                    Short description (optional)
+                  </label>
+                  <textarea
+                    id="start-comm-desc"
+                    rows={2}
+                    maxLength={1500}
+                    value={startDescription}
+                    onChange={(e) => setStartDescription(e.target.value)}
+                    placeholder="What brings people in this community together?"
+                    className="w-full rounded-xl border border-gs-border bg-gs-field px-3 py-2 text-[14px] text-gs-text"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    State / Region
+                  <label
+                    htmlFor="start-comm-rules"
+                    className="mb-1 block text-[12px] font-semibold text-gs-muted"
+                  >
+                    Community rules
                   </label>
-                  <input
-                    type="text"
-                    value={propRegion}
-                    onChange={(e) => setPropRegion(e.target.value)}
-                    placeholder="e.g. Abia"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#05224C] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    District / LGA
-                  </label>
-                  <input
-                    type="text"
-                    value={propDistrict}
-                    onChange={(e) => setPropDistrict(e.target.value)}
-                    placeholder="e.g. Umuahia North"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+                  <textarea
+                    id="start-comm-rules"
+                    rows={3}
+                    maxLength={5000}
+                    value={startRulesText}
+                    onChange={(e) => setStartRulesText(e.target.value)}
+                    className="w-full rounded-xl border border-gs-border bg-gs-field px-3 py-2 text-[13px] text-gs-text"
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    Village / Town
-                  </label>
-                  <input
-                    type="text"
-                    value={propVillage}
-                    onChange={(e) => setPropVillage(e.target.value)}
-                    placeholder="e.g. Umuahia"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#05224C] focus:outline-none"
-                  />
+                <p className="rounded-xl border border-gs-border bg-gs-bg p-3 text-[12px] text-gs-muted">
+                  Your community starts in <span className="font-semibold text-gs-text">Forming</span> mode. Once enough members join and a second leader agrees, you can activate Updates, People, and member counts.
+                </p>
+
+                <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row">
+                  <button
+                    type="button"
+                    disabled={startBusy}
+                    onClick={() => setShowStartModal(false)}
+                    className="h-11 flex-1 rounded-[22px] border border-gs-border bg-gs-surface text-[14px] font-bold text-gs-text hover:bg-gs-field"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={startBusy || !startName.trim() || !startCountry.trim()}
+                    className="h-11 flex-1 rounded-[22px] bg-gs-green text-[14px] font-bold text-white disabled:opacity-50"
+                  >
+                    {startBusy ? 'Starting…' : 'Start community'}
+                  </button>
                 </div>
-              </div>
-
-              {proposeHomeMatchPreview && (
-                <div
-                  className={`rounded-xl border p-3 text-xs ${
-                    proposeHomeMatchPreview.matches
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
-                      : 'border-amber-200 bg-amber-50 text-amber-950'
-                  }`}
-                >
-                  {proposeHomeMatchPreview.reason}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Description (Optional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={propDescription}
-                  onChange={(e) => setPropDescription(e.target.value)}
-                  maxLength={1500}
-                  placeholder="Share who this community brings together."
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#05224C] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Your Steward Group Perspective
-                </label>
-                <select
-                  value={propStewardGroup}
-                  onChange={(e) => setPropStewardGroup(e.target.value as CommunityStewardGroup)}
-                  className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-[#05224C] focus:outline-none"
-                >
-                  <option value="general">General community</option>
-                  <option value="elders">Elders</option>
-                  <option value="women">Women</option>
-                  <option value="youth">Youth</option>
-                </select>
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Communities are encouraged to appoint additional stewards from elders, women, and youth.
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 space-y-1">
-                <p className="font-bold text-slate-900">
-                  Activation threshold: 20 confirmed members (default placeholder)
-                </p>
-                <p className="leading-relaxed">
-                  New communities start in Forming status. The directory, notice board, and member counts stay locked until 20 confirmed members join. Only a platform admin can adjust this threshold, and never below the minimum group size of 5.
-                </p>
-              </div>
-
-              <div className="flex flex-col-reverse sm:flex-row gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={propSubmitting}
-                  onClick={() => setShowProposeModal(false)}
-                  className="w-full sm:w-auto min-h-11 px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  {t('common.cancel')}
-                </button>
-                <button
-                  type="submit"
-                  disabled={propSubmitting || !primaryHomePlace}
-                  className="w-full sm:flex-1 min-h-11 px-5 py-2.5 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold transition disabled:opacity-50"
-                >
-                  {propSubmitting ? 'Creating…' : 'Propose community'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Confirm Leave Community */}
-      {leaveTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-sm w-full bg-white rounded-2xl p-6 shadow-xl border border-slate-200 space-y-4">
-            <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto">
-              <LogOut className="w-6 h-6" />
-            </div>
-            <div className="space-y-2.5">
-              <h3 className="font-bold text-slate-900 text-base text-center">
-                Leave {leaveTarget.discovery.name}?
-              </h3>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed text-center">
-                Before you confirm, here is what happens:
-              </p>
-              <ul className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5 list-disc pl-6">
-                <li>Your membership status changes to Left and you are removed from the member register.</li>
-                <li>Your community directory entry is removed right away.</li>
-                <li>
-                  Your count is removed from the{' '}
-                  <span className="font-semibold">
-                    {leaveTarget.membership.memberType === 'resident' ? 'resident' : 'extended member'}
-                  </span>{' '}
-                  total.
-                </li>
-                <li className="text-emerald-800 font-medium">
-                  Your personal profile, family tree, places, and stories stay completely untouched.
-                </li>
-              </ul>
-            </div>
-            <div className="flex flex-col-reverse sm:flex-row gap-2 pt-1">
-              <button
-                type="button"
-                disabled={busyLeaveCid === leaveTarget.communityId}
-                onClick={() => setLeaveTarget(null)}
-                className="flex-1 min-h-11 px-4 py-2 text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="button"
-                disabled={busyLeaveCid === leaveTarget.communityId}
-                onClick={() => void handleConfirmWithdrawOrLeave(leaveTarget)}
-                className="flex-1 min-h-11 px-4 py-2 text-sm font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl transition disabled:opacity-50"
-              >
-                {busyLeaveCid === leaveTarget.communityId ? 'Leaving…' : 'Leave community'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Edit existing legacy private note (if present) */}
-      {showLegacyModal && editingLegacy && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]">
-            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between">
-              <h3 className="font-bold text-base">Edit Private Community Note</h3>
-              <button
-                type="button"
-                aria-label={t('common.close')}
-                onClick={() => {
-                  setShowLegacyModal(false);
-                  setEditingLegacy(null);
-                }}
-                className="min-h-10 min-w-10 rounded-lg text-slate-200 hover:text-white font-bold"
-              >
-                ✕
-              </button>
-            </div>
-            <form onSubmit={handleSaveLegacyNote} className="p-5 space-y-3.5 overflow-y-auto">
-              {legacyErr && (
-                <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
-                  {legacyErr}
-                </div>
-              )}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">Name</label>
-                <input
-                  type="text"
-                  required
-                  value={legacyName}
-                  onChange={(e) => setLegacyName(e.target.value)}
-                  className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">Custom Label</label>
-                <input
-                  type="text"
-                  value={legacyLabel}
-                  onChange={(e) => setLegacyLabel(e.target.value)}
-                  className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">Description</label>
-                <textarea
-                  rows={2}
-                  value={legacyDesc}
-                  onChange={(e) => setLegacyDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">Private Notes</label>
-                <textarea
-                  rows={2}
-                  value={legacyNotes}
-                  onChange={(e) => setLegacyNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowLegacyModal(false);
-                    setEditingLegacy(null);
-                  }}
-                  className="min-h-11 px-4 py-2 text-sm text-slate-600"
-                >
-                  {t('common.cancel')}
-                </button>
-                <button
-                  type="submit"
-                  disabled={legacySaving}
-                  className="min-h-11 px-5 py-2 rounded-xl bg-[#05224C] text-white text-sm font-semibold disabled:opacity-50"
-                >
-                  {legacySaving ? t('common.saving') : t('common.save')}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Public Non-Member Community Profile */}
-      {viewingPublicProfile && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="max-w-4xl w-full bg-slate-50 rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh]">
-            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between shrink-0">
-              <div className="min-w-0">
-                <h3 className="font-bold text-base truncate">
-                  {viewingPublicProfile.profile.visibility.showName
-                    ? viewingPublicProfile.profile.name ||
-                      viewingPublicProfile.discovery?.name ||
-                      'Community Profile'
-                    : 'Community Profile'}
-                </h3>
-                <p className="text-xs text-slate-200 mt-0.5">
-                  Shared non-member view (approved by community stewards)
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label={t('common.close')}
-                onClick={() => setViewingPublicProfile(null)}
-                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-slate-200 hover:text-white hover:bg-white/10 font-bold"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="p-4 sm:p-6 overflow-y-auto">
-              <CommunityProfileView
-                mode="public"
-                publicProfile={viewingPublicProfile.profile}
-                fallbackDiscovery={viewingPublicProfile.discovery}
-              />
-            </div>
+              </form>
+            )}
           </div>
         </div>
       )}

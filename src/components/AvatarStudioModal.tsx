@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Camera,
   Check,
   Dices,
@@ -342,7 +343,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[60] bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-[60] bg-gs-text/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !saving) onClose();
       }}
@@ -351,19 +352,19 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="avatar-studio-title"
-        className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-gs-border bg-gs-surface shadow-2xl"
       >
         {/* Header */}
-        <div className="shrink-0 bg-[#05224C] px-4 sm:px-6 py-4 text-white flex items-center justify-between gap-3">
+        <div className="shrink-0 bg-gs-green px-4 sm:px-6 py-4 text-gs-surface flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center text-amber-300 shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-gs-surface/15 flex items-center justify-center text-gs-on-green-body shrink-0">
               <Sparkles className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <h3 id="avatar-studio-title" className="font-bold text-base truncate">
                 {t('avatar.title')}
               </h3>
-              <p className="text-xs text-sky-200 truncate">
+              <p className="text-xs text-gs-on-green-label truncate">
                 {t('avatar.subtitle')}
               </p>
             </div>
@@ -373,7 +374,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
             aria-label={t('common.close')}
             disabled={saving}
             onClick={onClose}
-            className="inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-gs-on-green-label hover:bg-gs-surface/10 hover:text-gs-surface transition"
           >
             <X className="w-5 h-5" />
           </button>
@@ -382,7 +383,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
         {/* Scrollable Studio Body */}
         <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
           {/* Live Stage Preview + Surprise Me */}
-          <div className="rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-50 via-white to-sky-50/70 p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="rounded-2xl border border-gs-border bg-gs-bg p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               <div key={popKey} className="transition-transform duration-200">
                 <UserAvatar
@@ -396,13 +397,13 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
               </div>
 
               <div className="space-y-1">
-                <p className="text-sm font-bold text-slate-900">
+                <p className="text-sm font-bold text-gs-text">
                   {displayName || `${firstName || ''} ${lastName || ''}`.trim() || 'Your Look'}
                 </p>
-                <p className="text-xs font-medium text-sky-800">{statusLine}</p>
+                <p className="text-xs font-medium text-gs-green">{statusLine}</p>
                 {/* Live mini previews for Nav & Family Tree */}
                 <div className="flex items-center gap-2 pt-1">
-                  <span className="text-[11px] text-slate-500">{t('avatar.previewLabel')}</span>
+                  <span className="text-[11px] text-gs-muted">{t('avatar.previewLabel')}</span>
                   <UserAvatar
                     firstName={firstName}
                     lastName={lastName}
@@ -427,7 +428,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
               <button
                 type="button"
                 onClick={handleSurpriseMe}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 px-3.5 py-2 text-xs font-bold shadow-xs transition active:scale-95"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-border bg-gs-warning-bg hover:opacity-90 text-gs-warning-fg px-4 py-2 text-xs font-bold transition active:scale-95"
               >
                 <Dices className="w-4 h-4" />
                 <span>{t('avatar.surpriseMe')}</span>
@@ -440,10 +441,10 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                   setStyle((prev) => ({ ...prev, mode: 'initials' }));
                   setPopKey((k) => k + 1);
                 }}
-                className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold transition ${
                   style.mode === 'initials'
-                    ? 'border-[#05224C] bg-[#05224C] text-white'
-                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    ? 'border-gs-green bg-gs-green-tint text-gs-green'
+                    : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-bg'
                 }`}
               >
                 <UserIcon className="w-3.5 h-3.5" />
@@ -453,20 +454,24 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
           </div>
 
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs">
-              {errorMsg}
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-gs-error-bg border border-gs-error-fg/25 text-gs-error-fg text-xs flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
             </div>
           )}
 
           {/* Mode Tabs */}
-          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1">
+          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-gs-border bg-gs-field p-1">
             <button
               type="button"
               onClick={() => setTab('characters')}
-              className={`min-h-10 rounded-lg px-2 py-2 text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+              className={`min-h-11 rounded-lg px-2 py-2 text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
                 tab === 'characters'
-                  ? 'bg-white text-[#05224C] shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-gs-surface text-gs-green shadow-xs'
+                  : 'text-gs-muted hover:text-gs-text'
               }`}
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -475,10 +480,10 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
             <button
               type="button"
               onClick={() => setTab('frames')}
-              className={`min-h-10 rounded-lg px-2 py-2 text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+              className={`min-h-11 rounded-lg px-2 py-2 text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
                 tab === 'frames'
-                  ? 'bg-white text-[#05224C] shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-gs-surface text-gs-green shadow-xs'
+                  : 'text-gs-muted hover:text-gs-text'
               }`}
             >
               <FlairIcon flair="crown" className="w-3.5 h-3.5 shrink-0" />
@@ -487,10 +492,10 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
             <button
               type="button"
               onClick={() => setTab('photo')}
-              className={`min-h-10 rounded-lg px-2 py-2 text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+              className={`min-h-11 rounded-lg px-2 py-2 text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
                 tab === 'photo'
-                  ? 'bg-white text-[#05224C] shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-gs-surface text-gs-green shadow-xs'
+                  : 'text-gs-muted hover:text-gs-text'
               }`}
             >
               <Camera className="w-3.5 h-3.5 shrink-0" />
@@ -503,10 +508,10 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
             <div className="space-y-5">
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                  <span className="text-xs font-bold uppercase tracking-wider text-gs-muted">
                     Pick a Character
                   </span>
-                  <span className="text-[11px] text-slate-500">
+                  <span className="text-[11px] text-gs-muted">
                     {activeCharacter.tagline}
                   </span>
                 </div>
@@ -525,14 +530,14 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                         }}
                         className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center gap-1.5 min-h-[88px] ${
                           selected
-                            ? 'border-[#05224C] bg-sky-50/70 ring-2 ring-[#05224C]/20'
-                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                            ? 'border-gs-green bg-gs-green-tint ring-2 ring-gs-green/20'
+                            : 'border-gs-border bg-gs-surface hover:bg-gs-bg'
                         }`}
                       >
                         <div className={`w-11 h-11 rounded-full overflow-hidden shadow-xs ${activeBackdrop.gradientClass}`}>
                           <CharacterIllustration character={char.id} />
                         </div>
-                        <span className="text-xs font-semibold text-slate-800">{char.label}</span>
+                        <span className="text-xs font-semibold text-gs-text">{char.label}</span>
                       </button>
                     );
                   })}
@@ -540,7 +545,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
               </div>
 
               <div>
-                <span className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                <span className="block text-xs font-bold uppercase tracking-wider text-gs-muted mb-2">
                   Backdrop Colour
                 </span>
                 <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
@@ -560,16 +565,16 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                         }}
                         className={`min-h-11 rounded-xl p-1 border flex flex-col items-center justify-center gap-1 transition ${
                           selected
-                            ? 'border-[#05224C] bg-sky-50 ring-2 ring-[#05224C]/20'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
+                            ? 'border-gs-green bg-gs-green-tint ring-2 ring-gs-green/20'
+                            : 'border-gs-border bg-gs-surface hover:bg-gs-bg'
                         }`}
                       >
                         <span
-                          className={`w-6 h-6 rounded-full flex items-center justify-center text-white ${bg.gradientClass}`}
+                          className={`w-6 h-6 rounded-full flex items-center justify-center text-gs-surface ${bg.gradientClass}`}
                         >
                           {selected && <Check className="w-3.5 h-3.5" />}
                         </span>
-                        <span className="text-[10px] font-medium text-slate-600 truncate max-w-full">
+                        <span className="text-[10px] font-medium text-gs-muted truncate max-w-full">
                           {bg.label.split(' ')[0]}
                         </span>
                       </button>
@@ -584,7 +589,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
           {tab === 'frames' && (
             <div className="space-y-5">
               <div>
-                <span className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                <span className="block text-xs font-bold uppercase tracking-wider text-gs-muted mb-2">
                   Decorative Ring Frame
                 </span>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
@@ -600,8 +605,8 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                         }}
                         className={`p-3 rounded-xl border text-left transition flex items-center gap-3 min-h-[64px] ${
                           selected
-                            ? 'border-[#05224C] bg-sky-50/70 ring-2 ring-[#05224C]/20'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
+                            ? 'border-gs-green bg-gs-green-tint ring-2 ring-gs-green/20'
+                            : 'border-gs-border bg-gs-surface hover:bg-gs-bg'
                         }`}
                       >
                         <UserAvatar
@@ -613,8 +618,8 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                           showFlair={false}
                         />
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-slate-900 truncate">{frame.label}</p>
-                          <p className="text-[11px] text-slate-500 truncate">{frame.description}</p>
+                          <p className="text-xs font-bold text-gs-text truncate">{frame.label}</p>
+                          <p className="text-[11px] text-gs-muted truncate">{frame.description}</p>
                         </div>
                       </button>
                     );
@@ -623,7 +628,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
               </div>
 
               <div>
-                <span className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2">
+                <span className="block text-xs font-bold uppercase tracking-wider text-gs-muted mb-2">
                   Corner Badge Flair
                 </span>
                 <div className="grid grid-cols-4 gap-2">
@@ -639,8 +644,8 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                         }}
                         className={`min-h-12 px-2 py-2 rounded-xl border text-xs font-semibold transition flex flex-col items-center justify-center gap-1 ${
                           selected
-                            ? 'border-[#05224C] bg-[#05224C] text-white'
-                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                            ? 'border-gs-green bg-gs-green text-gs-surface'
+                            : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-bg'
                         }`}
                       >
                         {flair.id === 'none' ? (
@@ -676,7 +681,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                   type="button"
                   disabled={preparingPhoto}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white px-4 py-2 text-xs font-semibold shadow-xs transition disabled:opacity-60"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-full border border-gs-green bg-gs-green-tint hover:opacity-90 text-gs-green px-4 py-2 text-xs font-semibold transition disabled:opacity-60"
                 >
                   <ImagePlus className="w-4 h-4" />
                   <span>{preparingPhoto ? t('avatar.preparingPhoto') : stagedImage ? t('avatar.chooseAnother') : t('avatar.uploadPhoto')}</span>
@@ -692,9 +697,9 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                       setStyle((prev) => ({ ...prev, mode: 'photo' }));
                       setPopKey((k) => k + 1);
                     }}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 px-3.5 py-2 text-xs font-semibold transition"
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-gs-text px-4 py-2 text-xs font-semibold transition"
                   >
-                    <Camera className="w-3.5 h-3.5 text-sky-600" />
+                    <Camera className="w-3.5 h-3.5 text-gs-green" />
                     <span>{t('avatar.useGooglePhoto')}</span>
                   </button>
                 )}
@@ -708,7 +713,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                       setAvatarUrl(null);
                       setStyle((prev) => ({ ...prev, mode: 'illustrated' }));
                     }}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-3 py-2 text-xs font-semibold transition"
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-error-fg/25 bg-gs-error-bg hover:opacity-90 text-gs-error-fg px-4 py-2 text-xs font-semibold transition"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>{t('avatar.removePhoto')}</span>
@@ -717,11 +722,11 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
               </div>
 
               {preparingPhoto ? (
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center text-xs font-medium text-slate-600">
+                <div className="rounded-2xl border border-gs-border bg-gs-bg p-6 text-center text-xs font-medium text-gs-muted">
                   {t('avatar.preparingPhoto')}
                 </div>
               ) : stagedImage ? (
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-4">
+                <div className="rounded-2xl border border-gs-border bg-gs-bg p-4 space-y-4">
                   <div className="flex flex-col sm:flex-row items-center gap-5">
                     {/* Interactive Drag-to-Pan Circular Cropper */}
                     <div className="space-y-1.5 text-center shrink-0">
@@ -745,15 +750,15 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                         onPointerUp={() => {
                           dragStateRef.current.dragging = false;
                         }}
-                        className="h-44 w-44 rounded-full border-4 border-white shadow-md cursor-grab active:cursor-grabbing touch-none bg-slate-200"
+                        className="h-44 w-44 rounded-full border-4 border-gs-surface shadow-md cursor-grab active:cursor-grabbing touch-none bg-gs-field"
                       />
-                      <p className="text-[11px] text-slate-500">{t('avatar.dragToReposition')}</p>
+                      <p className="text-[11px] text-gs-muted">{t('avatar.dragToReposition')}</p>
                     </div>
 
                     {/* Zoom / Rotate / Flip / Mood Filter Controls */}
                     <div className="flex-1 w-full space-y-3">
                       <div>
-                        <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1">
+                        <div className="flex items-center justify-between text-xs font-semibold text-gs-text mb-1">
                           <span>{t('avatar.zoom')}</span>
                           <span className="tabular-nums">{zoom.toFixed(1)}×</span>
                         </div>
@@ -764,7 +769,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                           step="0.05"
                           value={zoom}
                           onChange={(e) => setZoom(Number(e.target.value))}
-                          className="w-full accent-[#05224C]"
+                          className="w-full accent-gs-green"
                         />
                       </div>
 
@@ -772,7 +777,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setRotationDeg((deg) => (deg + 90) % 360)}
-                          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-3.5 py-1.5 text-xs font-semibold text-gs-text hover:bg-gs-field"
                         >
                           <RotateCw className="w-3.5 h-3.5" />
                           <span>{t('avatar.rotate90')}</span>
@@ -780,10 +785,10 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setFlipX((f) => !f)}
-                          className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                          className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
                             flipX
-                              ? 'border-[#05224C] bg-[#05224C] text-white'
-                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                              ? 'border-gs-green bg-gs-green-tint text-gs-green'
+                              : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
                           }`}
                         >
                           <FlipHorizontal className="w-3.5 h-3.5" />
@@ -792,7 +797,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                       </div>
 
                       <div>
-                        <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        <span className="block text-xs font-semibold text-gs-text mb-1.5">
                           {t('avatar.photoFilter')}
                         </span>
                         <div className="grid grid-cols-3 gap-1.5">
@@ -801,10 +806,10 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                               key={preset.id}
                               type="button"
                               onClick={() => setFilterId(preset.id)}
-                              className={`min-h-9 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                              className={`min-h-11 rounded-full border px-2 py-1 text-[11px] font-semibold transition ${
                                 filterId === preset.id
-                                  ? 'border-[#05224C] bg-[#05224C] text-white'
-                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                                  ? 'border-gs-green bg-gs-green-tint text-gs-green'
+                                  : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
                               }`}
                             >
                               {preset.label}
@@ -826,15 +831,15 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
                       fileInputRef.current?.click();
                     }
                   }}
-                  className="rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100/70 hover:border-[#05224C]/40 p-6 text-center cursor-pointer transition space-y-2"
+                  className="rounded-2xl border-2 border-dashed border-gs-border bg-gs-bg hover:bg-gs-field hover:border-gs-green/50 p-6 text-center cursor-pointer transition space-y-2"
                 >
-                  <div className="w-11 h-11 rounded-full bg-white border border-slate-200 text-[#05224C] flex items-center justify-center mx-auto shadow-2xs">
+                  <div className="w-11 h-11 rounded-full bg-gs-surface border border-gs-border text-gs-green flex items-center justify-center mx-auto shadow-2xs">
                     <ImagePlus className="w-5 h-5" />
                   </div>
-                  <p className="text-xs font-bold text-slate-800">
+                  <p className="text-xs font-bold text-gs-text">
                     {t('avatar.tapChoosePhoto')}
                   </p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-gs-muted">
                     {t('avatar.tapChoosePhotoHint')}
                   </p>
                 </div>
@@ -844,12 +849,12 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
         </div>
 
         {/* Sticky Footer */}
-        <div className="shrink-0 bg-slate-50 px-4 sm:px-6 py-3 border-t border-slate-200 flex items-center justify-end gap-3">
+        <div className="shrink-0 bg-gs-bg px-4 sm:px-6 py-3 border-t border-gs-border flex items-center justify-end gap-3">
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="min-h-10 px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900"
+            className="min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface text-xs sm:text-sm font-medium text-gs-text hover:bg-gs-field"
           >
             {t('common.cancel')}
           </button>
@@ -857,7 +862,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
             type="button"
             disabled={saving || preparingPhoto}
             onClick={() => void handleSave()}
-            className="min-h-10 px-5 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs sm:text-sm font-semibold transition shadow-xs disabled:opacity-60"
+            className="min-h-11 px-5 py-2 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs sm:text-sm font-semibold transition shadow-xs disabled:opacity-60"
           >
             {saving ? t('avatar.saving') : t('avatar.apply')}
           </button>

@@ -57,9 +57,13 @@ import {
 } from './src/lib/family-story-storage.ts';
 import {
   ALLOWED_AVATAR_MIME_TYPES,
+  MAX_GROUP_PHOTO_BYTES,
+  MAX_MESSAGE_PHOTO_BYTES,
   deleteProfileAvatar,
   detectImageMimeFromMagic,
+  readMessageMedia,
   readProfileAvatar,
+  saveMessageMedia,
   saveProfileAvatar,
 } from './src/lib/avatar-storage.ts';
 
@@ -603,6 +607,7 @@ type FirestoreRestDoc = {
     visibility?: { stringValue?: string };
     contentType?: { stringValue?: string };
     avatarUrl?: { stringValue?: string };
+    status?: { stringValue?: string };
     fieldVisibility?: {
       mapValue?: {
         fields?: {
@@ -712,6 +717,124 @@ app.delete('/api/profile/avatar', requireFirebaseVerifiedAuth, async (req: Fireb
     return res.status(500).json({ error: 'Could not delete profile picture.' });
   }
 });
+
+// --- Private Messaging Media (Participant-Gated Photo Attachments & Group Photos) ---
+async function verifyCallerConversationAccess(
+  convId: string,
+  callerUid: string,
+  idToken: string,
+  allowPendingGroupPhoto: boolean,
+): Promise<boolean> {
+  const convRes = await fetchFirestoreDocAsCaller(`conversations/${convId}`, idToken);
+  if (convRes.doc) return true;
+  // Allow first-message or pre-creation upload when caller is demonstrably authorised for the target ID namespace.
+  if (convRes.status !== 404) return false;
+  const parts = convId.split('__');
+  if (parts.length === 3 && parts[0] === 'dm') {
+    return parts[1] === callerUid || parts[2] === callerUid;
+  }
+  if (parts.length === 2 && parts[0] === 'comm' && SAFE_DOC_ID_RE.test(parts[1])) {
+    const memRes = await fetchFirestoreDocAsCaller(`communities/${parts[1]}/memberships/${callerUid}`, idToken);
+    return memRes.doc?.fields?.status?.stringValue === 'confirmed';
+  }
+  if (parts.length === 2 && parts[0] === 'fam' && SAFE_DOC_ID_RE.test(parts[1])) {
+    const fgRes = await fetchFirestoreDocAsCaller(`familyGroups/${parts[1]}`, idToken);
+    return Boolean(fgRes.doc);
+  }
+  if (allowPendingGroupPhoto && parts.length === 1 && convId.startsWith('grp_')) {
+    return true;
+  }
+  return false;
+}
+
+app.post(
+  '/api/messages/media',
+  requireFirebaseVerifiedAuth,
+  express.raw({ type: ['image/*', 'application/octet-stream'], limit: '6mb' }),
+  async (req: FirebaseAuthRequest, res) => {
+    try {
+      const convId = String(req.query.convId || '').trim();
+      const purpose = String(req.query.purpose || 'photo').trim();
+      if (!SAFE_DOC_ID_RE.test(convId)) {
+        return res.status(400).json({ error: 'Invalid conversation identifier.' });
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return res.status(400).json({ error: 'Choose an image file to upload.' });
+      }
+      const isGroupPhoto = purpose === 'group_photo';
+      const maxBytes = isGroupPhoto ? MAX_GROUP_PHOTO_BYTES : MAX_MESSAGE_PHOTO_BYTES;
+      if (req.body.length > maxBytes) {
+        return res.status(400).json({
+          error: isGroupPhoto
+            ? 'Group photo must be 512 KB or smaller.'
+            : 'Photo must be 5 MB or smaller.',
+        });
+      }
+      const detectedMime = detectImageMimeFromMagic(req.body);
+      const headerMime = String(req.header('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (
+        !detectedMime ||
+        (!ALLOWED_AVATAR_MIME_TYPES.has(headerMime) && headerMime !== '' && headerMime !== 'application/octet-stream') ||
+        (ALLOWED_AVATAR_MIME_TYPES.has(headerMime) && detectedMime !== headerMime)
+      ) {
+        return res.status(400).json({ error: 'Please upload a valid JPEG, PNG, or WebP image.' });
+      }
+
+      const allowed = await verifyCallerConversationAccess(
+        convId,
+        req.firebaseUid!,
+        req.firebaseToken!,
+        isGroupPhoto,
+      );
+      if (!allowed) {
+        return res.status(403).json({ error: 'You cannot attach photos to this conversation.' });
+      }
+
+      const mediaId = randomUUID().replace(/-/g, '');
+      await saveMessageMedia(convId, mediaId, detectedMime, req.body, req.firebaseUid!, maxBytes);
+      return res.status(201).json({
+        mediaUrl: `/api/messages/${encodeURIComponent(convId)}/media/${encodeURIComponent(mediaId)}`,
+      });
+    } catch (error) {
+      console.error('Error in POST /api/messages/media:', error);
+      return res.status(500).json({ error: 'Could not upload your photo right now.' });
+    }
+  },
+);
+
+app.get(
+  '/api/messages/:convId/media/:mediaId',
+  requireFirebaseVerifiedAuth,
+  async (req: FirebaseAuthRequest, res) => {
+    try {
+      const convId = String(req.params.convId || '').trim();
+      const mediaId = String(req.params.mediaId || '').trim();
+      if (!SAFE_DOC_ID_RE.test(convId) || !SAFE_DOC_ID_RE.test(mediaId)) {
+        return res.status(400).json({ error: 'Invalid media identifier.' });
+      }
+
+      const media = await readMessageMedia(convId, mediaId);
+      if (!media) {
+        return res.status(404).json({ error: 'Photo not found.' });
+      }
+
+      const convRes = await fetchFirestoreDocAsCaller(`conversations/${convId}`, req.firebaseToken!);
+      const isParticipant = Boolean(convRes.doc);
+      const isPendingUploader = !convRes.doc && convRes.status === 404 && media.uploaderUid === req.firebaseUid;
+      if (!isParticipant && !isPendingUploader) {
+        return res.status(403).json({ error: 'You do not have access to this photo.' });
+      }
+
+      res.setHeader('Content-Type', media.contentType);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.send(media.bytes);
+    } catch (error) {
+      console.error('Error in GET /api/messages/:convId/media/:mediaId:', error);
+      return res.status(500).json({ error: 'Could not load photo.' });
+    }
+  },
+);
 
 app.get('/api/family/stories/storage-status', requireFirebaseVerifiedAuth, async (_req: FirebaseAuthRequest, res) => {
   try {

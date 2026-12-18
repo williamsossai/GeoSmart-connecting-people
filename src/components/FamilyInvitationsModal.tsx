@@ -213,8 +213,9 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
           setPendingCodePreview(preview);
           setPendingCodeError(null);
         } catch (err: any) {
+          console.error('Failed to look up invitation code:', err);
           setPendingCodePreview(null);
-          setPendingCodeError(err?.message || 'This invitation link is no longer valid.');
+          setPendingCodeError('This invitation link is no longer valid. Ask your relative to send a new link.');
         }
       } else {
         setPendingCodePreview(null);
@@ -228,8 +229,9 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
           setHandoverPreview(hPreview);
           setPendingCodeError(null);
         } catch (err: any) {
+          console.error('Failed to look up handover code:', err);
           setHandoverPreview(null);
-          setRedeemError(err?.message || 'This 18+ handover link is no longer valid.');
+          setRedeemError('This handover link is no longer valid. Ask your relative to send a new link.');
         }
       }
     } catch (err) {
@@ -290,7 +292,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       await loadAllInvitationData();
       await onSuccess?.();
     } catch (err: any) {
-      setPendingCodeError(err.message || 'Failed to accept invitation.');
+      console.error('Failed to accept invitation:', err);
+      setPendingCodeError("We couldn't accept that invitation right now. Check your connection and try again.");
     } finally {
       setPendingCodeBusy(false);
     }
@@ -312,7 +315,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       await loadAllInvitationData();
       await onSuccess?.();
     } catch (err: any) {
-      setPendingCodeError(err.message || 'Failed to decline invitation.');
+      console.error('Failed to decline invitation:', err);
+      setPendingCodeError("We couldn't decline that invitation right now. Check your connection and try again.");
     } finally {
       setPendingCodeBusy(false);
     }
@@ -336,7 +340,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       await loadAllInvitationData();
       await onSuccess?.();
     } catch (error: any) {
-      setRedeemError(error.message || 'Failed to accept invitation.');
+      console.error('Failed to accept received invitation:', error);
+      setRedeemError("We couldn't accept that invitation right now. Check your connection and try again.");
     } finally {
       setBusyInvitationId(null);
     }
@@ -356,7 +361,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       await loadAllInvitationData();
       await onSuccess?.();
     } catch (error: any) {
-      setRedeemError(error.message || 'Failed to decline invitation.');
+      console.error('Failed to decline received invitation:', error);
+      setRedeemError("We couldn't decline that invitation right now. Check your connection and try again.");
     } finally {
       setBusyInvitationId(null);
     }
@@ -379,7 +385,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       await loadAllInvitationData();
       await onSuccess?.();
     } catch (err: any) {
-      setPendingCodeError(err.message || 'Could not hide from this relative.');
+      console.error('Failed to hide from preview inviter:', err);
+      setPendingCodeError("We couldn't update your privacy setting right now. Check your connection and try again.");
     } finally {
       setPendingCodeBusy(false);
     }
@@ -402,7 +409,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       await loadAllInvitationData();
       await onSuccess?.();
     } catch (error: any) {
-      setRedeemError(error.message || 'Could not hide from this relative.');
+      console.error('Failed to hide from received inviter:', error);
+      setRedeemError("We couldn't update your privacy setting right now. Check your connection and try again.");
     } finally {
       setBusyInvitationId(null);
     }
@@ -424,7 +432,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       await onSuccess?.();
       onHandoverClaimed?.(claimed);
     } catch (err: any) {
-      setRedeemError(err.message || 'Could not claim this 18+ handover.');
+      console.error('Failed to claim child handover:', err);
+      setRedeemError("We couldn't claim that handover link right now. Check your connection and try again.");
     } finally {
       setBusyHandoverId(null);
     }
@@ -474,7 +483,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
         }
       }
     } catch (err: any) {
-      setRedeemError(err.message || 'Could not find that invitation code or link.');
+      console.error('Failed to look up manual invitation code:', err);
+      setRedeemError("We couldn't find that invitation code or link. Check it and try again.");
     } finally {
       setRedeeming(false);
     }
@@ -504,7 +514,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       await loadAllInvitationData();
       await onSuccess?.();
     } catch (err: any) {
-      setCreateInviteError(err.message || 'Failed to create branch invitation.');
+      console.error('Failed to create branch invitation:', err);
+      setCreateInviteError("We couldn't create that invitation right now. Check your details and try again.");
     } finally {
       setCreatingInvite(false);
     }
@@ -520,7 +531,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       await loadAllInvitationData();
       await onSuccess?.();
     } catch (err: any) {
-      setPermError(err.message || 'Failed to revoke invitation.');
+      console.error('Failed to revoke sent invitation:', err);
+      setPermError("We couldn't cancel that invitation right now. Check your connection and try again.");
     } finally {
       setRevokingInviteId(null);
     }
@@ -533,11 +545,12 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
     setPermSuccess(null);
     try {
       await updateBranchPermissionLevelFs(currentUser.uid, permId, nextLevel);
-      setPermSuccess(`Permission updated to ${formatPermissionLabel(nextLevel)} and recorded in the audit trail.`);
+      setPermSuccess(`Permission updated to ${formatPermissionLabel(nextLevel)} and recorded in your sharing history.`);
       await loadAllInvitationData();
       await onSuccess?.();
     } catch (err: any) {
-      setPermError(err.message || 'Could not update branch permission.');
+      console.error('Failed to update branch permission:', err);
+      setPermError("We couldn't update that branch permission right now. Check your connection and try again.");
     } finally {
       setUpdatingPermId(null);
     }
@@ -550,11 +563,12 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
     setPermSuccess(null);
     try {
       await revokeBranchPermissionFs(currentUser.uid, permId);
-      setPermSuccess(`Access revoked for ${granteeName} and recorded in the audit trail.`);
+      setPermSuccess(`Access revoked for ${granteeName} and recorded in your sharing history.`);
       await loadAllInvitationData();
       await onSuccess?.();
     } catch (err: any) {
-      setPermError(err.message || 'Could not revoke access.');
+      console.error('Failed to revoke branch permission:', err);
+      setPermError("We couldn't revoke access right now. Check your connection and try again.");
     } finally {
       setUpdatingPermId(null);
     }
@@ -572,21 +586,21 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
     : '';
 
   return (
-    <div className={embedded ? 'w-full' : 'fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4'}>
+    <div className={embedded ? 'w-full' : 'fixed inset-0 z-50 bg-gs-text/50 backdrop-blur-xs flex items-center justify-center p-4'}>
       <div className={embedded
         ? 'mx-auto w-full max-w-6xl space-y-6'
-        : 'max-h-[90dvh] w-full max-w-3xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl flex flex-col'}>
+        : 'max-h-[90dvh] w-full max-w-3xl overflow-hidden rounded-2xl border border-gs-border bg-gs-surface shadow-xl flex flex-col'}>
         {/* Header */}
         <div className={embedded
-          ? 'flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4'
-          : 'flex items-center justify-between bg-[#05224C] px-6 py-4 text-white'}>
+          ? 'flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gs-border pb-4'
+          : 'flex items-center justify-between bg-gs-green px-6 py-4 text-gs-surface'}>
           <div className="flex items-center space-x-2.5">
-            {!embedded && <Mail className="w-5 h-5 text-sky-300" />}
+            {!embedded && <Mail className="w-5 h-5 text-gs-on-green-body" />}
             <div>
-              <h1 className={embedded ? 'text-2xl font-bold tracking-tight text-[#05224C] sm:text-3xl' : 'text-base font-bold'}>
+              <h1 className={embedded ? 'text-2xl font-bold tracking-tight text-gs-text sm:text-3xl' : 'text-base font-bold'}>
                 {embedded ? 'Invitations & Branch Access' : 'Family Invitations & Branch Access'}
               </h1>
-              <p className={embedded ? 'mt-1 text-sm text-slate-500' : 'text-xs text-sky-200'}>
+              <p className={embedded ? 'mt-1 text-sm text-gs-muted' : 'text-xs text-gs-on-green-label'}>
                 Invite relatives by link, SMS, or WhatsApp, accept or decline invitations, and manage branch permissions.
               </p>
             </div>
@@ -600,8 +614,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                 setCreateInviteError(null);
               }}
               className={embedded
-                ? 'min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition shadow-xs'
-                : 'min-h-10 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition'}
+                ? 'min-h-11 px-4 py-2 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold inline-flex items-center gap-1.5 transition shadow-xs'
+                : 'min-h-11 px-4 py-2 rounded-full bg-gs-surface/15 hover:bg-gs-surface/25 text-gs-surface text-xs font-semibold inline-flex items-center gap-1.5 transition'}
             >
               <UserPlus className="w-3.5 h-3.5" />
               <span>{showCreatePanel ? 'Hide Invite Form' : 'Invite Relative'}</span>
@@ -611,7 +625,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Close invitations"
-                className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-md p-1 text-slate-300 transition hover:text-white"
+                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full p-1 text-gs-on-green-label transition hover:bg-gs-surface/10 hover:text-gs-surface"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -623,15 +637,15 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
         <div className={embedded ? 'space-y-6' : 'flex-1 space-y-6 overflow-y-auto p-5 sm:p-6'}>
           {/* Pending Link Invitation Review Card */}
           {(pendingCodePreview || pendingCodeError) && (
-            <div className="rounded-2xl border-2 border-[#05224C] bg-sky-50/70 p-4 sm:p-5 space-y-3 shadow-xs">
+            <div className="rounded-2xl border-2 border-gs-green bg-gs-green-tint p-4 sm:p-5 space-y-3 shadow-xs">
               {pendingCodePreview ? (
                 <>
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-xs font-bold uppercase tracking-wider text-sky-900">
+                      <p className="text-xs font-bold uppercase tracking-wider text-gs-green">
                         Branch Invitation Ready for Your Decision
                       </p>
-                      <h2 className="mt-1 text-base font-bold text-[#05224C]">
+                      <h2 className="mt-1 text-base font-bold text-gs-text">
                         {pendingCodePreview.discoveredByName} invited you to &ldquo;{pendingCodePreview.branchLabel || 'Whole Family Tree'}&rdquo;
                       </h2>
                     </div>
@@ -639,21 +653,21 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                       type="button"
                       onClick={handleDismissPendingNotice}
                       aria-label="Dismiss invitation preview"
-                      className="min-h-9 min-w-9 inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-white"
+                      className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full text-gs-muted hover:bg-gs-surface hover:text-gs-text"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <div className="rounded-xl border border-sky-200 bg-white p-3.5 text-xs space-y-1.5">
-                    <p className="text-slate-700">
-                      <span className="font-semibold text-slate-900">Branch Owner:</span> {pendingCodePreview.discoveredByName}
+                  <div className="rounded-xl border border-gs-border bg-gs-surface p-3.5 text-xs space-y-1.5">
+                    <p className="text-gs-muted">
+                      <span className="font-semibold text-gs-text">Branch Owner:</span> {pendingCodePreview.discoveredByName}
                     </p>
-                    <p className="text-slate-700">
-                      <span className="font-semibold text-slate-900">Branch Shared:</span> {pendingCodePreview.branchLabel || 'Whole Family Tree'}
+                    <p className="text-gs-muted">
+                      <span className="font-semibold text-gs-text">Branch Shared:</span> {pendingCodePreview.branchLabel || 'Whole Family Tree'}
                     </p>
-                    <p className="text-slate-700">
-                      <span className="font-semibold text-slate-900">Permission Offered:</span>{' '}
-                      <span className="font-bold text-[#05224C]">{formatPermissionLabel(pendingCodePreview.permissionLevel)}</span> —{' '}
+                    <p className="text-gs-muted">
+                      <span className="font-semibold text-gs-text">Permission Offered:</span>{' '}
+                      <span className="font-bold text-gs-green">{formatPermissionLabel(pendingCodePreview.permissionLevel)}</span> —{' '}
                       {describePermissionLevel(pendingCodePreview.permissionLevel || 'view')}
                     </p>
                   </div>
@@ -663,7 +677,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                         type="button"
                         disabled={pendingCodeBusy}
                         onClick={() => void handleHideFromPreviewInviter()}
-                        className="min-h-11 px-4 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60 sm:mr-auto"
+                        className="min-h-11 px-4 py-2 rounded-full border border-gs-error-fg/25 bg-gs-error-bg hover:opacity-90 text-gs-error-fg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60 sm:mr-auto"
                       >
                         <EyeOff className="w-4 h-4" />
                         <span>Hide silently</span>
@@ -673,7 +687,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                       type="button"
                       disabled={pendingCodeBusy}
                       onClick={handleDeclinePreviewInvite}
-                      className="min-h-11 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+                      className="min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-gs-text text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60"
                     >
                       <X className="w-4 h-4" />
                       <span>Decline Invitation</span>
@@ -682,7 +696,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                       type="button"
                       disabled={pendingCodeBusy}
                       onClick={handleAcceptPreviewInvite}
-                      className="min-h-11 px-5 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition shadow-xs disabled:opacity-60"
+                      className="min-h-11 px-5 py-2 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition shadow-xs disabled:opacity-60"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       <span>{pendingCodeBusy ? 'Processing...' : 'Accept & Connect'}</span>
@@ -691,14 +705,14 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                 </>
               ) : (
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2 text-xs text-red-700">
+                  <div className="flex items-start gap-2 text-xs text-gs-error-fg">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{pendingCodeError}</span>
                   </div>
                   <button
                     type="button"
                     onClick={handleDismissPendingNotice}
-                    className="text-xs font-semibold text-slate-600 hover:underline shrink-0"
+                    className="min-h-11 px-2 text-xs font-semibold text-gs-text hover:underline shrink-0"
                   >
                     Dismiss
                   </button>
@@ -709,29 +723,29 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
 
           {/* Create Branch Invitation Panel */}
           {showCreatePanel && (
-            <div className="rounded-2xl border border-sky-200 bg-sky-50/50 p-4 sm:p-5 space-y-4">
+            <div className="rounded-2xl border border-gs-border bg-gs-bg p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-bold text-[#05224C]">Invite a Relative to a Branch</h3>
-                  <p className="text-xs text-slate-600 mt-0.5">
+                  <h3 className="text-sm font-bold text-gs-text">Invite a Relative to a Branch</h3>
+                  <p className="text-xs text-gs-muted mt-0.5">
                     Pick the branch and permission level (`View`, `Add`, or `Edit`). You remain the branch owner and can change or revoke access at any time.
                   </p>
                 </div>
               </div>
 
               {createdResult ? (
-                <div className="rounded-xl border border-sky-300 bg-white p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                <div className="rounded-xl border border-gs-border bg-gs-surface p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2 border-b border-gs-border pb-2">
                     <div>
-                      <p className="text-[11px] font-semibold uppercase text-slate-500">Invitation Created</p>
-                      <p className="text-xs font-bold text-[#05224C]">
+                      <p className="text-[11px] font-semibold uppercase text-gs-muted">Invitation Created</p>
+                      <p className="text-xs font-bold text-gs-green">
                         {createdResult.branchLabel} · Permission: {formatPermissionLabel(createdResult.permissionLevel)}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => setCreatedResult(null)}
-                      className="text-xs font-semibold text-sky-700 hover:underline"
+                      className="min-h-11 px-2 text-xs font-semibold text-gs-green hover:underline"
                     >
                       Create another
                     </button>
@@ -743,7 +757,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                       readOnly
                       value={createdResult.inviteUrl}
                       aria-label="Generated invitation link"
-                      className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg font-mono text-slate-700"
+                      className="flex-1 min-h-11 px-3 py-2 text-xs bg-gs-field border border-gs-border rounded-lg font-mono text-gs-text"
                     />
                     <button
                       type="button"
@@ -757,7 +771,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                           targetName: createdResult.personName,
                         })
                       }
-                      className="min-h-11 px-4 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
+                      className="min-h-11 px-4 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0"
                     >
                       {copiedId === 'created-link' ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
                       <span>{copiedId === 'created-link' ? 'Link Copied' : 'Copy Link'}</span>
@@ -765,7 +779,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                   </div>
 
                   <div className="space-y-1.5">
-                    <span className="text-[11px] font-semibold uppercase text-slate-500 block">
+                    <span className="text-[11px] font-semibold uppercase text-gs-muted block">
                       SMS or WhatsApp Share Message
                     </span>
                     <textarea
@@ -773,7 +787,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                       rows={3}
                       value={createdShareText}
                       aria-label="SMS and WhatsApp share message"
-                      className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-700 resize-none"
+                      className="w-full px-3 py-2 text-xs bg-gs-field border border-gs-border rounded-lg text-gs-text resize-none"
                     />
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <button
@@ -788,9 +802,9 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                             targetName: createdResult.personName,
                           })
                         }
-                        className="min-h-11 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5"
+                        className="min-h-11 px-3 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-xs font-semibold text-gs-text inline-flex items-center justify-center gap-1.5"
                       >
-                        {copiedId === 'created-text' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedId === 'created-text' ? <Check className="w-3.5 h-3.5 text-gs-success-fg" /> : <Copy className="w-3.5 h-3.5" />}
                         <span>{copiedId === 'created-text' ? 'Copied Text' : 'Copy Share Text'}</span>
                       </button>
                       <a
@@ -809,7 +823,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                             }).then(() => loadAllInvitationData());
                           }
                         }}
-                        className="min-h-11 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                        className="min-h-11 px-3 rounded-full border border-gs-green bg-gs-green-tint hover:opacity-90 text-gs-green text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
                         <span>Share via WhatsApp</span>
@@ -828,7 +842,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                             }).then(() => loadAllInvitationData());
                           }
                         }}
-                        className="min-h-11 px-3 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                        className="min-h-11 px-3 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-gs-text text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
                         <span>Share via SMS</span>
@@ -840,13 +854,13 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                 <form onSubmit={handleCreateBranchInvite} className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label className="block text-xs font-semibold text-gs-text mb-1">
                         Choose Branch
                       </label>
                       <select
                         value={createBranchId}
                         onChange={(e) => setCreateBranchId(e.target.value)}
-                        className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#05224C]"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       >
                         {branchOptions.map((option) => (
                           <option key={option.branchId} value={option.branchId}>
@@ -856,13 +870,13 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label className="block text-xs font-semibold text-gs-text mb-1">
                         Link to Relative Record (Optional)
                       </label>
                       <select
                         value={createMemberPersonId}
                         onChange={(e) => setCreateMemberPersonId(Number(e.target.value))}
-                        className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#05224C]"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       >
                         <option value={0}>General branch invitation (any relative)</option>
                         {unlinkedLivingMembers.map((m) => (
@@ -875,59 +889,59 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                   </div>
 
                   <div>
-                    <span className="block text-xs font-semibold text-slate-700 mb-1">
+                    <span className="block text-xs font-semibold text-gs-text mb-1">
                       Permission Level
                     </span>
-                    <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-white p-1">
+                    <div className="grid grid-cols-3 items-stretch gap-1 rounded-[22px] bg-gs-field p-1">
                       {(['view', 'add', 'edit'] as BranchPermissionLevel[]).map((level) => (
                         <button
                           key={level}
                           type="button"
                           aria-pressed={createPermission === level}
                           onClick={() => setCreatePermission(level)}
-                          className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition ${
+                          className={`min-h-11 rounded-[18px] px-1.5 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
                             createPermission === level
-                              ? 'bg-[#05224C] text-white'
-                              : 'text-slate-600 hover:bg-slate-100'
+                              ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
+                              : 'text-gs-muted hover:text-gs-text'
                           }`}
                         >
                           {formatPermissionLabel(level)}
                         </button>
                       ))}
                     </div>
-                    <p className="mt-1 text-[11px] text-slate-600">
+                    <p className="mt-1 text-[11px] text-gs-muted">
                       {describePermissionLevel(createPermission)}
                     </p>
                   </div>
 
                   <div>
-                    <span className="block text-xs font-semibold text-slate-700 mb-1">
+                    <span className="block text-xs font-semibold text-gs-text mb-1">
                       Delivery Method
                     </span>
-                    <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-white p-1">
+                    <div className="grid grid-cols-2 items-stretch gap-1 rounded-[22px] bg-gs-field p-1">
                       <button
                         type="button"
                         aria-pressed={createShareMode === 'link'}
                         onClick={() => setCreateShareMode('link')}
-                        className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition ${
+                        className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
                           createShareMode === 'link'
-                            ? 'bg-[#05224C] text-white'
-                            : 'text-slate-600 hover:bg-slate-100'
+                            ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
+                            : 'text-gs-muted hover:text-gs-text'
                         }`}
                       >
-                        Share Link / SMS / WhatsApp
+                        Link / SMS / WhatsApp
                       </button>
                       <button
                         type="button"
                         aria-pressed={createShareMode === 'email'}
                         onClick={() => setCreateShareMode('email')}
-                        className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition ${
+                        className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
                           createShareMode === 'email'
-                            ? 'bg-[#05224C] text-white'
-                            : 'text-slate-600 hover:bg-slate-100'
+                            ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
+                            : 'text-gs-muted hover:text-gs-text'
                         }`}
                       >
-                        Verified Email Only
+                        Email only
                       </button>
                     </div>
                   </div>
@@ -940,15 +954,20 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                       value={createInviteeEmail}
                       onChange={(e) => setCreateInviteeEmail(e.target.value)}
                       placeholder="Enter their verified email"
-                      className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#05224C]"
+                      className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                     />
                   )}
 
-                  {createInviteError && <p className="text-xs text-red-600">{createInviteError}</p>}
+                  {createInviteError && (
+                    <div role="alert" className="flex items-start gap-2 rounded-lg border border-gs-error-fg/25 bg-gs-error-bg p-2.5 text-xs text-gs-error-fg">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{createInviteError}</span>
+                    </div>
+                  )}
                   <button
                     type="submit"
                     disabled={creatingInvite}
-                    className="w-full min-h-11 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold transition disabled:opacity-60"
+                    className="w-full min-h-11 py-2 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold transition disabled:opacity-60"
                   >
                     {creatingInvite ? 'Creating Invitation...' : 'Create Branch Invitation'}
                   </button>
@@ -959,22 +978,25 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
 
           {/* Invitations addressed to the signed-in user's verified email */}
           <div className="space-y-3">
-            <div className="border-b border-slate-200 pb-2">
-              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Invitations sent to your email</h4>
-              <p className="mt-1 text-xs text-slate-500">Review the branch and permission offered, then choose to accept or decline.</p>
+            <div className="border-b border-gs-border pb-2">
+              <h4 className="text-xs font-bold text-gs-text uppercase tracking-wider">Invitations sent to your email</h4>
+              <p className="mt-1 text-xs text-gs-muted">Review the branch and permission offered, then choose to accept or decline.</p>
             </div>
             {discoveryError ? (
-              <p role="status" className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{discoveryError}</p>
+              <div role="status" className="flex items-start gap-2 rounded-lg border border-gs-warning-fg/25 bg-gs-warning-bg p-3 text-xs text-gs-warning-fg">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{discoveryError}</span>
+              </div>
             ) : receivedInvitations.length === 0 ? (
-              <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">No pending email-addressed invitations right now.</p>
+              <p className="rounded-lg border border-gs-border bg-gs-bg p-3 text-xs text-gs-muted">No pending email-addressed invitations right now.</p>
             ) : receivedInvitations.map((invitation) => (
-              <div key={invitation.invitationId} className="flex flex-col gap-3 rounded-xl border border-sky-200 bg-sky-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div key={invitation.invitationId} className="flex flex-col gap-3 rounded-xl border border-gs-border bg-gs-green-tint/70 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="space-y-1">
-                  <p className="text-sm font-semibold text-slate-900">{invitation.personName}</p>
-                  <p className="text-xs text-slate-700">
-                    Invited by <span className="font-semibold">{invitation.discoveredByName}</span> · {getRelationshipLabel(invitation.suggestedRelationship, invitation.suggestedGender)}
+                  <p className="text-sm font-semibold text-gs-text">{invitation.personName}</p>
+                  <p className="text-xs text-gs-muted">
+                    Invited by <span className="font-semibold text-gs-text">{invitation.discoveredByName}</span> · {getRelationshipLabel(invitation.suggestedRelationship, invitation.suggestedGender)}
                   </p>
-                  <p className="text-xs font-medium text-[#05224C]">
+                  <p className="text-xs font-medium text-gs-green">
                     Branch: {invitation.branchLabel || 'Whole Family Tree'} · Permission: {formatPermissionLabel(invitation.permissionLevel)}
                   </p>
                 </div>
@@ -985,7 +1007,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                       onClick={() => void handleHideFromReceivedInviter(invitation)}
                       disabled={busyInvitationId !== null}
                       title="Silently hide so this relative cannot see, invite, or suggest anything about you (no notification sent)"
-                      className="min-h-11 inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-60"
+                      className="min-h-11 inline-flex items-center gap-1 rounded-full border border-gs-error-fg/25 bg-gs-error-bg px-3.5 text-xs font-semibold text-gs-error-fg hover:opacity-90 disabled:opacity-60"
                     >
                       <EyeOff className="w-3.5 h-3.5" />
                       <span>Hide silently</span>
@@ -995,7 +1017,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                     type="button"
                     onClick={() => void handleDeclineReceivedInvitation(invitation)}
                     disabled={busyInvitationId !== null}
-                    className="min-h-11 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                    className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 text-xs font-semibold text-gs-text hover:bg-gs-bg disabled:opacity-60"
                   >
                     Decline
                   </button>
@@ -1003,7 +1025,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                     type="button"
                     onClick={() => void handleClaimInvitation(invitation.invitationId)}
                     disabled={busyInvitationId !== null}
-                    className="min-h-11 rounded-lg bg-[#05224C] px-4 text-xs font-semibold text-white hover:bg-[#07306b] disabled:opacity-60"
+                    className="min-h-11 rounded-full bg-gs-green px-4 text-xs font-semibold text-gs-surface hover:opacity-95 disabled:opacity-60"
                   >
                     {busyInvitationId === invitation.invitationId ? 'Connecting…' : 'Accept & connect'}
                   </button>
@@ -1014,25 +1036,25 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
 
           {/* 18+ Childhood Record Handovers Ready to Claim */}
           {(incomingHandovers.length > 0 || handoverPreview) && (
-            <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+            <div className="space-y-3 rounded-2xl border border-gs-success-fg/25 bg-gs-success-bg p-4">
               <div className="flex items-start gap-2.5">
-                <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                <ShieldCheck className="w-5 h-5 text-gs-success-fg shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-gs-success-fg">
                     18+ Childhood Record Handover Ready
                   </h4>
-                  <p className="text-xs text-emerald-800 mt-0.5">
+                  <p className="text-xs text-gs-success-fg/90 mt-0.5">
                     Claim ownership of the childhood profile managed for you. You will immediately review every field and viewer choice before keeping or deleting it.
                   </p>
                 </div>
               </div>
               {handoverPreview && (
-                <div className="rounded-xl border border-emerald-300 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="rounded-xl border border-gs-border bg-gs-surface p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm font-bold text-slate-900">
+                    <p className="text-sm font-bold text-gs-text">
                       Childhood profile for {handoverPreview.childFirstName}
                     </p>
-                    <p className="text-xs text-slate-600">
+                    <p className="text-xs text-gs-muted">
                       Handed over by {handoverPreview.guardianName}
                     </p>
                   </div>
@@ -1045,7 +1067,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                         handoverCode: handoverPreview.handoverCode,
                       })
                     }
-                    className="min-h-11 rounded-lg bg-[#05224C] hover:bg-[#07306b] px-4 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-60"
+                    className="min-h-11 rounded-full bg-gs-green hover:opacity-95 px-4 text-xs font-semibold text-gs-surface whitespace-nowrap disabled:opacity-60"
                   >
                     {busyHandoverId ? 'Claiming…' : 'Claim & review everything'}
                   </button>
@@ -1054,13 +1076,13 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
               {incomingHandovers.map((h) => (
                 <div
                   key={h.id}
-                  className="rounded-xl border border-emerald-200 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="rounded-xl border border-gs-border bg-gs-surface p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div>
-                    <p className="text-sm font-bold text-slate-900">
+                    <p className="text-sm font-bold text-gs-text">
                       Childhood profile for {h.childFirstName}
                     </p>
-                    <p className="text-xs text-slate-600">
+                    <p className="text-xs text-gs-muted">
                       Prepared by {h.guardianName}
                     </p>
                   </div>
@@ -1068,7 +1090,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                     type="button"
                     disabled={busyHandoverId !== null}
                     onClick={() => void handleClaimChildHandover({ handoverId: h.id })}
-                    className="min-h-11 rounded-lg bg-[#05224C] hover:bg-[#07306b] px-4 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-60"
+                    className="min-h-11 rounded-full bg-gs-green hover:opacity-95 px-4 text-xs font-semibold text-gs-surface whitespace-nowrap disabled:opacity-60"
                   >
                     {busyHandoverId === h.id ? 'Claiming…' : 'Claim & review everything'}
                   </button>
@@ -1078,16 +1100,16 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
           )}
 
           {/* Enter Invitation Code or Paste Link */}
-          <div className="p-4 rounded-xl bg-gradient-to-r from-sky-50 via-slate-50 to-indigo-50/40 border border-sky-200 space-y-3 shadow-2xs">
+          <div className="p-4 rounded-xl bg-gs-green-tint border border-gs-border space-y-3 shadow-2xs">
             <div className="flex items-center space-x-2.5">
-              <div className="w-8 h-8 rounded-lg bg-[#05224C] text-white flex items-center justify-center flex-shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-gs-green text-gs-surface flex items-center justify-center flex-shrink-0">
                 <KeyRound className="w-4 h-4" />
               </div>
               <div>
-                <h4 className="text-xs font-bold text-[#05224C]">
+                <h4 className="text-xs font-bold text-gs-text">
                   Have an invitation link or code from a relative?
                 </h4>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-gs-muted">
                   Paste the invite link or enter the one-time code to review the branch and accept or decline.
                 </p>
               </div>
@@ -1104,12 +1126,12 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                   setRedeemError(null);
                 }}
                 placeholder="Paste invite link or code"
-                className="flex-1 min-h-11 px-3.5 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none placeholder:font-sans placeholder:tracking-normal"
+                className="flex-1 min-h-11 px-3.5 py-2 text-sm font-mono bg-gs-surface border border-gs-border text-gs-text rounded-lg focus:ring-2 focus:ring-gs-green focus:outline-none placeholder:font-sans placeholder:tracking-normal"
               />
               <button
                 type="submit"
                 disabled={redeeming || !manualCode.trim()}
-                className="min-h-11 px-4 py-2 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center justify-center space-x-1.5 transition disabled:opacity-50 whitespace-nowrap shadow-xs"
+                className="min-h-11 px-4 py-2 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold inline-flex items-center justify-center space-x-1.5 transition disabled:opacity-50 whitespace-nowrap shadow-xs"
               >
                 {redeeming ? (
                   <span>Checking...</span>
@@ -1123,14 +1145,14 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
             </form>
 
             {redeemError && (
-              <div className="text-xs text-red-600 flex items-center space-x-1.5 pt-0.5">
+              <div role="alert" className="text-xs text-gs-error-fg flex items-center space-x-1.5 pt-0.5">
                 <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
                 <span>{redeemError}</span>
               </div>
             )}
 
             {redeemSuccess && (
-              <div className="text-xs text-emerald-700 font-semibold flex items-center space-x-1.5 pt-0.5">
+              <div role="status" className="text-xs text-gs-success-fg font-semibold flex items-center space-x-1.5 pt-0.5">
                 <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
                 <span>{redeemSuccess}</span>
               </div>
@@ -1139,23 +1161,33 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
 
           {/* Branch Access & Single-Owner Permissions */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+            <div className="flex items-center justify-between border-b border-gs-border pb-2">
               <div>
-                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                  <Shield className="w-3.5 h-3.5 text-[#05224C]" />
+                <h4 className="text-xs font-bold text-gs-text uppercase tracking-wider flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5 text-gs-green" />
                   <span>Branch Access &amp; Permissions ({branchPermissions.length})</span>
                 </h4>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Single owner: <span className="font-semibold text-slate-700">You</span>. Change a relative&apos;s access between View, Add, or Edit, or revoke it anytime.
+                <p className="text-xs text-gs-muted mt-0.5">
+                  Single owner: <span className="font-semibold text-gs-text">You</span>. Change a relative&apos;s access between View, Add, or Edit, or revoke it anytime.
                 </p>
               </div>
             </div>
 
-            {permError && <p className="text-xs text-red-600">{permError}</p>}
-            {permSuccess && <p className="text-xs font-semibold text-emerald-700">{permSuccess}</p>}
+            {permError && (
+              <div role="alert" className="flex items-start gap-2 rounded-lg border border-gs-error-fg/25 bg-gs-error-bg p-2.5 text-xs text-gs-error-fg">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{permError}</span>
+              </div>
+            )}
+            {permSuccess && (
+              <div role="status" className="flex items-start gap-2 rounded-lg border border-gs-success-fg/25 bg-gs-success-bg p-2.5 text-xs font-semibold text-gs-success-fg">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{permSuccess}</span>
+              </div>
+            )}
 
             {branchPermissions.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
+              <p className="rounded-xl border border-dashed border-gs-border bg-gs-bg p-4 text-xs text-gs-muted">
                 No relatives have accepted access to your branches yet. When a relative accepts an invitation, you can adjust or revoke their permission here.
               </p>
             ) : (
@@ -1163,16 +1195,16 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                 {branchPermissions.map((perm) => (
                   <div
                     key={perm.id}
-                    className="p-3.5 rounded-xl border border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="p-3.5 rounded-xl border border-gs-border bg-gs-surface flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="space-y-0.5 min-w-0">
-                      <p className="text-sm font-bold text-slate-900 truncate">{perm.granteeName}</p>
-                      <p className="text-xs text-slate-600">
-                        Branch: <span className="font-semibold text-slate-800">{perm.branchLabel}</span> · Owner: You
+                      <p className="text-sm font-bold text-gs-text truncate">{perm.granteeName}</p>
+                      <p className="text-xs text-gs-muted">
+                        Branch: <span className="font-semibold text-gs-text">{perm.branchLabel}</span> · Owner: You
                       </p>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[11px] text-gs-muted">
                         Status:{' '}
-                        <span className={perm.status === 'active' ? 'font-semibold text-emerald-700' : 'font-semibold text-red-700'}>
+                        <span className={perm.status === 'active' ? 'font-semibold text-gs-success-fg' : 'font-semibold text-gs-error-fg'}>
                           {perm.status === 'active' ? `Active (${formatPermissionLabel(perm.permissionLevel)})` : 'Revoked'}
                         </span>
                       </p>
@@ -1184,7 +1216,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                         value={perm.permissionLevel}
                         disabled={updatingPermId === perm.id}
                         onChange={(e) => void handleChangePermission(perm.id, e.target.value as BranchPermissionLevel)}
-                        className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 disabled:opacity-60"
+                        className="min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 text-xs font-semibold text-gs-text disabled:opacity-60 focus:outline-none focus:ring-2 focus:ring-gs-green"
                       >
                         <option value="view">View</option>
                         <option value="add">Add</option>
@@ -1196,7 +1228,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                           type="button"
                           disabled={updatingPermId === perm.id}
                           onClick={() => void handleRevokePermission(perm.id, perm.granteeName)}
-                          className="min-h-11 px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 inline-flex items-center gap-1 disabled:opacity-60"
+                          className="min-h-11 px-4 rounded-full border border-gs-error-fg/25 bg-gs-error-bg hover:opacity-90 text-xs font-semibold text-gs-error-fg inline-flex items-center gap-1 disabled:opacity-60"
                         >
                           <Ban className="w-3.5 h-3.5" />
                           <span>Revoke</span>
@@ -1206,7 +1238,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                           type="button"
                           disabled={updatingPermId === perm.id}
                           onClick={() => void handleChangePermission(perm.id, perm.permissionLevel)}
-                          className="min-h-11 px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-800 disabled:opacity-60"
+                          className="min-h-11 px-4 rounded-full border border-gs-success-fg/30 bg-gs-success-bg hover:opacity-90 text-xs font-semibold text-gs-success-fg disabled:opacity-60"
                         >
                           Restore
                         </button>
@@ -1220,12 +1252,12 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
 
           {/* Invitations You Sent */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+            <div className="flex items-center justify-between border-b border-gs-border pb-2">
               <div>
-                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                <h4 className="text-xs font-bold text-gs-text uppercase tracking-wider">
                   Invitations You Sent ({invitations.length})
                 </h4>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-gs-muted">
                   Track invitation status (`Pending`, `Accepted`, `Declined`, or `Revoked`) and revoke pending invites anytime.
                 </p>
               </div>
@@ -1233,19 +1265,19 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                 type="button"
                 onClick={() => void loadAllInvitationData()}
                 title="Refresh invitations"
-                className="min-h-10 min-w-10 inline-flex items-center justify-center p-1.5 text-slate-500 hover:text-slate-800 rounded hover:bg-slate-100 transition"
+                className="min-h-11 min-w-11 inline-flex items-center justify-center p-1.5 text-gs-muted hover:text-gs-text rounded-full hover:bg-gs-field transition"
               >
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
             </div>
 
             {loading ? (
-              <div className="py-8 text-center text-slate-400 text-xs">Loading invitation records...</div>
+              <div className="py-8 text-center text-gs-muted text-xs">Loading invitation records...</div>
             ) : invitations.length === 0 ? (
-              <div className="py-8 text-center space-y-2 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                <Mail className="w-7 h-7 text-slate-300 mx-auto" />
-                <p className="text-xs font-semibold text-slate-700">No invitations sent yet</p>
-                <p className="text-[11px] text-slate-500 max-w-sm mx-auto">
+              <div className="py-8 text-center space-y-2 bg-gs-bg rounded-xl border border-dashed border-gs-border">
+                <Mail className="w-7 h-7 text-gs-muted mx-auto" />
+                <p className="text-xs font-semibold text-gs-text">No invitations sent yet</p>
+                <p className="text-[11px] text-gs-muted max-w-sm mx-auto">
                   Click &ldquo;Invite Relative&rdquo; above or open any living relative&apos;s card in your family tree to generate a link, SMS, or WhatsApp invite.
                 </p>
               </div>
@@ -1256,23 +1288,23 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                   return (
                     <div
                       key={inv.id}
-                      className="p-3.5 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="p-3.5 rounded-xl border border-gs-border bg-gs-surface shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                          <h4 className="text-sm font-bold text-slate-900">{inv.personName}</h4>
+                          <h4 className="text-sm font-bold text-gs-text">{inv.personName}</h4>
                           {inv.personId > 0 && (
-                            <span className="text-xs font-medium text-slate-500 capitalize">
+                            <span className="text-xs font-medium text-gs-muted capitalize">
                               · {getRelationshipLabel(inv.relationshipType, inv.gender)}
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-slate-600">
-                          Branch: <span className="font-semibold text-slate-800">{inv.branchLabel || 'Whole Family Tree'}</span> ·{' '}
-                          Permission: <span className="font-semibold text-[#05224C]">{formatPermissionLabel(inv.permissionLevel)}</span> ·{' '}
+                        <p className="text-xs text-gs-muted">
+                          Branch: <span className="font-semibold text-gs-text">{inv.branchLabel || 'Whole Family Tree'}</span> ·{' '}
+                          Permission: <span className="font-semibold text-gs-green">{formatPermissionLabel(inv.permissionLevel)}</span> ·{' '}
                           <span>{inv.shareMode === 'link' ? 'Share link / SMS / WhatsApp' : `Email: ${inv.inviteeEmail}`}</span>
                         </p>
-                        <div className="flex items-center space-x-3 text-[11px] text-slate-400 pt-0.5">
+                        <div className="flex items-center space-x-3 text-[11px] text-gs-muted pt-0.5">
                           <span>Created: {new Date(inv.createdAt).toLocaleDateString()}</span>
                           <span>·</span>
                           <span>Expires: {new Date(inv.expiresAt).toLocaleDateString()}</span>
@@ -1282,18 +1314,18 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                       <div className="flex items-center justify-between sm:justify-end gap-3">
                         <div className="text-xs">
                           {inv.status === 'accepted' ? (
-                            <span className="text-emerald-700 font-semibold inline-flex items-center space-x-1">
+                            <span className="text-gs-success-fg font-semibold inline-flex items-center space-x-1">
                               <CheckCircle2 className="w-3.5 h-3.5" />
                               <span>Accepted</span>
                             </span>
                           ) : inv.status === 'declined' ? (
-                            <span className="text-amber-800 font-semibold">Declined</span>
+                            <span className="text-gs-warning-fg font-semibold">Declined</span>
                           ) : inv.status === 'revoked' ? (
-                            <span className="text-slate-600 font-medium">Revoked</span>
+                            <span className="text-gs-muted font-medium">Revoked</span>
                           ) : isExpired ? (
-                            <span className="text-red-600 font-medium">Expired</span>
+                            <span className="text-gs-error-fg font-medium">Expired</span>
                           ) : (
-                            <span className="text-amber-700 font-semibold inline-flex items-center space-x-1">
+                            <span className="text-gs-warning-fg font-semibold inline-flex items-center space-x-1">
                               <Clock className="w-3.5 h-3.5" />
                               <span>Pending</span>
                             </span>
@@ -1305,7 +1337,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                             type="button"
                             disabled={revokingInviteId === inv.inviteId}
                             onClick={() => void handleRevokeSentInvite(inv.inviteId)}
-                            className="min-h-11 px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 disabled:opacity-60"
+                            className="min-h-11 px-4 rounded-full border border-gs-error-fg/25 bg-gs-error-bg hover:opacity-90 text-xs font-semibold text-gs-error-fg disabled:opacity-60"
                           >
                             {revokingInviteId === inv.inviteId ? 'Revoking...' : 'Revoke'}
                           </button>
@@ -1320,34 +1352,34 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
 
           {/* Sharing & Permission Audit Trail (Owner Only) */}
           <div className="space-y-3">
-            <div className="border-b border-slate-200 pb-2">
-              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                <History className="w-3.5 h-3.5 text-[#05224C]" />
+            <div className="border-b border-gs-border pb-2">
+              <h4 className="text-xs font-bold text-gs-text uppercase tracking-wider flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5 text-gs-green" />
                 <span>Branch Sharing &amp; Permission Audit Trail ({auditLogs.length})</span>
               </h4>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-gs-muted mt-0.5">
                 Immutable owner record of every invitation created, shared, accepted, declined, permission change, and revocation.
               </p>
             </div>
 
             {auditLogs.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
+              <p className="rounded-xl border border-dashed border-gs-border bg-gs-bg p-4 text-xs text-gs-muted">
                 No branch sharing events recorded yet.
               </p>
             ) : (
-              <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100 max-h-72 overflow-y-auto">
+              <div className="rounded-xl border border-gs-border bg-gs-surface divide-y divide-gs-border max-h-72 overflow-y-auto">
                 {auditLogs.map((entry) => (
                   <div key={entry.id} className="p-3.5 text-xs space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-bold text-[#05224C]">
+                      <span className="font-bold text-gs-green">
                         {formatAuditActionLabel(entry.action)}
                       </span>
-                      <time className="text-[11px] text-slate-400" dateTime={entry.createdAt}>
+                      <time className="text-[11px] text-gs-muted" dateTime={entry.createdAt}>
                         {new Date(entry.createdAt).toLocaleString()}
                       </time>
                     </div>
-                    <p className="text-slate-700">{entry.summary}</p>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-gs-text">{entry.summary}</p>
+                    <p className="text-[11px] text-gs-muted">
                       Branch: {entry.branchLabel} · By: {entry.actorName}
                       {entry.previousPermission && entry.newPermission && entry.previousPermission !== entry.newPermission
                         ? ` · ${formatPermissionLabel(entry.previousPermission)} → ${formatPermissionLabel(entry.newPermission)}`
@@ -1362,11 +1394,11 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
 
         {/* Footer */}
         {!embedded && (
-          <div className="flex justify-end border-t border-slate-200 bg-slate-50 px-6 py-3">
+          <div className="flex justify-end border-t border-gs-border bg-gs-bg px-6 py-3">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-11 rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-900"
+              className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-5 py-1.5 text-xs font-medium text-gs-text transition hover:bg-gs-field"
             >
               Close
             </button>

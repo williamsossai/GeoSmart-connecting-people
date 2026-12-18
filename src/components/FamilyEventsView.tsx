@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Cake,
   CalendarDays,
   Check,
@@ -88,11 +89,21 @@ function getTodayIsoYmd(): string {
 interface FamilyEventsViewProps {
   headerAction?: React.ReactNode;
   topSlot?: React.ReactNode;
+  embedded?: boolean;
+  initialBranchKey?: string;
+  initialOpenCreate?: boolean;
+  onEventsChanged?: () => void;
+  onClose?: () => void;
 }
 
 export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
   headerAction,
   topSlot,
+  embedded = false,
+  initialBranchKey,
+  initialOpenCreate = false,
+  onEventsChanged,
+  onClose,
 }) => {
   const { currentUser, userOverview } = useAuth();
   const [events, setEvents] = useState<FamilyEventRecord[]>([]);
@@ -109,7 +120,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<FamilyEventRecord | null>(null);
   const [formType, setFormType] = useState<FamilyEventType>('reunion');
-  const [formBranchKey, setFormBranchKey] = useState('');
+  const [formBranchKey, setFormBranchKey] = useState(initialBranchKey || '');
   const [formTitle, setFormTitle] = useState('');
   const [formDate, setFormDate] = useState('');
   const [formPlace, setFormPlace] = useState('');
@@ -117,6 +128,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
   const [formRecurrence, setFormRecurrence] = useState<FamilyEventRecurrence>('none');
   const [savingForm, setSavingForm] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [didAutoOpenCreate, setDidAutoOpenCreate] = useState(false);
 
   // Per-event UI controls
   const [busyRsvpKey, setBusyRsvpKey] = useState<string | null>(null);
@@ -155,7 +167,11 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
       setEvents(loadedEvents);
       setAccessibleBranches(loadedBranches);
       if (loadedBranches.length > 0 && !formBranchKey) {
-        setFormBranchKey(loadedBranches[0].branchKey);
+        const preferred =
+          initialBranchKey && loadedBranches.some((b) => b.branchKey === initialBranchKey)
+            ? initialBranchKey
+            : loadedBranches[0].branchKey;
+        setFormBranchKey(preferred);
       }
     } catch (err) {
       setErrorMsg(formatFirestoreUiError(err, 'Could not load family events.'));
@@ -167,6 +183,26 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
   useEffect(() => {
     void loadEventsData();
   }, [currentUser?.uid]);
+
+  useEffect(() => {
+    if (initialOpenCreate && !didAutoOpenCreate && !loading && accessibleBranches.length > 0) {
+      setDidAutoOpenCreate(true);
+      const preferred =
+        initialBranchKey && accessibleBranches.some((b) => b.branchKey === initialBranchKey)
+          ? initialBranchKey
+          : accessibleBranches[0].branchKey;
+      setEditingEvent(null);
+      setFormType('reunion');
+      setFormBranchKey(preferred);
+      setFormTitle('');
+      setFormDate('');
+      setFormPlace('');
+      setFormDescription('');
+      setFormRecurrence('none');
+      setFormError(null);
+      setModalOpen(true);
+    }
+  }, [initialOpenCreate, didAutoOpenCreate, loading, accessibleBranches, initialBranchKey]);
 
   useEffect(() => {
     if (!modalOpen) return;
@@ -275,6 +311,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
         });
         setModalOpen(false);
         await loadEventsData();
+        onEventsChanged?.();
         showTempNotice('Family event updated.');
       } else {
         const createdId = await createFamilyEventFs(currentUser.uid, {
@@ -288,6 +325,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
         });
         setModalOpen(false);
         await loadEventsData();
+        onEventsChanged?.();
         setExpandedShareIds((prev) => new Set(prev).add(createdId));
         showTempNotice(
           formType === 'memorial'
@@ -310,6 +348,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
     try {
       await setFamilyEventRsvpFs(currentUser.uid, ev.id, status);
       await loadEventsData();
+      onEventsChanged?.();
     } catch (err) {
       setErrorMsg(formatFirestoreUiError(err, 'Could not update your RSVP.'));
     } finally {
@@ -325,6 +364,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
       await deleteFamilyEventFs(currentUser.uid, eventId);
       setConfirmDeleteId(null);
       await loadEventsData();
+      onEventsChanged?.();
       showTempNotice('Family event removed.');
     } catch (err) {
       setErrorMsg(formatFirestoreUiError(err, 'Could not remove this family event.'));
@@ -360,29 +400,46 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
   const eventsUrl = useMemo(() => buildFamilyEventsLink(), []);
 
   return (
-    <div className="max-w-5xl mx-auto px-3 sm:px-6 py-4 sm:py-8 space-y-5">
+    <div
+      className={
+        embedded
+          ? 'mx-auto w-full max-w-3xl space-y-4 px-4 py-4 pb-10'
+          : 'mx-auto max-w-3xl px-4 py-4 sm:py-6 space-y-4 pb-10'
+      }
+    >
       {/* Header */}
-      <div className="flex items-start justify-between gap-3 sm:items-end">
-        <div className="min-w-0 space-y-1">
-          <h1 className="text-xl sm:text-3xl font-bold text-[#05224C] tracking-tight">
-            Family events
-          </h1>
-          <p className="hidden sm:block text-sm text-slate-600 max-w-2xl">
-            Private branch events for birthdays, weddings, reunions, and memorials. Only relatives in the selected branch can view or reply.
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Back to updates"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-text hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+            >
+              <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+            </button>
+          )}
+          <div className="min-w-0">
+            <h1 className="text-[20px] sm:text-[22px] font-bold text-gs-text tracking-tight">
+              Family events
+            </h1>
+            <p className="text-[13px] text-gs-muted">
+              Private branch events for birthdays, weddings, reunions, and memorials.
+            </p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {headerAction}
           <button
             type="button"
             onClick={openCreateModal}
             disabled={accessibleBranches.length === 0}
-            className="inline-flex min-h-11 sm:min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#05224C] hover:bg-[#07306b] px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white transition shadow-xs disabled:opacity-50 shrink-0"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-gs-green px-4 py-2 text-[14px] font-semibold text-white transition hover:opacity-95 disabled:opacity-50 shrink-0"
           >
             <Plus className="w-4 h-4" />
-            <span className="sm:hidden">New</span>
-            <span className="hidden sm:inline">New event</span>
+            <span>New event</span>
           </button>
         </div>
       </div>
@@ -390,19 +447,19 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
       {topSlot}
 
       {/* Automatic Birthday & Anniversary info strip */}
-      <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 flex items-start gap-2.5">
-        <Cake className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+      <div className="rounded-2xl border border-gs-border bg-gs-surface px-4 py-3 text-[13px] text-gs-muted flex items-start gap-2.5">
+        <Cake className="w-4 h-4 text-gs-green shrink-0 mt-0.5" />
         <p className="leading-relaxed">
-          Recurring birthdays and anniversaries appear here automatically when someone sets their Birthday or Anniversary date on My Profile and shares it with <strong className="font-semibold text-slate-800">Kin</strong>. Dates set to Private never create family reminders.
+          Recurring birthdays and anniversaries appear here automatically when someone sets their Birthday or Anniversary date on My Profile and shares it with <strong className="font-semibold text-gs-text">Kin</strong>. Dates set to Private never create family reminders.
         </p>
       </div>
 
       {notice && (
         <div
           role="status"
-          className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2"
+          className="p-3 rounded-xl bg-gs-success-bg border border-gs-green/20 text-gs-success-fg text-[13px] font-medium flex items-center gap-2"
         >
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{notice}</span>
         </div>
       )}
@@ -410,41 +467,26 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
       {errorMsg && (
         <div
           role="alert"
-          className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center gap-2"
+          className="p-3 rounded-xl bg-gs-error-bg border border-gs-error-fg/20 text-gs-error-fg text-[13px] font-medium flex items-center gap-2"
         >
-          <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+          <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {/* Filter Bar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="sm:hidden">
-          <select
-            aria-label="Filter family events"
-            value={filterTab}
-            onChange={(e) => setFilterTab(e.target.value as EventFilterTab)}
-            className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#05224C]"
-          >
-            <option value="all">All events</option>
-            <option value="upcoming">Upcoming</option>
-            <option value="milestones">Birthdays &amp; anniversaries</option>
-            <option value="gatherings">Weddings &amp; reunions</option>
-            <option value="memorial">Memorials</option>
-          </select>
-        </div>
-
+      <div className="flex flex-col gap-3">
         <div
           role="group"
           aria-label="Filter family events"
-          className="hidden sm:flex flex-wrap gap-1.5"
+          className="flex flex-wrap gap-1.5"
         >
           {(
             [
               { id: 'all', label: 'All events' },
               { id: 'upcoming', label: 'Upcoming' },
-              { id: 'milestones', label: 'Birthdays & anniversaries' },
-              { id: 'gatherings', label: 'Weddings & reunions' },
+              { id: 'milestones', label: 'Birthdays' },
+              { id: 'gatherings', label: 'Gatherings' },
               { id: 'memorial', label: 'Memorials' },
             ] as Array<{ id: EventFilterTab; label: string }>
           ).map((tab) => {
@@ -455,10 +497,10 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setFilterTab(tab.id)}
-                className={`min-h-10 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                className={`min-h-11 rounded-full border px-3.5 py-1.5 text-[13px] leading-tight transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green ${
                   active
-                    ? 'border-[#05224C] bg-[#05224C] text-white'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    ? 'border-gs-green/30 bg-gs-green-tint font-bold text-gs-green'
+                    : 'border-gs-border bg-gs-surface font-medium text-gs-muted hover:text-gs-text'
                 }`}
               >
                 {tab.label}
@@ -468,15 +510,15 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
         </div>
 
         {branchFilterOptions.length > 1 && (
-          <div className="flex items-center gap-2">
-            <label htmlFor="branch-event-filter" className="text-xs font-semibold text-slate-600 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="branch-event-filter" className="text-[13px] font-semibold text-gs-muted shrink-0">
               Branch:
             </label>
             <select
               id="branch-event-filter"
               value={branchFilter}
               onChange={(e) => setBranchFilter(e.target.value)}
-              className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+              className="min-h-11 max-w-full rounded-full border border-gs-border bg-gs-surface px-3.5 py-2 text-[13px] font-medium text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
             >
               <option value="all">All accessible branches</option>
               {branchFilterOptions.map((b) => (
@@ -491,19 +533,19 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
 
       {/* Events List */}
       {loading ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+        <div className="rounded-2xl border border-gs-border bg-gs-surface p-8 text-center text-[13px] text-gs-muted">
           Loading family events...
         </div>
       ) : filteredEvents.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-3">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
+        <div className="rounded-2xl border border-gs-border bg-gs-surface p-8 text-center space-y-3">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
             <CalendarDays className="w-5 h-5" />
           </div>
           <div className="space-y-1">
-            <h2 className="text-sm sm:text-base font-bold text-[#05224C]">
+            <h2 className="text-[16px] font-bold text-gs-text">
               {events.length === 0 ? 'No family events yet' : 'No matching events'}
             </h2>
-            <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
+            <p className="text-[13px] text-gs-muted max-w-md mx-auto leading-relaxed">
               {events.length === 0
                 ? 'Create a birthday, wedding, reunion, memorial, or other family event scoped to any branch you own or can contribute to.'
                 : 'Try another filter or branch above, or create a new family event.'}
@@ -513,7 +555,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] px-4 py-2 text-xs font-semibold text-white transition"
+              className="inline-flex min-h-11 items-center gap-2 rounded-full bg-gs-green px-5 py-2 text-[14px] font-semibold text-white transition hover:opacity-95"
             >
               <Plus className="w-4 h-4" />
               <span>Create family event</span>
@@ -521,7 +563,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
           )}
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3.5">
           {filteredEvents.map((ev) => {
             const isMemorial = ev.eventType === 'memorial';
             const rsvpOptions = isMemorial ? RSVP_MEMORIAL_OPTIONS : RSVP_STANDARD_OPTIONS;
@@ -546,29 +588,21 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
             return (
               <article
                 key={ev.id}
-                className={`rounded-2xl border p-4 sm:p-5 space-y-4 ${
-                  isMemorial
-                    ? 'border-slate-300 bg-slate-50/70'
-                    : 'border-slate-200 bg-white'
-                }`}
+                className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-3.5"
               >
                 {/* Card Top Meta & Actions */}
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold text-slate-600">
-                      <span className={isMemorial ? 'text-slate-700' : 'text-sky-800'}>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] font-semibold text-gs-muted">
+                      <span className={isMemorial ? 'text-gs-text' : 'text-gs-green'}>
                         {eventTypeDisplay}
                       </span>
-                      <span aria-hidden="true" className="text-slate-300">
-                        ·
-                      </span>
+                      <span aria-hidden="true">·</span>
                       <span>{ev.branchLabel}</span>
                       {ev.recurrence === 'yearly' && (
                         <>
-                          <span aria-hidden="true" className="text-slate-300">
-                            ·
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-slate-500 font-medium">
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 font-medium text-gs-muted">
                             <RefreshCw className="w-3 h-3" />
                             <span>Yearly</span>
                           </span>
@@ -576,32 +610,28 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                       )}
                     </div>
 
-                    <h2
-                      className={`text-base sm:text-lg font-bold tracking-tight ${
-                        isMemorial ? 'text-slate-900' : 'text-[#05224C]'
-                      }`}
-                    >
+                    <h2 className="text-[16px] sm:text-[17px] font-bold tracking-tight text-gs-text break-words">
                       {ev.title}
                     </h2>
 
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
-                        <CalendarDays className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-gs-muted">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-gs-text">
+                        <CalendarDays className="w-3.5 h-3.5 text-gs-green shrink-0" />
                         <span>{formatFriendlyDateYmd(ev.date)}</span>
                       </span>
 
                       {ev.place && (
                         <span className="inline-flex items-center gap-1.5">
-                          <MapPin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                          <MapPin className="w-3.5 h-3.5 text-gs-muted shrink-0" />
                           <span>{ev.place}</span>
                         </span>
                       )}
 
-                      <span className="inline-flex items-center gap-1.5 text-slate-500">
+                      <span className="inline-flex items-center gap-1.5">
                         {isMemorial ? (
-                          <HeartHandshake className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                          <HeartHandshake className="w-3.5 h-3.5 text-gs-muted shrink-0" />
                         ) : (
-                          <Users className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                          <Users className="w-3.5 h-3.5 text-gs-muted shrink-0" />
                         )}
                         <span>
                           {ev.isAutoGenerated
@@ -618,9 +648,9 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => toggleExpandedSet(setExpandedShareIds, ev.id)}
-                        className="min-h-10 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition"
+                        className="min-h-11 inline-flex items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field px-3.5 py-1.5 text-[13px] font-semibold text-gs-text transition"
                       >
-                        <Share2 className="w-3.5 h-3.5 text-sky-700" />
+                        <Share2 className="w-3.5 h-3.5 text-gs-green" />
                         <span>{shareOpen ? 'Hide invite' : 'Share invite'}</span>
                       </button>
                     )}
@@ -630,9 +660,9 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                         type="button"
                         aria-label={`Edit ${ev.title}`}
                         onClick={() => openEditModal(ev)}
-                        className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition"
+                        className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-gs-text transition"
                       >
-                        <Pencil className="w-3.5 h-3.5" />
+                        <Pencil className="w-4 h-4" />
                       </button>
                     )}
 
@@ -641,9 +671,9 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                         type="button"
                         aria-label={`Remove ${ev.title}`}
                         onClick={() => setConfirmDeleteId(ev.id)}
-                        className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white hover:bg-red-50 hover:border-red-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-red-700 transition"
+                        className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full border border-gs-border bg-gs-surface hover:bg-gs-error-bg text-gs-muted hover:text-gs-error-fg transition"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     )}
                   </div>
@@ -651,16 +681,16 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
 
                 {/* Inline delete confirmation */}
                 {confirmDeleteId === ev.id && (
-                  <div className="rounded-xl border border-red-200 bg-red-50/70 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
-                    <span className="text-red-900 font-medium">
+                  <div className="rounded-xl border border-gs-error-fg/20 bg-gs-error-bg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-[13px]">
+                    <span className="text-gs-error-fg font-medium">
                       Remove this {isMemorial ? 'memorial notice' : 'event'} and all its RSVP replies?
                     </span>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <button
                         type="button"
                         disabled={deletingId === ev.id}
                         onClick={() => setConfirmDeleteId(null)}
-                        className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                        className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-1.5 text-[13px] font-semibold text-gs-text hover:bg-gs-field"
                       >
                         Cancel
                       </button>
@@ -668,7 +698,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                         type="button"
                         disabled={deletingId === ev.id}
                         onClick={() => void handleDeleteEvent(ev.id)}
-                        className="min-h-10 rounded-lg bg-red-700 hover:bg-red-800 px-3 py-1.5 font-semibold text-white disabled:opacity-60"
+                        className="min-h-11 rounded-full bg-gs-error-fg px-4 py-1.5 text-[13px] font-semibold text-white hover:opacity-90 disabled:opacity-60"
                       >
                         {deletingId === ev.id ? 'Removing...' : 'Confirm remove'}
                       </button>
@@ -678,29 +708,29 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
 
                 {/* Event description */}
                 {ev.description && (
-                  <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+                  <p className="text-[14px] text-gs-text leading-relaxed whitespace-pre-line break-words">
                     {ev.description}
                   </p>
                 )}
 
                 {isMemorial && (
-                  <p className="text-xs text-slate-500">
+                  <p className="text-[12px] text-gs-muted">
                     In remembrance — respectful attendance details only.
                   </p>
                 )}
 
-                {/* RSVP Section (no reactions or emoji prompts) */}
+                {/* RSVP Section */}
                 {ev.canRsvp ? (
-                  <div className="pt-3 border-t border-slate-200/80 space-y-2.5">
+                  <div className="pt-3 border-t border-gs-border space-y-2.5">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <span className="text-xs font-semibold text-slate-700">
+                      <span className="text-[13px] font-semibold text-gs-text">
                         {isMemorial ? 'Attendance response' : 'Your RSVP'}
                       </span>
 
                       <div
                         role="group"
                         aria-label={isMemorial ? 'Memorial attendance response' : 'Event RSVP'}
-                        className="grid grid-cols-3 gap-1.5 sm:inline-flex"
+                        className="flex flex-wrap items-stretch gap-1.5"
                       >
                         {rsvpOptions.map((opt) => {
                           const selected = ev.myRsvp === opt.status;
@@ -713,18 +743,16 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                               aria-pressed={selected}
                               disabled={busyRsvpKey !== null}
                               onClick={() => void handleRsvp(ev, opt.status)}
-                              className={`min-h-11 rounded-lg border px-3 py-2 text-xs font-semibold transition inline-flex items-center justify-center gap-1.5 ${
+                              className={`min-h-11 rounded-full border px-3.5 py-2 text-center text-[13px] font-semibold leading-tight whitespace-normal transition inline-flex flex-wrap items-center justify-center gap-1 ${
                                 selected
-                                  ? isMemorial
-                                    ? 'border-slate-700 bg-slate-800 text-white'
-                                    : 'border-[#05224C] bg-[#05224C] text-white'
-                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                                  ? 'border-gs-green bg-gs-green text-white'
+                                  : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
                               } disabled:opacity-60`}
                             >
                               <span>{isBusy ? '...' : opt.label}</span>
                               <span
-                                className={`tabular-nums text-[11px] ${
-                                  selected ? 'text-white/80' : 'text-slate-500'
+                                className={`tabular-nums text-[12px] ${
+                                  selected ? 'text-gs-on-green-body' : 'text-gs-muted'
                                 }`}
                               >
                                 ({count})
@@ -740,7 +768,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => toggleExpandedSet(setExpandedAttendeeIds, ev.id)}
-                          className="text-xs font-semibold text-sky-800 hover:text-[#05224C]"
+                          className="min-h-10 text-[13px] font-semibold text-gs-green hover:underline"
                         >
                           {attendeesOpen
                             ? 'Hide responses'
@@ -748,16 +776,16 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                         </button>
 
                         {attendeesOpen && (
-                          <div className="rounded-xl border border-slate-200 bg-slate-50/70 divide-y divide-slate-200/70">
+                          <div className="rounded-xl border border-gs-border bg-gs-bg divide-y divide-gs-border">
                             {ev.rsvps.map((rsvp) => (
                               <div
                                 key={rsvp.uid}
-                                className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                                className="px-3 py-2 flex items-center justify-between gap-2 text-[13px]"
                               >
-                                <span className="font-medium text-slate-800">
+                                <span className="font-medium text-gs-text">
                                   {rsvp.uid === currentUser?.uid ? `${rsvp.responderName} (You)` : rsvp.responderName}
                                 </span>
-                                <span className="font-semibold text-slate-600">
+                                <span className="font-semibold text-gs-muted">
                                   {getRsvpStatusDisplayLabel(rsvp.status, ev.eventType)}
                                 </span>
                               </div>
@@ -768,22 +796,22 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                     )}
                   </div>
                 ) : (
-                  <p className="pt-2 border-t border-slate-200/80 text-xs text-slate-500">
+                  <p className="pt-2 border-t border-gs-border text-[12px] text-gs-muted">
                     Automatic reminder from {ev.creatorName}'s visible profile date.
                   </p>
                 )}
 
                 {/* Share-as-text Invitation Panel (SMS / WhatsApp / Copy) */}
                 {shareOpen && !ev.isDerivedKinDate && (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3">
+                  <div className="rounded-xl border border-gs-border bg-gs-bg p-3.5 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-slate-800">
+                      <span className="text-[13px] font-semibold text-gs-text">
                         Share {isMemorial ? 'memorial notice' : 'event invitation'} as text
                       </span>
                       <button
                         type="button"
                         onClick={() => toggleExpandedSet(setExpandedShareIds, ev.id)}
-                        className="text-xs font-medium text-slate-500 hover:text-slate-800"
+                        className="min-h-10 px-2 text-[13px] font-medium text-gs-muted hover:text-gs-text"
                       >
                         Close
                       </button>
@@ -794,23 +822,23 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                       rows={5}
                       value={shareText}
                       aria-label="Invitation message text"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700 leading-relaxed focus:outline-none"
+                      className="w-full rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[13px] text-gs-text leading-relaxed focus:outline-none"
                     />
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <button
                         type="button"
                         onClick={() => void handleCopyShareText(ev.id, shareText)}
-                        className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-800 transition"
+                        className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field px-3.5 py-2 text-[13px] font-semibold text-gs-text transition"
                       >
                         {copiedEventId === ev.id ? (
                           <>
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            <Check className="w-3.5 h-3.5 text-gs-green" />
                             <span>Copied text</span>
                           </>
                         ) : (
                           <>
-                            <Copy className="w-3.5 h-3.5 text-slate-600" />
+                            <Copy className="w-3.5 h-3.5 text-gs-muted" />
                             <span>Copy text</span>
                           </>
                         )}
@@ -820,7 +848,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                         href={buildWhatsAppShareHref(shareText)}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-3 py-2 text-xs font-semibold text-emerald-900 transition"
+                        className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-full border border-gs-green/30 bg-gs-green-tint px-3.5 py-2 text-[13px] font-semibold text-gs-green transition hover:opacity-90"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
                         <span>Share on WhatsApp</span>
@@ -828,15 +856,15 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
 
                       <a
                         href={buildSmsShareHref(shareText)}
-                        className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 px-3 py-2 text-xs font-semibold text-[#05224C] transition"
+                        className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field px-3.5 py-2 text-[13px] font-semibold text-gs-text transition"
                       >
-                        <MessageSquare className="w-3.5 h-3.5" />
+                        <MessageSquare className="w-3.5 h-3.5 text-gs-green" />
                         <span>Share via SMS</span>
                       </a>
                     </div>
 
-                    <p className="text-[11px] text-slate-500">
-                      Only relatives who belong to <strong className="font-semibold text-slate-700">{ev.branchLabel}</strong> can open and reply to this event inside GeoSmart.
+                    <p className="text-[12px] text-gs-muted">
+                      Only relatives who belong to <strong className="font-semibold text-gs-text">{ev.branchLabel}</strong> can open and reply to this event inside GeoSmart.
                     </p>
                   </div>
                 )}
@@ -849,7 +877,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
       {/* Create / Edit Event Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-50 bg-gs-text/50 flex items-center justify-center p-3 sm:p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !savingForm) setModalOpen(false);
           }}
@@ -858,12 +886,12 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="family-event-modal-title"
-            className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
+            className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-gs-border bg-gs-surface shadow-xl"
           >
-            <div className="shrink-0 bg-[#05224C] px-4 sm:px-6 py-4 text-white flex items-center justify-between gap-3">
+            <div className="shrink-0 border-b border-gs-border bg-gs-green px-4 sm:px-6 py-4 text-white flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <CalendarDays className="w-5 h-5 text-sky-300 shrink-0" />
-                <h2 id="family-event-modal-title" className="text-base sm:text-lg font-bold truncate">
+                <CalendarDays className="w-5 h-5 text-gs-on-green-label shrink-0" />
+                <h2 id="family-event-modal-title" className="text-[17px] font-bold truncate">
                   {editingEvent ? 'Edit family event' : 'New family event'}
                 </h2>
               </div>
@@ -872,7 +900,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                 aria-label="Close modal"
                 disabled={savingForm}
                 onClick={() => setModalOpen(false)}
-                className="min-h-10 min-w-10 rounded-lg flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10"
+                className="min-h-11 min-w-11 rounded-full flex items-center justify-center text-white/90 hover:text-white hover:bg-white/10"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -881,18 +909,18 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
             <form onSubmit={handleSubmitForm} className="flex flex-col min-h-0 flex-1 overflow-hidden">
               <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
                 {formError && (
-                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                  <div className="p-3 rounded-xl bg-gs-error-bg border border-gs-error-fg/20 text-gs-error-fg text-[13px] flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{formError}</span>
                   </div>
                 )}
 
                 {/* Event Type */}
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide">
+                  <label className="block text-[12px] font-semibold text-gs-muted uppercase tracking-wide">
                     Event type
                   </label>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                  <div className="flex flex-wrap gap-1.5">
                     {EVENT_TYPE_OPTIONS.map((opt) => {
                       const active = formType === opt.value;
                       return (
@@ -901,10 +929,10 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                           type="button"
                           disabled={Boolean(editingEvent?.isAutoGenerated)}
                           onClick={() => setFormType(opt.value)}
-                          className={`min-h-11 rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
+                          className={`min-h-11 rounded-full border px-3.5 py-2 text-[13px] font-semibold transition ${
                             active
-                              ? 'border-[#05224C] bg-[#05224C] text-white'
-                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                              ? 'border-gs-green bg-gs-green text-white'
+                              : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
                           } disabled:opacity-60`}
                         >
                           {opt.label}
@@ -912,7 +940,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                       );
                     })}
                   </div>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[12px] text-gs-muted">
                     {formType === 'memorial'
                       ? 'Memorial notices use respectful attendance wording and disable reactions and emoji prompts.'
                       : EVENT_TYPE_OPTIONS.find((o) => o.value === formType)?.helper}
@@ -924,16 +952,16 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                   <div className="space-y-1">
                     <label
                       htmlFor="event-branch-select"
-                      className="block text-xs font-semibold text-slate-700 uppercase tracking-wide"
+                      className="block text-[12px] font-semibold text-gs-muted uppercase tracking-wide"
                     >
-                      Visible to branch <span className="text-red-500">*</span>
+                      Visible to branch <span className="text-gs-error-fg">*</span>
                     </label>
                     <select
                       id="event-branch-select"
                       required
                       value={formBranchKey}
                       onChange={(e) => setFormBranchKey(e.target.value)}
-                      className="w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                      className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                     >
                       {accessibleBranches.map((branch) => (
                         <option key={branch.branchKey} value={branch.branchKey}>
@@ -944,13 +972,13 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                         </option>
                       ))}
                     </select>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[12px] text-gs-muted">
                       Only confirmed members of this branch can see this event and reply.
                     </p>
                   </div>
                 ) : (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                    Branch scope: <strong className="font-semibold text-slate-800">{editingEvent.branchLabel}</strong>
+                  <div className="rounded-xl border border-gs-border bg-gs-bg px-3 py-2.5 text-[13px] text-gs-muted">
+                    Branch scope: <strong className="font-semibold text-gs-text">{editingEvent.branchLabel}</strong>
                   </div>
                 )}
 
@@ -958,9 +986,9 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                 <div>
                   <label
                     htmlFor="event-title-input"
-                    className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1"
+                    className="block text-[12px] font-semibold text-gs-muted uppercase tracking-wide mb-1"
                   >
-                    Title <span className="text-red-500">*</span>
+                    Title <span className="text-gs-error-fg">*</span>
                   </label>
                   <input
                     id="event-title-input"
@@ -980,7 +1008,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                               ? 'e.g. Mama 70th Birthday Dinner'
                               : 'e.g. Family naming ceremony'
                     }
-                    className="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                    className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                   />
                 </div>
 
@@ -989,9 +1017,9 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                   <div>
                     <label
                       htmlFor="event-date-input"
-                      className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1"
+                      className="block text-[12px] font-semibold text-gs-muted uppercase tracking-wide mb-1"
                     >
-                      Date <span className="text-red-500">*</span>
+                      Date <span className="text-gs-error-fg">*</span>
                     </label>
                     <input
                       id="event-date-input"
@@ -999,14 +1027,14 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                       required
                       value={formDate}
                       onChange={(e) => setFormDate(e.target.value)}
-                      className="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                      className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                     />
                   </div>
 
                   <div>
                     <label
                       htmlFor="event-place-input"
-                      className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1"
+                      className="block text-[12px] font-semibold text-gs-muted uppercase tracking-wide mb-1"
                     >
                       Place
                     </label>
@@ -1017,22 +1045,22 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                       value={formPlace}
                       onChange={(e) => setFormPlace(e.target.value)}
                       placeholder="Village, town, city, or family compound"
-                      className="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                      className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                     />
                   </div>
                 </div>
 
                 {/* Yearly Recurrence */}
-                <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 cursor-pointer">
+                <label className="flex items-start gap-2.5 rounded-xl border border-gs-border bg-gs-bg p-3 cursor-pointer">
                   <input
                     type="checkbox"
                     disabled={Boolean(editingEvent?.isAutoGenerated)}
                     checked={editingEvent?.isAutoGenerated ? true : formRecurrence === 'yearly'}
                     onChange={(e) => setFormRecurrence(e.target.checked ? 'yearly' : 'none')}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#05224C] focus:ring-[#05224C]"
+                    className="mt-0.5 h-4 w-4 rounded border-gs-border accent-gs-green"
                   />
-                  <span className="text-xs text-slate-700 leading-relaxed">
-                    <strong className="font-semibold text-slate-900">Repeat every year</strong> on this month and day
+                  <span className="text-[13px] text-gs-text leading-relaxed">
+                    <strong className="font-semibold">Repeat every year</strong> on this month and day
                     {formType === 'memorial' ? ' as an annual remembrance date.' : '.'}
                   </span>
                 </label>
@@ -1041,7 +1069,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                 <div>
                   <label
                     htmlFor="event-desc-input"
-                    className="block text-xs font-semibold text-slate-700 uppercase tracking-wide mb-1"
+                    className="block text-[12px] font-semibold text-gs-muted uppercase tracking-wide mb-1"
                   >
                     {formType === 'memorial' ? 'Service details or remembrance note' : 'Description'}
                   </label>
@@ -1056,24 +1084,24 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
                         ? 'Share time, venue notes, dress code, or remembrance arrangements...'
                         : 'Share helpful details for family members (time, directions, notes)...'
                     }
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                    className="w-full rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                   />
                 </div>
               </div>
 
-              <div className="shrink-0 bg-slate-50 px-4 sm:px-6 py-3 border-t border-slate-200 flex items-center justify-end gap-3">
+              <div className="shrink-0 bg-gs-bg px-4 sm:px-6 py-3 border-t border-gs-border flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
                   disabled={savingForm}
                   onClick={() => setModalOpen(false)}
-                  className="min-h-11 px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900"
+                  className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[14px] font-semibold text-gs-text hover:bg-gs-field"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={savingForm}
-                  className="min-h-11 rounded-xl bg-[#05224C] hover:bg-[#07306b] px-5 py-2 text-xs sm:text-sm font-semibold text-white transition disabled:opacity-60"
+                  className="min-h-11 rounded-full bg-gs-green px-5 py-2 text-[14px] font-semibold text-white transition hover:opacity-95 disabled:opacity-60"
                 >
                   {savingForm
                     ? 'Saving...'

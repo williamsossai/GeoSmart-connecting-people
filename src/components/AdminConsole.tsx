@@ -152,12 +152,14 @@ export const AdminConsole: React.FC = () => {
     }
   };
 
-  if (userOverview?.user.role !== 'admin') {
+  if (!userOverview?.isPlatformAdmin) {
     return (
-      <div className="max-w-md mx-auto my-16 p-8 bg-white rounded-2xl border border-red-200 text-center space-y-4">
-        <Lock className="w-10 h-10 text-red-500 mx-auto" />
-        <h2 className="text-xl font-bold text-slate-900">Access Restricted</h2>
-        <p className="text-sm text-slate-600">
+      <div className="max-w-md mx-auto my-16 p-8 bg-gs-surface rounded-2xl border border-gs-border text-center space-y-4">
+        <div className="w-12 h-12 rounded-full bg-gs-error-bg text-gs-error-fg flex items-center justify-center mx-auto">
+          <Lock className="w-6 h-6" />
+        </div>
+        <h2 className="text-xl font-bold text-gs-text">Access Restricted</h2>
+        <p className="text-sm text-gs-muted">
           The GeoSmart Admin Console requires verified platform administrator credentials.
         </p>
       </div>
@@ -205,16 +207,17 @@ export const AdminConsole: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center space-x-2">
-            <span className="px-2.5 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-              RESTRICTED
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-gs-warning-bg text-gs-warning-fg border border-gs-border">
+              <Lock className="w-3 h-3 shrink-0" />
+              <span>RESTRICTED</span>
             </span>
-            <span className="text-xs text-slate-500">Administrator access</span>
+            <span className="text-xs text-gs-muted">Administrator access</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#05224C] tracking-tight mt-1">
+          <h1 className="text-2xl sm:text-3xl font-bold text-gs-text tracking-tight mt-1">
             GeoSmart Admin Console
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-gs-muted mt-0.5">
             Operational visibility, system health telemetry, user account controls, and audit logs.
           </p>
         </div>
@@ -223,7 +226,7 @@ export const AdminConsole: React.FC = () => {
           <button
             onClick={fetchAllAdminData}
             disabled={refreshing}
-            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition shadow-2xs"
+            className="inline-flex items-center space-x-1.5 min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-xs font-semibold text-gs-text transition shadow-2xs"
           >
             <RotateCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -232,7 +235,7 @@ export const AdminConsole: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="border-b border-slate-200 flex flex-wrap gap-x-5 gap-y-1">
+      <div className="border-b border-gs-border flex flex-wrap gap-x-5 gap-y-1">
         {[
           { id: 'overview' as const, label: 'Platform & Health' },
           { id: 'users' as const, label: 'User Governance' },
@@ -256,10 +259,10 @@ export const AdminConsole: React.FC = () => {
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`pb-3 min-h-11 text-sm font-semibold transition border-b-2 whitespace-nowrap ${
+            className={`pb-3 min-h-11 text-sm font-semibold transition border-b-2 text-left leading-tight whitespace-normal ${
               activeTab === tab.id
-                ? 'border-[#05224C] text-[#05224C]'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
+                ? 'border-gs-green text-gs-green'
+                : 'border-transparent text-gs-muted hover:text-gs-text'
             }`}
           >
             {tab.label}
@@ -272,44 +275,54 @@ export const AdminConsole: React.FC = () => {
         <div className="space-y-6">
           {/* Health Telemetry Bar */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs flex items-center space-x-3">
-              <div className="p-2.5 rounded-lg bg-emerald-50 text-emerald-700">
+            <div className="p-4 rounded-2xl bg-gs-surface border border-gs-border shadow-2xs flex items-center space-x-3">
+              <div
+                className={`p-2.5 rounded-xl shrink-0 ${
+                  health?.database === 'healthy'
+                    ? 'bg-gs-success-bg text-gs-success-fg'
+                    : 'bg-gs-error-bg text-gs-error-fg'
+                }`}
+              >
                 <Database className="w-5 h-5" />
               </div>
-              <div>
-                <p className="text-xs font-semibold text-slate-500 uppercase">Cloud Firestore</p>
-                <p className="text-sm font-bold text-slate-900 flex items-center space-x-1.5">
-                  <span className={`w-2 h-2 rounded-full ${health?.database === 'healthy' ? 'bg-emerald-500' : 'bg-red-500'}`}></span>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-gs-muted uppercase">Data Storage</p>
+                <p className="text-sm font-bold text-gs-text flex items-center space-x-1.5">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      health?.database === 'healthy' ? 'bg-gs-success-fg' : 'bg-gs-error-fg'
+                    }`}
+                  ></span>
                   <span>{health?.database === 'healthy' ? `Healthy (${health.dbLatencyMs}ms)` : 'Unavailable'}</span>
                 </p>
-                <p className="text-[11px] text-slate-400">GeoSmart account storage</p>
+                <p className="text-[11px] text-gs-muted">GeoSmart account storage</p>
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs flex items-center space-x-3">
-              <div className="p-2.5 rounded-lg bg-sky-50 text-sky-700">
+            <div className="p-4 rounded-2xl bg-gs-surface border border-gs-border shadow-2xs flex items-center space-x-3">
+              <div className="p-2.5 rounded-xl bg-gs-green-tint text-gs-green shrink-0">
                 <Shield className="w-5 h-5" />
               </div>
-              <div>
-                <p className="text-xs font-semibold text-slate-500 uppercase">Firebase Auth</p>
-                <p className="text-sm font-bold text-slate-900 flex items-center space-x-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-gs-muted uppercase">Account Sign-In</p>
+                <p className="text-sm font-bold text-gs-text flex items-center space-x-1.5">
+                  <span className="w-2 h-2 rounded-full bg-gs-success-fg shrink-0"></span>
                   <span>Operational</span>
                 </p>
-                <p className="text-[11px] text-slate-400">Google sign-in token verification</p>
+                <p className="text-[11px] text-gs-muted">Sign-in verification service</p>
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs flex items-center space-x-3">
-              <div className="p-2.5 rounded-lg bg-slate-100 text-slate-700">
+            <div className="p-4 rounded-2xl bg-gs-surface border border-gs-border shadow-2xs flex items-center space-x-3">
+              <div className="p-2.5 rounded-xl bg-gs-field text-gs-text shrink-0">
                 <Clock className="w-5 h-5" />
               </div>
-              <div>
-                <p className="text-xs font-semibold text-slate-500 uppercase">Server Uptime</p>
-                <p className="text-sm font-bold text-slate-900">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-gs-muted uppercase">Server Uptime</p>
+                <p className="text-sm font-bold text-gs-text">
                   {health?.serverUptimeSeconds ? `${Math.floor(health.serverUptimeSeconds / 60)}m ${health.serverUptimeSeconds % 60}s` : 'Active'}
                 </p>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-gs-muted">
                   {health?.recentErrorCount == null ? 'Error tracking not configured' : `${health.recentErrorCount} recent error events`}
                 </p>
               </div>
@@ -317,18 +330,18 @@ export const AdminConsole: React.FC = () => {
           </div>
 
           {/* Internal Metrics (Counts Only, Zero Personal Content) */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+          <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gs-border pb-4">
               <div>
-                <h2 className="text-base font-bold text-slate-900">
+                <h2 className="text-base font-bold text-gs-text">
                   {t('admin.internalMetricsTitle')}
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-gs-muted mt-0.5">
                   {t('admin.internalMetricsSubtitle')}
                 </p>
               </div>
               {internalMetrics && (
-                <p className="text-xs text-slate-500 tabular-nums shrink-0">
+                <p className="text-xs text-gs-muted tabular-nums shrink-0">
                   Week {internalMetrics.currentWeek.weekKey} ({internalMetrics.currentWeek.weekStartIso} – {internalMetrics.currentWeek.weekEndIso})
                 </p>
               )}
@@ -339,73 +352,73 @@ export const AdminConsole: React.FC = () => {
                 {[0, 1, 2, 3, 4].map((idx) => (
                   <div
                     key={idx}
-                    className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2 animate-pulse"
+                    className="p-4 rounded-xl border border-gs-border bg-gs-bg space-y-2 animate-pulse"
                   >
-                    <div className="h-3 w-28 bg-slate-200 rounded" />
-                    <div className="h-7 w-16 bg-slate-200 rounded" />
-                    <div className="h-3 w-24 bg-slate-200 rounded" />
+                    <div className="h-3 w-28 bg-gs-field rounded" />
+                    <div className="h-7 w-16 bg-gs-field rounded" />
+                    <div className="h-3 w-24 bg-gs-field rounded" />
                   </div>
                 ))}
               </div>
             ) : (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
-                    <p className="text-xs text-slate-600 font-medium">
+                  <div className="p-4 rounded-xl border border-gs-border bg-gs-bg">
+                    <p className="text-xs text-gs-muted font-medium">
                       {t('admin.metricActiveFamilies')}
                     </p>
-                    <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                    <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                       {internalMetrics?.currentWeek.activeFamiliesCount ?? 0}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                    <p className="text-[11px] text-gs-muted mt-1 tabular-nums">
                       Week {internalMetrics?.currentWeek.weekKey || '—'}
                     </p>
                   </div>
 
-                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
-                    <p className="text-xs text-slate-600 font-medium">
+                  <div className="p-4 rounded-xl border border-gs-border bg-gs-bg">
+                    <p className="text-xs text-gs-muted font-medium">
                       {t('admin.metricReturningUsers')}
                     </p>
-                    <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                    <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                       {internalMetrics?.currentWeek.returningUsersCount ?? 0}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                    <p className="text-[11px] text-gs-muted mt-1 tabular-nums">
                       {internalMetrics?.summary.returningUsersCount ?? 0} all-time check-ins
                     </p>
                   </div>
 
-                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
-                    <p className="text-xs text-slate-600 font-medium">
+                  <div className="p-4 rounded-xl border border-gs-border bg-gs-bg">
+                    <p className="text-xs text-gs-muted font-medium">
                       {t('admin.metricInvitedPerFamily')}
                     </p>
-                    <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                    <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                       {(internalMetrics?.currentWeek.relativesInvitedPerActiveFamily ?? 0).toFixed(1)}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                    <p className="text-[11px] text-gs-muted mt-1 tabular-nums">
                       {internalMetrics?.currentWeek.invitationsSentCount ?? 0} invites this week
                     </p>
                   </div>
 
-                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
-                    <p className="text-xs text-slate-600 font-medium">
+                  <div className="p-4 rounded-xl border border-gs-border bg-gs-bg">
+                    <p className="text-xs text-gs-muted font-medium">
                       {t('admin.metricInvitationsAccepted')}
                     </p>
-                    <p className="text-2xl font-bold text-emerald-700 mt-1 tabular-nums">
+                    <p className="text-2xl font-bold text-gs-success-fg mt-1 tabular-nums">
                       {internalMetrics?.currentWeek.invitationsAcceptedCount ?? 0}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                    <p className="text-[11px] text-gs-muted mt-1 tabular-nums">
                       {internalMetrics?.summary.invitationsAcceptedCount ?? 0} total accepted
                     </p>
                   </div>
 
-                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
-                    <p className="text-xs text-slate-600 font-medium">
+                  <div className="p-4 rounded-xl border border-gs-border bg-gs-bg">
+                    <p className="text-xs text-gs-muted font-medium">
                       {t('admin.metricHomePlaceShare')}
                     </p>
-                    <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                    <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                       {internalMetrics?.homePlaceSharePercent ?? 0}%
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                    <p className="text-[11px] text-gs-muted mt-1 tabular-nums">
                       {internalMetrics?.summary.usersWithHomePlaceCount ?? 0} of{' '}
                       {internalMetrics?.summary.totalUsersCount ?? 0} users
                     </p>
@@ -414,12 +427,65 @@ export const AdminConsole: React.FC = () => {
 
                 {/* 8-week tabular summary (counts only) */}
                 <div className="space-y-2 pt-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-gs-muted">
                     {t('admin.weeklyTableTitle')}
                   </h3>
-                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                    <table className="w-full text-left text-xs text-slate-700">
-                      <thead className="bg-slate-50 text-slate-600 font-semibold text-[11px] border-b border-slate-200">
+                  {/* Stacked cards below 768px */}
+                  <div className="md:hidden space-y-2.5 tabular-nums">
+                    {(internalMetrics?.weeklyHistory || []).length === 0 ? (
+                      <div className="rounded-xl border border-gs-border bg-gs-bg p-4 text-xs text-gs-muted">
+                        No weekly activity recorded yet.
+                      </div>
+                    ) : (
+                      (internalMetrics?.weeklyHistory || []).map((row) => (
+                        <div
+                          key={`mobile_fam_${row.id}`}
+                          className="rounded-xl border border-gs-border bg-gs-surface p-3.5 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 pb-2 border-b border-gs-border">
+                            <span className="text-sm font-semibold text-gs-text">
+                              {row.weekKey}
+                            </span>
+                            <span className="text-xs text-gs-muted">
+                              {row.weekStartIso} – {row.weekEndIso}
+                            </span>
+                          </div>
+                          <dl className="space-y-1.5 text-xs">
+                            <div className="flex items-baseline justify-between gap-3">
+                              <dt className="text-gs-muted">{t('admin.colActiveFamilies')}</dt>
+                              <dd className="font-semibold text-gs-text shrink-0">
+                                {row.activeFamiliesCount}
+                              </dd>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-3">
+                              <dt className="text-gs-muted">{t('admin.colReturningUsers')}</dt>
+                              <dd className="font-medium text-gs-text shrink-0">
+                                {row.returningUsersCount}
+                              </dd>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-3">
+                              <dt className="text-gs-muted">{t('admin.colInvitedPerFamily')}</dt>
+                              <dd className="font-medium text-gs-text shrink-0">
+                                {row.relativesInvitedPerActiveFamily.toFixed(1)}
+                              </dd>
+                            </div>
+                            <div className="flex items-baseline justify-between gap-3">
+                              <dt className="text-gs-muted">
+                                {t('admin.colInvitationsAccepted')}
+                              </dt>
+                              <dd className="font-semibold text-gs-success-fg shrink-0">
+                                {row.invitationsAcceptedCount}
+                              </dd>
+                            </div>
+                          </dl>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="hidden md:block overflow-x-auto border border-gs-border rounded-xl">
+                    <table className="w-full text-left text-xs text-gs-text">
+                      <thead className="bg-gs-bg text-gs-muted font-semibold text-[11px] border-b border-gs-border">
                         <tr>
                           <th className="px-3 py-2.5">{t('admin.colWeek')}</th>
                           <th className="px-3 py-2.5 text-right">{t('admin.colActiveFamilies')}</th>
@@ -428,16 +494,16 @@ export const AdminConsole: React.FC = () => {
                           <th className="px-3 py-2.5 text-right">{t('admin.colInvitationsAccepted')}</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 tabular-nums">
+                      <tbody className="divide-y divide-gs-border tabular-nums">
                         {(internalMetrics?.weeklyHistory || []).map((row) => (
-                          <tr key={row.id} className="hover:bg-slate-50/60 transition">
-                            <td className="px-3 py-2.5 font-medium text-slate-900">
+                          <tr key={row.id} className="hover:bg-gs-bg/60 transition">
+                            <td className="px-3 py-2.5 font-medium text-gs-text">
                               <span>{row.weekKey}</span>
-                              <span className="ml-2 text-[11px] text-slate-400">
+                              <span className="ml-2 text-[11px] text-gs-muted">
                                 ({row.weekStartIso} – {row.weekEndIso})
                               </span>
                             </td>
-                            <td className="px-3 py-2.5 text-right font-semibold text-[#05224C]">
+                            <td className="px-3 py-2.5 text-right font-semibold text-gs-text">
                               {row.activeFamiliesCount}
                             </td>
                             <td className="px-3 py-2.5 text-right">
@@ -446,7 +512,7 @@ export const AdminConsole: React.FC = () => {
                             <td className="px-3 py-2.5 text-right">
                               {row.relativesInvitedPerActiveFamily.toFixed(1)}
                             </td>
-                            <td className="px-3 py-2.5 text-right font-semibold text-emerald-700">
+                            <td className="px-3 py-2.5 text-right font-semibold text-gs-success-fg">
                               {row.invitationsAcceptedCount}
                             </td>
                           </tr>
@@ -457,109 +523,109 @@ export const AdminConsole: React.FC = () => {
                 </div>
 
                 {/* Release 2 Community Metrics (Counts Only — Zero Names or Content) */}
-                <div className="space-y-4 pt-4 border-t border-slate-100">
+                <div className="space-y-4 pt-4 border-t border-gs-border">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-sm font-bold text-slate-900">
+                      <h3 className="text-sm font-bold text-gs-text">
                         {t('admin.communityMetricsTitle')}
                       </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
+                      <p className="text-xs text-gs-muted mt-0.5">
                         {t('admin.communityMetricsSubtitle')}
                       </p>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
-                      <p className="text-xs text-slate-600 font-medium">
+                    <div className="p-4 rounded-xl border border-gs-border bg-gs-bg">
+                      <p className="text-xs text-gs-muted font-medium">
                         {t('admin.metricCommunitiesStatus')}
                       </p>
                       <div className="mt-1.5 flex items-baseline gap-3 tabular-nums">
                         <div>
-                          <span className="text-2xl font-bold text-amber-800">
+                          <span className="text-2xl font-bold text-gs-warning-fg">
                             {internalMetrics?.summary.communitiesFormingCount ?? 0}
                           </span>
-                          <span className="ml-1 text-[11px] font-medium text-slate-600">
+                          <span className="ml-1 text-[11px] font-medium text-gs-muted">
                             forming
                           </span>
                         </div>
-                        <span className="text-slate-300">/</span>
+                        <span className="text-gs-border">/</span>
                         <div>
-                          <span className="text-2xl font-bold text-emerald-700">
+                          <span className="text-2xl font-bold text-gs-success-fg">
                             {internalMetrics?.summary.communitiesActiveCount ?? 0}
                           </span>
-                          <span className="ml-1 text-[11px] font-medium text-slate-600">
+                          <span className="ml-1 text-[11px] font-medium text-gs-muted">
                             active
                           </span>
                         </div>
                       </div>
-                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                      <p className="text-[11px] text-gs-muted mt-1 tabular-nums">
                         {(internalMetrics?.summary.communitiesFormingCount ?? 0) +
                           (internalMetrics?.summary.communitiesActiveCount ?? 0)}{' '}
                         total communities
                       </p>
                     </div>
 
-                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
-                      <p className="text-xs text-slate-600 font-medium">
+                    <div className="p-4 rounded-xl border border-gs-border bg-gs-bg">
+                      <p className="text-xs text-gs-muted font-medium">
                         {t('admin.metricStewardsAppointed')}
                       </p>
-                      <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                      <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                         {internalMetrics?.summary.stewardsAppointedCount ?? 0}
                       </p>
-                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                      <p className="text-[11px] text-gs-muted mt-1 tabular-nums">
                         {internalMetrics?.currentWeek.stewardsAppointedCount ?? 0} this week
                       </p>
                     </div>
 
-                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
-                      <p className="text-xs text-slate-600 font-medium">
+                    <div className="p-4 rounded-xl border border-gs-border bg-gs-bg">
+                      <p className="text-xs text-gs-muted font-medium">
                         {t('admin.metricJoinRequestsApproved')}
                       </p>
-                      <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                      <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                         {internalMetrics?.summary.joinRequestsApprovedCount ?? 0}
                       </p>
-                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                      <p className="text-[11px] text-gs-muted mt-1 tabular-nums">
                         {internalMetrics?.currentWeek.joinRequestsApprovedCount ?? 0} this week
                       </p>
                     </div>
 
-                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
-                      <p className="text-xs text-slate-600 font-medium">
+                    <div className="p-4 rounded-xl border border-gs-border bg-gs-bg">
+                      <p className="text-xs text-gs-muted font-medium">
                         {t('admin.metricDirectoryListings')}
                       </p>
-                      <p className="text-2xl font-bold text-[#05224C] mt-1 tabular-nums">
+                      <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                         {internalMetrics?.summary.directoryListingsCount ?? 0}
                       </p>
-                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                      <p className="text-[11px] text-gs-muted mt-1 tabular-nums">
                         {internalMetrics?.currentWeek.directoryListingsCount ?? 0} listed this week
                       </p>
                     </div>
 
-                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
-                      <p className="text-xs text-slate-600 font-medium">
+                    <div className="p-4 rounded-xl border border-gs-border bg-gs-bg">
+                      <p className="text-xs text-gs-muted font-medium">
                         {t('admin.metricDisputes')}
                       </p>
                       <div className="mt-1.5 flex items-baseline gap-3 tabular-nums">
                         <div>
-                          <span className="text-2xl font-bold text-amber-800">
+                          <span className="text-2xl font-bold text-gs-warning-fg">
                             {internalMetrics?.summary.disputesOpenedCount ?? 0}
                           </span>
-                          <span className="ml-1 text-[11px] font-medium text-slate-600">
+                          <span className="ml-1 text-[11px] font-medium text-gs-muted">
                             opened
                           </span>
                         </div>
-                        <span className="text-slate-300">/</span>
+                        <span className="text-gs-border">/</span>
                         <div>
-                          <span className="text-2xl font-bold text-emerald-700">
+                          <span className="text-2xl font-bold text-gs-success-fg">
                             {internalMetrics?.summary.disputesClosedCount ?? 0}
                           </span>
-                          <span className="ml-1 text-[11px] font-medium text-slate-600">
+                          <span className="ml-1 text-[11px] font-medium text-gs-muted">
                             closed
                           </span>
                         </div>
                       </div>
-                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                      <p className="text-[11px] text-gs-muted mt-1 tabular-nums">
                         {Math.max(
                           0,
                           (internalMetrics?.summary.disputesOpenedCount ?? 0) -
@@ -572,12 +638,71 @@ export const AdminConsole: React.FC = () => {
 
                   {/* 8-week weekly community counts */}
                   <div className="space-y-2 pt-1">
-                    <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-gs-muted">
                       {t('admin.weeklyCommunityTableTitle')}
                     </h4>
-                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                      <table className="w-full text-left text-xs text-slate-700">
-                        <thead className="bg-slate-50 text-slate-600 font-semibold text-[11px] border-b border-slate-200">
+                    {/* Stacked cards below 768px */}
+                    <div className="md:hidden space-y-2.5 tabular-nums">
+                      {(internalMetrics?.weeklyHistory || []).length === 0 ? (
+                        <div className="rounded-xl border border-gs-border bg-gs-bg p-4 text-xs text-gs-muted">
+                          No weekly community activity recorded yet.
+                        </div>
+                      ) : (
+                        (internalMetrics?.weeklyHistory || []).map((row) => (
+                          <div
+                            key={`mobile_comm_${row.id}`}
+                            className="rounded-xl border border-gs-border bg-gs-surface p-3.5 space-y-2"
+                          >
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 pb-2 border-b border-gs-border">
+                              <span className="text-sm font-semibold text-gs-text">
+                                {row.weekKey}
+                              </span>
+                              <span className="text-xs text-gs-muted">
+                                {row.weekStartIso} – {row.weekEndIso}
+                              </span>
+                            </div>
+                            <dl className="space-y-1.5 text-xs">
+                              <div className="flex items-baseline justify-between gap-3">
+                                <dt className="text-gs-muted">{t('admin.colStewardsAppointed')}</dt>
+                                <dd className="font-semibold text-gs-text shrink-0">
+                                  {row.stewardsAppointedCount}
+                                </dd>
+                              </div>
+                              <div className="flex items-baseline justify-between gap-3">
+                                <dt className="text-gs-muted">
+                                  {t('admin.colJoinRequestsApproved')}
+                                </dt>
+                                <dd className="font-medium text-gs-text shrink-0">
+                                  {row.joinRequestsApprovedCount}
+                                </dd>
+                              </div>
+                              <div className="flex items-baseline justify-between gap-3">
+                                <dt className="text-gs-muted">{t('admin.colDirectoryListings')}</dt>
+                                <dd className="font-medium text-gs-text shrink-0">
+                                  {row.directoryListingsCount}
+                                </dd>
+                              </div>
+                              <div className="flex items-baseline justify-between gap-3">
+                                <dt className="text-gs-muted">{t('admin.colDisputesOpened')}</dt>
+                                <dd className="font-medium text-gs-warning-fg shrink-0">
+                                  {row.disputesOpenedCount}
+                                </dd>
+                              </div>
+                              <div className="flex items-baseline justify-between gap-3">
+                                <dt className="text-gs-muted">{t('admin.colDisputesClosed')}</dt>
+                                <dd className="font-semibold text-gs-success-fg shrink-0">
+                                  {row.disputesClosedCount}
+                                </dd>
+                              </div>
+                            </dl>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    <div className="hidden md:block overflow-x-auto border border-gs-border rounded-xl">
+                      <table className="w-full text-left text-xs text-gs-text">
+                        <thead className="bg-gs-bg text-gs-muted font-semibold text-[11px] border-b border-gs-border">
                           <tr>
                             <th className="px-3 py-2.5">{t('admin.colWeek')}</th>
                             <th className="px-3 py-2.5 text-right">
@@ -597,16 +722,16 @@ export const AdminConsole: React.FC = () => {
                             </th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 tabular-nums">
+                        <tbody className="divide-y divide-gs-border tabular-nums">
                           {(internalMetrics?.weeklyHistory || []).map((row) => (
-                            <tr key={`comm_${row.id}`} className="hover:bg-slate-50/60 transition">
-                              <td className="px-3 py-2.5 font-medium text-slate-900">
+                            <tr key={`comm_${row.id}`} className="hover:bg-gs-bg/60 transition">
+                              <td className="px-3 py-2.5 font-medium text-gs-text">
                                 <span>{row.weekKey}</span>
-                                <span className="ml-2 text-[11px] text-slate-400">
+                                <span className="ml-2 text-[11px] text-gs-muted">
                                   ({row.weekStartIso} – {row.weekEndIso})
                                 </span>
                               </td>
-                              <td className="px-3 py-2.5 text-right font-semibold text-[#05224C]">
+                              <td className="px-3 py-2.5 text-right font-semibold text-gs-text">
                                 {row.stewardsAppointedCount}
                               </td>
                               <td className="px-3 py-2.5 text-right">
@@ -615,10 +740,10 @@ export const AdminConsole: React.FC = () => {
                               <td className="px-3 py-2.5 text-right">
                                 {row.directoryListingsCount}
                               </td>
-                              <td className="px-3 py-2.5 text-right text-amber-800">
+                              <td className="px-3 py-2.5 text-right text-gs-warning-fg">
                                 {row.disputesOpenedCount}
                               </td>
-                              <td className="px-3 py-2.5 text-right font-semibold text-emerald-700">
+                              <td className="px-3 py-2.5 text-right font-semibold text-gs-success-fg">
                                 {row.disputesClosedCount}
                               </td>
                             </tr>
@@ -630,16 +755,16 @@ export const AdminConsole: React.FC = () => {
                 </div>
 
                 {/* Members by Type & Resident-to-Extended Ratio per Community (No Names) */}
-                <div className="space-y-4 pt-4 border-t border-slate-100">
+                <div className="space-y-4 pt-4 border-t border-gs-border">
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div>
-                      <h3 className="text-sm font-bold text-slate-900">
+                      <h3 className="text-sm font-bold text-gs-text">
                         {t('admin.ratioSectionTitle')}
                       </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
+                      <p className="text-xs text-gs-muted mt-0.5">
                         {t('admin.ratioSectionSubtitle')}
                       </p>
-                      <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+                      <p className="text-[11px] text-gs-muted mt-1 tabular-nums">
                         {allRatioRows.length} tracked · {aboveMinRatioCount} above min group size ·{' '}
                         {skewedRatioCount} skewed
                       </p>
@@ -664,10 +789,10 @@ export const AdminConsole: React.FC = () => {
                           key={f.id}
                           type="button"
                           onClick={() => setRatioFilter(f.id)}
-                          className={`min-h-11 px-3.5 py-2 rounded-lg border text-xs font-semibold transition tabular-nums ${
+                          className={`min-h-11 px-4 py-2 rounded-full border text-xs font-semibold transition tabular-nums ${
                             ratioFilter === f.id
-                              ? 'bg-[#05224C] border-[#05224C] text-white'
-                              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                              ? 'bg-gs-green border-gs-green text-gs-surface'
+                              : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-bg'
                           }`}
                         >
                           {f.label}
@@ -677,120 +802,229 @@ export const AdminConsole: React.FC = () => {
                   </div>
 
                   {filteredRatioRows.length === 0 ? (
-                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-600">
+                    <div className="rounded-xl border border-gs-border bg-gs-bg p-4 text-xs text-gs-muted">
                       {t('admin.ratioEmpty')}
                     </div>
                   ) : (
-                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                      <table className="w-full text-left text-xs text-slate-700">
-                        <thead className="bg-slate-50 text-slate-600 font-semibold text-[11px] border-b border-slate-200">
-                          <tr>
-                            <th className="px-3 py-2.5">{t('admin.colCommunityCode')}</th>
-                            <th className="px-3 py-2.5">{t('admin.colTypeStatus')}</th>
-                            <th className="px-3 py-2.5 text-right">{t('admin.colResidents')}</th>
-                            <th className="px-3 py-2.5 text-right">
-                              {t('admin.colExtendedMembers')}
-                            </th>
-                            <th className="px-3 py-2.5">
-                              {t('admin.colResidentExtendedRatio')}
-                            </th>
-                            <th className="px-3 py-2.5">{t('admin.colSkewStatus')}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 tabular-nums">
-                          {filteredRatioRows.map((row) => (
-                            <tr
-                              key={row.communityCode}
-                              className="hover:bg-slate-50/60 transition"
-                            >
-                              <td className="px-3 py-2.5 font-mono font-bold text-[#05224C]">
+                    <>
+                      {/* Stacked cards below 768px */}
+                      <div className="md:hidden space-y-2.5 tabular-nums">
+                        {filteredRatioRows.map((row) => (
+                          <div
+                            key={`mobile_ratio_${row.communityCode}`}
+                            className="rounded-xl border border-gs-border bg-gs-surface p-3.5 space-y-2.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gs-border">
+                              <span className="font-mono text-sm font-bold text-gs-text break-all">
                                 {row.communityCode}
-                              </td>
-                              <td className="px-3 py-2.5">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-700">
-                                    {row.communityKind}
-                                  </span>
-                                  <span
-                                    className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                                      row.status === 'active'
-                                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                        : 'bg-amber-50 border-amber-200 text-amber-900'
-                                    }`}
-                                  >
-                                    {row.status}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="px-3 py-2.5 text-right font-semibold text-slate-900">
-                                {row.aboveMinGroupSize && row.residentCount !== null ? (
-                                  row.residentCount
-                                ) : (
-                                  <span className="text-[11px] font-normal text-slate-500">
-                                    {t('admin.ratioHiddenLabel')}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-3 py-2.5 text-right font-semibold text-slate-900">
-                                {row.aboveMinGroupSize && row.extendedCount !== null ? (
-                                  row.extendedCount
-                                ) : (
-                                  <span className="text-[11px] font-normal text-slate-500">
-                                    {t('admin.ratioHiddenLabel')}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-3 py-2.5 min-w-48">
-                                {row.aboveMinGroupSize &&
-                                row.residentSharePercent !== null &&
-                                row.extendedSharePercent !== null ? (
-                                  <div className="space-y-1">
-                                    <div className="flex items-center justify-between text-[11px]">
-                                      <span className="font-bold text-[#05224C]">
-                                        {row.ratioText}
-                                      </span>
-                                      <span className="text-slate-500">
-                                        {row.residentSharePercent}% res / {row.extendedSharePercent}%
-                                        ext
-                                      </span>
-                                    </div>
-                                    <div
-                                      className="h-2 w-full rounded bg-sky-200 overflow-hidden flex"
-                                      aria-label={`${row.residentSharePercent}% resident, ${row.extendedSharePercent}% extended`}
-                                    >
-                                      <div
-                                        className="h-full bg-[#05224C]"
-                                        style={{ width: `${row.residentSharePercent}%` }}
-                                      />
-                                    </div>
-                                  </div>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                                    <Lock className="w-3 h-3 shrink-0" />
-                                    <span>Min {row.minGroupSize} per type</span>
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-3 py-2.5">
+                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="rounded-md border border-gs-border bg-gs-bg px-2 py-0.5 text-[11px] font-semibold uppercase text-gs-text">
+                                  {row.communityKind}
+                                </span>
                                 <span
-                                  className={`inline-block rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
-                                    row.skewLevel === 'high_skew'
-                                      ? 'bg-red-50 border-red-200 text-red-800'
-                                      : row.skewLevel === 'moderate_skew'
-                                        ? 'bg-amber-50 border-amber-200 text-amber-900'
-                                        : row.skewLevel === 'balanced'
-                                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                          : 'bg-slate-100 border-slate-200 text-slate-600'
+                                  className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold uppercase ${
+                                    row.status === 'active'
+                                      ? 'bg-gs-success-bg border-gs-border text-gs-success-fg'
+                                      : 'bg-gs-warning-bg border-gs-border text-gs-warning-fg'
                                   }`}
                                 >
-                                  {row.skewLabel}
+                                  {row.status}
                                 </span>
-                              </td>
+                              </div>
+                            </div>
+
+                            <dl className="space-y-1.5 text-xs">
+                              <div className="flex items-baseline justify-between gap-3">
+                                <dt className="text-gs-muted">{t('admin.colResidents')}</dt>
+                                <dd className="font-semibold text-gs-text shrink-0">
+                                  {row.aboveMinGroupSize && row.residentCount !== null ? (
+                                    row.residentCount
+                                  ) : (
+                                    <span className="font-normal text-gs-muted">
+                                      {t('admin.ratioHiddenLabel')}
+                                    </span>
+                                  )}
+                                </dd>
+                              </div>
+                              <div className="flex items-baseline justify-between gap-3">
+                                <dt className="text-gs-muted">{t('admin.colExtendedMembers')}</dt>
+                                <dd className="font-semibold text-gs-text shrink-0">
+                                  {row.aboveMinGroupSize && row.extendedCount !== null ? (
+                                    row.extendedCount
+                                  ) : (
+                                    <span className="font-normal text-gs-muted">
+                                      {t('admin.ratioHiddenLabel')}
+                                    </span>
+                                  )}
+                                </dd>
+                              </div>
+                            </dl>
+
+                            <div className="space-y-1.5 pt-1">
+                              <p className="text-xs text-gs-muted">
+                                {t('admin.colResidentExtendedRatio')}
+                              </p>
+                              {row.aboveMinGroupSize &&
+                              row.residentSharePercent !== null &&
+                              row.extendedSharePercent !== null ? (
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                                    <span className="font-bold text-gs-text">{row.ratioText}</span>
+                                    <span className="text-gs-muted">
+                                      {row.residentSharePercent}% res / {row.extendedSharePercent}%
+                                      ext
+                                    </span>
+                                  </div>
+                                  <div
+                                    className="h-2 w-full rounded bg-gs-green-tint overflow-hidden flex"
+                                    aria-label={`${row.residentSharePercent}% resident, ${row.extendedSharePercent}% extended`}
+                                  >
+                                    <div
+                                      className="h-full bg-gs-green"
+                                      style={{ width: `${row.residentSharePercent}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 text-xs text-gs-muted">
+                                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Min {row.minGroupSize} per type</span>
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gs-border text-xs">
+                              <span className="text-gs-muted">{t('admin.colSkewStatus')}</span>
+                              <span
+                                className={`inline-block rounded-md border px-2 py-0.5 text-xs font-semibold ${
+                                  row.skewLevel === 'high_skew'
+                                    ? 'bg-gs-error-bg border-gs-border text-gs-error-fg'
+                                    : row.skewLevel === 'moderate_skew'
+                                      ? 'bg-gs-warning-bg border-gs-border text-gs-warning-fg'
+                                      : row.skewLevel === 'balanced'
+                                        ? 'bg-gs-success-bg border-gs-border text-gs-success-fg'
+                                        : 'bg-gs-bg border-gs-border text-gs-muted'
+                                }`}
+                              >
+                                {row.skewLabel}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="hidden md:block overflow-x-auto border border-gs-border rounded-xl">
+                        <table className="w-full text-left text-xs text-gs-text">
+                          <thead className="bg-gs-bg text-gs-muted font-semibold text-[11px] border-b border-gs-border">
+                            <tr>
+                              <th className="px-3 py-2.5">{t('admin.colCommunityCode')}</th>
+                              <th className="px-3 py-2.5">{t('admin.colTypeStatus')}</th>
+                              <th className="px-3 py-2.5 text-right">{t('admin.colResidents')}</th>
+                              <th className="px-3 py-2.5 text-right">
+                                {t('admin.colExtendedMembers')}
+                              </th>
+                              <th className="px-3 py-2.5">
+                                {t('admin.colResidentExtendedRatio')}
+                              </th>
+                              <th className="px-3 py-2.5">{t('admin.colSkewStatus')}</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                          </thead>
+                          <tbody className="divide-y divide-gs-border tabular-nums">
+                            {filteredRatioRows.map((row) => (
+                              <tr
+                                key={row.communityCode}
+                                className="hover:bg-gs-bg/60 transition"
+                              >
+                                <td className="px-3 py-2.5 font-mono font-bold text-gs-text">
+                                  {row.communityCode}
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="rounded-md border border-gs-border bg-gs-surface px-2 py-0.5 text-[10px] font-semibold uppercase text-gs-text">
+                                      {row.communityKind}
+                                    </span>
+                                    <span
+                                      className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                                        row.status === 'active'
+                                          ? 'bg-gs-success-bg border-gs-border text-gs-success-fg'
+                                          : 'bg-gs-warning-bg border-gs-border text-gs-warning-fg'
+                                      }`}
+                                    >
+                                      {row.status}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2.5 text-right font-semibold text-gs-text">
+                                  {row.aboveMinGroupSize && row.residentCount !== null ? (
+                                    row.residentCount
+                                  ) : (
+                                    <span className="text-[11px] font-normal text-gs-muted">
+                                      {t('admin.ratioHiddenLabel')}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2.5 text-right font-semibold text-gs-text">
+                                  {row.aboveMinGroupSize && row.extendedCount !== null ? (
+                                    row.extendedCount
+                                  ) : (
+                                    <span className="text-[11px] font-normal text-gs-muted">
+                                      {t('admin.ratioHiddenLabel')}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2.5 min-w-48">
+                                  {row.aboveMinGroupSize &&
+                                  row.residentSharePercent !== null &&
+                                  row.extendedSharePercent !== null ? (
+                                    <div className="space-y-1">
+                                      <div className="flex items-center justify-between text-[11px]">
+                                        <span className="font-bold text-gs-text">
+                                          {row.ratioText}
+                                        </span>
+                                        <span className="text-gs-muted">
+                                          {row.residentSharePercent}% res / {row.extendedSharePercent}%
+                                          ext
+                                        </span>
+                                      </div>
+                                      <div
+                                        className="h-2 w-full rounded bg-gs-green-tint overflow-hidden flex"
+                                        aria-label={`${row.residentSharePercent}% resident, ${row.extendedSharePercent}% extended`}
+                                      >
+                                        <div
+                                          className="h-full bg-gs-green"
+                                          style={{ width: `${row.residentSharePercent}%` }}
+                                        />
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 text-[11px] text-gs-muted">
+                                      <Lock className="w-3 h-3 shrink-0" />
+                                      <span>Min {row.minGroupSize} per type</span>
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <span
+                                    className={`inline-block rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                      row.skewLevel === 'high_skew'
+                                        ? 'bg-gs-error-bg border-gs-border text-gs-error-fg'
+                                        : row.skewLevel === 'moderate_skew'
+                                          ? 'bg-gs-warning-bg border-gs-border text-gs-warning-fg'
+                                          : row.skewLevel === 'balanced'
+                                            ? 'bg-gs-success-bg border-gs-border text-gs-success-fg'
+                                            : 'bg-gs-bg border-gs-border text-gs-muted'
+                                    }`}
+                                  >
+                                    {row.skewLabel}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
                   )}
                 </div>
               </>
@@ -798,54 +1032,54 @@ export const AdminConsole: React.FC = () => {
           </div>
 
           {/* Platform Metrics Grid */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-4">
-            <h2 className="text-base font-bold text-slate-900">Platform Overview</h2>
+          <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 shadow-xs space-y-4">
+            <h2 className="text-base font-bold text-gs-text">Platform Overview</h2>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                <p className="text-xs text-slate-500 font-medium">Registered Users</p>
-                <p className="text-2xl font-bold text-[#05224C] mt-1">
+              <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
+                <p className="text-xs text-gs-muted font-medium">Registered Users</p>
+                <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                   {metrics?.registeredUsers || 0}
                 </p>
               </div>
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                <p className="text-xs text-slate-500 font-medium">Active Users</p>
-                <p className="text-2xl font-bold text-emerald-700 mt-1">
+              <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
+                <p className="text-xs text-gs-muted font-medium">Active Users</p>
+                <p className="text-2xl font-bold text-gs-success-fg mt-1 tabular-nums">
                   {metrics?.activeUsers || 0}
                 </p>
               </div>
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                <p className="text-xs text-slate-500 font-medium">Families Formed</p>
-                <p className="text-2xl font-bold text-[#05224C] mt-1">
+              <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
+                <p className="text-xs text-gs-muted font-medium">Families Formed</p>
+                <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                   {metrics?.familiesCount || 0}
                 </p>
               </div>
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                <p className="text-xs text-slate-500 font-medium">Relationships</p>
-                <p className="text-2xl font-bold text-[#05224C] mt-1">
+              <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
+                <p className="text-xs text-gs-muted font-medium">Relationships</p>
+                <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                   {metrics?.relationshipsCount || 0}
                 </p>
               </div>
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                <p className="text-xs text-slate-500 font-medium">Communities</p>
-                <p className="text-2xl font-bold text-[#05224C] mt-1">
+              <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
+                <p className="text-xs text-gs-muted font-medium">Communities</p>
+                <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                   {metrics?.communitiesCount || 0}
                 </p>
               </div>
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                <p className="text-xs text-slate-500 font-medium">Unique Places</p>
-                <p className="text-2xl font-bold text-[#05224C] mt-1">
+              <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
+                <p className="text-xs text-gs-muted font-medium">Unique Places</p>
+                <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                   {metrics?.placesCount || 0}
                 </p>
               </div>
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                <p className="text-xs text-slate-500 font-medium">Countries Represented</p>
-                <p className="text-2xl font-bold text-sky-700 mt-1">
+              <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
+                <p className="text-xs text-gs-muted font-medium">Countries Represented</p>
+                <p className="text-2xl font-bold text-gs-green mt-1 tabular-nums">
                   {metrics?.countriesRepresented || 0}
                 </p>
               </div>
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                <p className="text-xs text-slate-500 font-medium">Security Audit Logs</p>
-                <p className="text-2xl font-bold text-slate-700 mt-1">
+              <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
+                <p className="text-xs text-gs-muted font-medium">Security Audit Logs</p>
+                <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                   {logs?.length || 0}
                 </p>
               </div>
@@ -853,50 +1087,50 @@ export const AdminConsole: React.FC = () => {
           </div>
 
           {/* Phase 2: Family Tree & Kinship Network Health */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-4">
-            <div className="flex items-center justify-between">
+          <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-bold text-slate-900">Phase 2: Family Tree Health & Kinship Growth</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <h2 className="text-base font-bold text-gs-text">Phase 2: Family Tree Health & Kinship Growth</h2>
+                <p className="text-xs text-gs-muted mt-0.5">
                   Multi-generational tree generation, unclaimed person bridging, and invitation claiming velocity.
                 </p>
               </div>
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-sky-100 text-sky-800 border border-sky-200">
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-gs-green-tint text-gs-green border border-gs-border shrink-0">
                 Phase 2 Metrics
               </span>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200">
-                <p className="text-xs text-sky-900 font-medium">Active Family Trees</p>
-                <p className="text-2xl font-bold text-[#05224C] mt-1">
+              <div className="p-4 rounded-xl bg-gs-green-tint border border-gs-border">
+                <p className="text-xs text-gs-green font-medium">Active Family Trees</p>
+                <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                   {metrics?.activeFamilyTreesCount || 0}
                 </p>
-                <p className="text-[10px] text-sky-700 mt-1">Users with visual trees</p>
+                <p className="text-[10px] text-gs-green mt-1">Users with visual trees</p>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="text-xs text-slate-600 font-medium">Avg Tree Connections</p>
-                <p className="text-2xl font-bold text-[#05224C] mt-1">
+              <div className="p-4 rounded-xl bg-gs-bg border border-gs-border">
+                <p className="text-xs text-gs-muted font-medium">Avg Tree Connections</p>
+                <p className="text-2xl font-bold text-gs-text mt-1 tabular-nums">
                   {metrics?.averageFamilyTreeSize || 0}
                 </p>
-                <p className="text-[10px] text-slate-500 mt-1">Relatives per user tree</p>
+                <p className="text-[10px] text-gs-muted mt-1">Relatives per user tree</p>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <p className="text-xs text-slate-600 font-medium">Pending Invitations</p>
-                <p className="text-2xl font-bold text-amber-700 mt-1">
+              <div className="p-4 rounded-xl bg-gs-warning-bg border border-gs-border">
+                <p className="text-xs text-gs-warning-fg font-medium">Pending Invitations</p>
+                <p className="text-2xl font-bold text-gs-warning-fg mt-1 tabular-nums">
                   {metrics?.activeInvitationsCount || 0}
                 </p>
-                <p className="text-[10px] text-slate-500 mt-1">Unexpired invitations</p>
+                <p className="text-[10px] text-gs-warning-fg mt-1">Unexpired invitations</p>
               </div>
 
-              <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                <p className="text-xs text-emerald-900 font-medium">Accepted Invitations</p>
-                <p className="text-2xl font-bold text-emerald-700 mt-1">
+              <div className="p-4 rounded-xl bg-gs-success-bg border border-gs-border">
+                <p className="text-xs text-gs-success-fg font-medium">Accepted Invitations</p>
+                <p className="text-2xl font-bold text-gs-success-fg mt-1 tabular-nums">
                   {metrics?.claimedInvitationsCount || 0}
                 </p>
-                <p className="text-[10px] text-emerald-700 mt-1">Linked relative accounts</p>
+                <p className="text-[10px] text-gs-success-fg mt-1">Linked relative accounts</p>
               </div>
             </div>
           </div>
@@ -905,38 +1139,120 @@ export const AdminConsole: React.FC = () => {
 
       {/* 2. User Governance */}
       {activeTab === 'users' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-6">
+        <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 shadow-xs space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-bold text-slate-900">User Account Directory</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <h2 className="text-base font-bold text-gs-text">User Account Directory</h2>
+              <p className="text-xs text-gs-muted mt-0.5">
                 Audit account status, identity links, and apply administrative controls.
               </p>
             </div>
 
-            <form onSubmit={handleSearchUsers} className="flex items-center space-x-2">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <form
+              onSubmit={handleSearchUsers}
+              className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto"
+            >
+              <div className="relative flex-1 min-w-0 sm:flex-initial">
+                <Search className="w-4 h-4 text-gs-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search by email or name..."
-                  className="pl-9 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C] w-64"
+                  className="pl-9 pr-3 py-2 min-h-11 text-sm sm:text-xs border border-gs-border bg-gs-field text-gs-text rounded-full focus:outline-none focus:ring-2 focus:ring-gs-green w-full sm:w-64"
                 />
               </div>
               <button
                 type="submit"
-                className="px-3 py-1.5 rounded-lg bg-[#05224C] text-white text-xs font-semibold"
+                className="min-h-11 px-5 py-2 rounded-full bg-gs-green text-gs-surface text-sm sm:text-xs font-semibold shrink-0 hover:opacity-95 transition"
               >
                 Search
               </button>
             </form>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-600">
-              <thead className="bg-slate-50 text-slate-700 uppercase font-semibold text-[11px]">
+          {/* Stacked user cards below 768px */}
+          <div className="md:hidden space-y-3">
+            {usersList.length === 0 ? (
+              <div className="rounded-xl border border-gs-border bg-gs-bg p-4 text-xs text-gs-muted">
+                No matching user accounts found.
+              </div>
+            ) : (
+              usersList.map((u) => (
+                <div
+                  key={`mobile_user_${u.id}`}
+                  className="rounded-xl border border-gs-border bg-gs-surface p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-gs-border">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="font-mono text-xs font-bold text-gs-green">#{u.id}</span>
+                        <span className="text-sm font-bold text-gs-text break-words">
+                          {u.displayName || 'Unnamed User'}
+                        </span>
+                      </div>
+                      <p className="text-xs font-mono text-gs-muted break-all">{u.email}</p>
+                    </div>
+                    <span
+                      className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase shrink-0 ${
+                        u.status === 'active'
+                          ? 'bg-gs-success-bg text-gs-success-fg'
+                          : 'bg-gs-error-bg text-gs-error-fg'
+                      }`}
+                    >
+                      {u.status}
+                    </span>
+                  </div>
+
+                  <dl className="space-y-1.5 text-xs">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="text-gs-muted">Role</dt>
+                      <dd className="capitalize font-medium text-gs-text shrink-0">{u.role}</dd>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="text-gs-muted">Onboarded</dt>
+                      <dd className="shrink-0">
+                        {u.onboardingCompleted ? (
+                          <span className="text-gs-success-fg font-medium">Completed</span>
+                        ) : (
+                          <span className="text-gs-muted italic">Pending</span>
+                        )}
+                      </dd>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="text-gs-muted">Created</dt>
+                      <dd className="text-gs-text tabular-nums shrink-0">
+                        {new Date(u.createdAt).toLocaleDateString()}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {u.role !== 'admin' && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTargetUser(u);
+                          setActionReason('');
+                        }}
+                        className={`w-full min-h-11 px-4 py-2 rounded-full text-sm font-semibold transition border ${
+                          u.status === 'active'
+                            ? 'bg-gs-error-bg text-gs-error-fg border-gs-border'
+                            : 'bg-gs-success-bg text-gs-success-fg border-gs-border'
+                        }`}
+                      >
+                        {u.status === 'active' ? 'Suspend' : 'Reactivate'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left text-xs text-gs-muted">
+              <thead className="bg-gs-bg text-gs-text uppercase font-semibold text-[11px] border-b border-gs-border">
                 <tr>
                   <th className="p-3">User ID</th>
                   <th className="p-3">Name / Email</th>
@@ -947,21 +1263,21 @@ export const AdminConsole: React.FC = () => {
                   <th className="p-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-gs-border">
                 {usersList.map((u) => (
-                  <tr key={u.id} className="hover:bg-slate-50/60 transition">
-                    <td className="p-3 font-mono font-bold text-[#05224C]">#{u.id}</td>
+                  <tr key={u.id} className="hover:bg-gs-bg/60 transition">
+                    <td className="p-3 font-mono font-bold text-gs-green">#{u.id}</td>
                     <td className="p-3">
-                      <div className="font-bold text-slate-900">{u.displayName || 'Unnamed User'}</div>
-                      <div className="text-slate-400 font-mono text-[11px]">{u.email}</div>
+                      <div className="font-bold text-gs-text">{u.displayName || 'Unnamed User'}</div>
+                      <div className="text-gs-muted font-mono text-[11px]">{u.email}</div>
                     </td>
-                    <td className="p-3 capitalize font-medium">{u.role}</td>
+                    <td className="p-3 capitalize font-medium text-gs-text">{u.role}</td>
                     <td className="p-3">
                       <span
                         className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                           u.status === 'active'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-red-100 text-red-800'
+                            ? 'bg-gs-success-bg text-gs-success-fg'
+                            : 'bg-gs-error-bg text-gs-error-fg'
                         }`}
                       >
                         {u.status}
@@ -969,12 +1285,12 @@ export const AdminConsole: React.FC = () => {
                     </td>
                     <td className="p-3">
                       {u.onboardingCompleted ? (
-                        <span className="text-emerald-600 font-medium">Completed</span>
+                        <span className="text-gs-success-fg font-medium">Completed</span>
                       ) : (
-                        <span className="text-slate-400 italic">Pending</span>
+                        <span className="text-gs-muted italic">Pending</span>
                       )}
                     </td>
-                    <td className="p-3 text-slate-400">
+                    <td className="p-3 text-gs-muted tabular-nums">
                       {new Date(u.createdAt).toLocaleDateString()}
                     </td>
                     <td className="p-3 text-right">
@@ -984,10 +1300,10 @@ export const AdminConsole: React.FC = () => {
                             setTargetUser(u);
                             setActionReason('');
                           }}
-                          className={`px-2.5 py-1 rounded text-[11px] font-semibold transition ${
+                          className={`min-h-11 px-4 py-2 rounded-full text-xs font-semibold transition border ${
                             u.status === 'active'
-                              ? 'bg-red-50 text-red-700 hover:bg-red-100 border border-red-200'
-                              : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
+                              ? 'bg-gs-error-bg text-gs-error-fg border-gs-border'
+                              : 'bg-gs-success-bg text-gs-success-fg border-gs-border'
                           }`}
                         >
                           {u.status === 'active' ? 'Suspend' : 'Reactivate'}
@@ -1004,12 +1320,12 @@ export const AdminConsole: React.FC = () => {
 
       {/* 2b. Community Thresholds (Admin Only) */}
       {activeTab === 'communities' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-5">
+        <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 shadow-xs space-y-5">
           <div>
-            <h2 className="text-base font-bold text-slate-900">
+            <h2 className="text-base font-bold text-gs-text">
               Community Activation Thresholds
             </h2>
-            <p className="text-xs text-slate-600 mt-0.5">
+            <p className="text-xs text-gs-muted mt-0.5">
               Communities start in forming status with a default threshold of 20 confirmed members. Only a platform administrator can change a community&apos;s threshold, and it can never be lower than its minimum group size. Residents and extended members stay counted separately.
             </p>
           </div>
@@ -1017,9 +1333,9 @@ export const AdminConsole: React.FC = () => {
           {thresholdNotice && (
             <div
               role="status"
-              className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900 flex items-center gap-2"
+              className="rounded-xl border border-gs-border bg-gs-success-bg px-3.5 py-2.5 text-xs font-medium text-gs-success-fg flex items-center gap-2"
             >
-              <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+              <CheckCircle className="w-4 h-4 text-gs-success-fg shrink-0" />
               <span>{thresholdNotice}</span>
             </div>
           )}
@@ -1027,15 +1343,15 @@ export const AdminConsole: React.FC = () => {
           {thresholdError && (
             <div
               role="alert"
-              className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-900 flex items-center gap-2"
+              className="rounded-xl border border-gs-border bg-gs-error-bg px-3.5 py-2.5 text-xs font-medium text-gs-error-fg flex items-center gap-2"
             >
-              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-gs-error-fg shrink-0" />
               <span>{thresholdError}</span>
             </div>
           )}
 
           {communitiesList.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-6 text-xs text-slate-600">
+            <div className="rounded-xl border border-gs-border bg-gs-bg p-6 text-xs text-gs-muted">
               No communities have been proposed yet.
             </div>
           ) : (
@@ -1050,26 +1366,26 @@ export const AdminConsole: React.FC = () => {
                 return (
                   <div
                     key={community.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3"
+                    className="rounded-xl border border-gs-border bg-gs-bg p-4 space-y-3"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-bold text-slate-900">{community.name}</span>
-                          <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold uppercase text-slate-700">
+                          <span className="text-sm font-bold text-gs-text">{community.name}</span>
+                          <span className="rounded-full border border-gs-border bg-gs-surface px-2.5 py-0.5 text-[11px] font-semibold uppercase text-gs-text">
                             {community.communityKind}
                           </span>
                           <span
-                            className={`rounded-md px-2 py-0.5 text-[11px] font-semibold uppercase ${
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase border border-gs-border ${
                               community.status === 'active'
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                : 'bg-amber-100 text-amber-900 border border-amber-200'
+                                ? 'bg-gs-success-bg text-gs-success-fg'
+                                : 'bg-gs-warning-bg text-gs-warning-fg'
                             }`}
                           >
                             {community.status}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-600">
+                        <p className="text-xs text-gs-muted">
                           {[community.village, community.district, community.region, community.country]
                             .filter(Boolean)
                             .join(', ')}
@@ -1089,48 +1405,48 @@ export const AdminConsole: React.FC = () => {
                             setThresholdReason('');
                           }
                         }}
-                        className="min-h-11 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 shrink-0"
+                        className="min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text shrink-0 transition"
                       >
                         {isEditing ? 'Close' : 'Edit threshold'}
                       </button>
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs tabular-nums">
-                      <div className="rounded-lg bg-white border border-slate-200 p-2.5">
-                        <p className="text-[11px] text-slate-500">Threshold</p>
-                        <p className="text-sm font-bold text-[#05224C]">
+                      <div className="rounded-xl bg-gs-surface border border-gs-border p-2.5">
+                        <p className="text-[11px] text-gs-muted">Threshold</p>
+                        <p className="text-sm font-bold text-gs-text">
                           {community.activationThreshold}
                         </p>
                       </div>
-                      <div className="rounded-lg bg-white border border-slate-200 p-2.5">
-                        <p className="text-[11px] text-slate-500">Min group size</p>
-                        <p className="text-sm font-bold text-slate-800">
+                      <div className="rounded-xl bg-gs-surface border border-gs-border p-2.5">
+                        <p className="text-[11px] text-gs-muted">Min group size</p>
+                        <p className="text-sm font-bold text-gs-text">
                           {community.minGroupSize}
                         </p>
                       </div>
-                      <div className="rounded-lg bg-white border border-slate-200 p-2.5">
-                        <p className="text-[11px] text-slate-500">Progress</p>
-                        <p className="text-sm font-bold text-[#05224C]">
+                      <div className="rounded-xl bg-gs-surface border border-gs-border p-2.5">
+                        <p className="text-[11px] text-gs-muted">Progress</p>
+                        <p className="text-sm font-bold text-gs-green">
                           {community.activationProgressPercent}%
                         </p>
                       </div>
-                      <div className="rounded-lg bg-white border border-slate-200 p-2.5">
-                        <p className="text-[11px] text-slate-500">Residents</p>
-                        <p className="text-sm font-bold text-slate-900">
+                      <div className="rounded-xl bg-gs-surface border border-gs-border p-2.5">
+                        <p className="text-[11px] text-gs-muted">Residents</p>
+                        <p className="text-sm font-bold text-gs-text">
                           {resCnt}
                           {!bothMeetMin && (
-                            <span className="ml-1 text-[10px] font-normal text-slate-500">
+                            <span className="ml-1 text-[10px] font-normal text-gs-muted">
                               (hidden to members)
                             </span>
                           )}
                         </p>
                       </div>
-                      <div className="rounded-lg bg-white border border-slate-200 p-2.5">
-                        <p className="text-[11px] text-slate-500">Extended</p>
-                        <p className="text-sm font-bold text-slate-900">
+                      <div className="rounded-xl bg-gs-surface border border-gs-border p-2.5">
+                        <p className="text-[11px] text-gs-muted">Extended</p>
+                        <p className="text-sm font-bold text-gs-text">
                           {extCnt}
                           {!bothMeetMin && (
-                            <span className="ml-1 text-[10px] font-normal text-slate-500">
+                            <span className="ml-1 text-[10px] font-normal text-gs-muted">
                               (hidden to members)
                             </span>
                           )}
@@ -1169,18 +1485,19 @@ export const AdminConsole: React.FC = () => {
                             setThresholdReason('');
                             await fetchAllAdminData();
                           } catch (err) {
+                            console.error('Could not update community threshold:', err);
                             setThresholdError(
-                              err instanceof Error ? err.message : 'Failed to update threshold.',
+                              "We couldn't update that threshold right now. Check the number and try again.",
                             );
                           } finally {
                             setThresholdSaving(false);
                           }
                         }}
-                        className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3"
+                        className="rounded-xl border border-gs-border bg-gs-surface p-3.5 space-y-3"
                       >
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <label className="block space-y-1">
-                            <span className="text-[11px] font-semibold uppercase text-slate-600">
+                            <span className="text-[11px] font-semibold uppercase text-gs-muted">
                               New activation threshold (min {community.minGroupSize})
                             </span>
                             <input
@@ -1190,11 +1507,11 @@ export const AdminConsole: React.FC = () => {
                               required
                               value={thresholdDraft}
                               onChange={(e) => setThresholdDraft(e.target.value)}
-                              className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C] tabular-nums"
+                              className="w-full min-h-11 px-3 py-2 text-xs bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green tabular-nums"
                             />
                           </label>
                           <label className="block space-y-1">
-                            <span className="text-[11px] font-semibold uppercase text-slate-600">
+                            <span className="text-[11px] font-semibold uppercase text-gs-muted">
                               Operational audit reason
                             </span>
                             <input
@@ -1204,22 +1521,22 @@ export const AdminConsole: React.FC = () => {
                               value={thresholdReason}
                               onChange={(e) => setThresholdReason(e.target.value)}
                               placeholder="e.g. Verified small village readiness"
-                              className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                              className="w-full min-h-11 px-3 py-2 text-xs bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
                             />
                           </label>
                         </div>
-                        <div className="flex items-center justify-end gap-2">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
                           <button
                             type="button"
                             onClick={() => setEditingCommunityId(null)}
-                            className="min-h-11 px-3.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            className="min-h-11 px-4 rounded-full border border-gs-border bg-gs-surface text-xs font-semibold text-gs-text hover:bg-gs-bg transition"
                           >
                             Cancel
                           </button>
                           <button
                             type="submit"
                             disabled={thresholdSaving}
-                            className="min-h-11 px-4 rounded-lg bg-[#05224C] text-white text-xs font-semibold hover:bg-[#083473] disabled:opacity-50"
+                            className="min-h-11 px-5 rounded-full bg-gs-green text-gs-surface text-xs font-semibold hover:opacity-95 disabled:opacity-50 transition"
                           >
                             {thresholdSaving ? 'Saving...' : 'Save threshold'}
                           </button>
@@ -1238,18 +1555,24 @@ export const AdminConsole: React.FC = () => {
       {activeTab === 'traits' && (
         <div className="space-y-6">
           {/* Category counts (7 allowed categories only) */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-4">
+          <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-bold text-slate-900">
+                <h2 className="text-base font-bold text-gs-text">
                   Allowed Trait Catalog ({traitCatalog.length} active entries)
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-gs-muted mt-0.5">
                   Limited strictly to Talent, Hobby, Skill, Passion, Language, Sport, and Craft. Faith, belief, values, cause, and personality categories are excluded.
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 shrink-0">
-                <Lock className="w-3.5 h-3.5 text-slate-500" />
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border border-gs-border px-3 py-1 text-xs font-semibold shrink-0 ${
+                  pendingTraitsCount > 0
+                    ? 'bg-gs-warning-bg text-gs-warning-fg'
+                    : 'bg-gs-bg text-gs-muted'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
                 <span>{pendingTraitsCount} pending suggestions</span>
               </span>
             </div>
@@ -1264,15 +1587,15 @@ export const AdminConsole: React.FC = () => {
                     onClick={() =>
                       setCatalogCategoryFilter((prev) => (prev === category ? 'all' : category))
                     }
-                    className={`p-3 rounded-xl border text-left transition ${
+                    className={`min-h-11 p-3 rounded-xl border text-left transition ${
                       catalogCategoryFilter === category
-                        ? 'border-[#05224C] bg-[#05224C] text-white'
-                        : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-800'
+                        ? 'border-gs-green bg-gs-green text-gs-surface'
+                        : 'border-gs-border bg-gs-bg hover:bg-gs-field text-gs-text'
                     }`}
                   >
                     <p
                       className={`text-[11px] font-semibold uppercase tracking-wide ${
-                        catalogCategoryFilter === category ? 'text-sky-200' : 'text-slate-500'
+                        catalogCategoryFilter === category ? 'text-gs-on-green-label' : 'text-gs-muted'
                       }`}
                     >
                       {TRAIT_CATEGORY_LABELS[category]}
@@ -1285,12 +1608,12 @@ export const AdminConsole: React.FC = () => {
           </div>
 
           {/* Pending Suggestions Queue */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-4">
+          <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 space-y-4">
             <div>
-              <h2 className="text-base font-bold text-slate-900">
+              <h2 className="text-base font-bold text-gs-text">
                 Pending Catalog Suggestions ({pendingTraitSuggestions.length})
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-gs-muted mt-0.5">
                 Unmatched terms submitted by profile owners. Only the submitting user and admins can view pending suggestions until they are approved into the catalog or mapped as an alias.
               </p>
             </div>
@@ -1298,15 +1621,15 @@ export const AdminConsole: React.FC = () => {
             {traitReviewNotice && (
               <div
                 role="status"
-                className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900 flex items-center gap-2"
+                className="rounded-xl border border-gs-border bg-gs-success-bg px-3.5 py-2.5 text-xs font-medium text-gs-success-fg flex items-center gap-2"
               >
-                <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                <CheckCircle className="w-4 h-4 text-gs-success-fg shrink-0" />
                 <span>{traitReviewNotice}</span>
               </div>
             )}
 
             {pendingTraitSuggestions.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-5 text-xs text-slate-600">
+              <div className="rounded-xl border border-gs-border bg-gs-bg p-5 text-xs text-gs-muted">
                 No pending trait suggestions in the queue right now.
               </div>
             ) : (
@@ -1327,30 +1650,30 @@ export const AdminConsole: React.FC = () => {
           </div>
 
           {/* Active Catalog Browser */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-4">
+          <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold text-slate-900">Catalog Entries &amp; Aliases</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <h2 className="text-base font-bold text-gs-text">Catalog Entries &amp; Aliases</h2>
+                <p className="text-xs text-gs-muted mt-0.5">
                   Search canonical traits and aliases across all 7 allowed categories.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <div className="relative flex-1 min-w-0 sm:flex-initial">
+                  <Search className="w-4 h-4 text-gs-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={catalogSearch}
                     onChange={(e) => setCatalogSearch(e.target.value)}
                     placeholder="Filter catalog or aliases..."
-                    className="min-h-10 pl-9 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C] w-56"
+                    className="min-h-11 pl-9 pr-3 py-2 text-xs bg-gs-field border border-gs-border text-gs-text rounded-full focus:outline-none focus:ring-2 focus:ring-gs-green w-full sm:w-56"
                   />
                 </div>
                 {catalogCategoryFilter !== 'all' && (
                   <button
                     type="button"
                     onClick={() => setCatalogCategoryFilter('all')}
-                    className="min-h-10 px-3 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    className="min-h-11 px-4 rounded-full border border-gs-border bg-gs-surface text-xs font-semibold text-gs-text hover:bg-gs-bg shrink-0 transition"
                   >
                     All categories
                   </button>
@@ -1362,22 +1685,22 @@ export const AdminConsole: React.FC = () => {
               {filteredAdminCatalog.map((entry) => (
                 <div
                   key={entry.id}
-                  className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 flex items-start justify-between gap-2"
+                  className="rounded-xl border border-gs-border bg-gs-bg p-3 flex items-start justify-between gap-2"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-slate-900">{entry.name}</span>
-                      <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                      <span className="text-xs font-bold text-gs-text">{entry.name}</span>
+                      <span className="rounded-full border border-gs-border bg-gs-surface px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gs-muted">
                         {TRAIT_CATEGORY_LABELS[entry.category]}
                       </span>
                     </div>
                     {entry.aliases.length > 0 && (
-                      <p className="text-[11px] text-slate-500 mt-1">
+                      <p className="text-[11px] text-gs-muted mt-1">
                         Aliases: {entry.aliases.join(', ')}
                       </p>
                     )}
                   </div>
-                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                  <span className="text-[10px] font-mono text-gs-muted shrink-0">
                     {entry.source === 'starter' ? 'starter' : 'catalog'}
                   </span>
                 </div>
@@ -1387,43 +1710,43 @@ export const AdminConsole: React.FC = () => {
 
           {/* Reviewed History */}
           {reviewedTraitSuggestions.length > 0 && (
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 space-y-3">
-              <h2 className="text-base font-bold text-slate-900">
+            <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 space-y-3">
+              <h2 className="text-base font-bold text-gs-text">
                 Recently Reviewed Suggestions ({reviewedTraitSuggestions.length})
               </h2>
               <div className="space-y-2">
                 {reviewedTraitSuggestions.slice(0, 20).map((sug) => (
                   <div
                     key={sug.id}
-                    className="rounded-xl border border-slate-100 bg-slate-50/60 px-3.5 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    className="rounded-xl border border-gs-border bg-gs-bg px-3.5 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                   >
-                    <div>
-                      <span className="font-semibold text-slate-900">{sug.term}</span>
-                      <span className="mx-1.5 text-slate-300">·</span>
-                      <span className="text-slate-600">{TRAIT_CATEGORY_LABELS[sug.category]}</span>
+                    <div className="min-w-0 break-words">
+                      <span className="font-semibold text-gs-text">{sug.term}</span>
+                      <span className="mx-1.5 text-gs-border">·</span>
+                      <span className="text-gs-muted">{TRAIT_CATEGORY_LABELS[sug.category]}</span>
                       {sug.matchedTraitName && (
                         <>
-                          <span className="mx-1.5 text-slate-300">→</span>
-                          <span className="font-medium text-emerald-700">
+                          <span className="mx-1.5 text-gs-border">→</span>
+                          <span className="font-medium text-gs-success-fg">
                             {sug.matchedTraitName}
                           </span>
                         </>
                       )}
                       {sug.adminNote && (
-                        <span className="ml-2 text-slate-500">({sug.adminNote})</span>
+                        <span className="ml-2 text-gs-muted">({sug.adminNote})</span>
                       )}
                     </div>
                     <div className="flex items-center gap-2 text-[11px] shrink-0">
                       <span
-                        className={`rounded-md px-2 py-0.5 font-semibold uppercase ${
+                        className={`rounded-full px-2.5 py-0.5 font-semibold uppercase ${
                           sug.status === 'rejected'
-                            ? 'bg-slate-200 text-slate-700'
-                            : 'bg-emerald-100 text-emerald-800'
+                            ? 'bg-gs-field text-gs-muted'
+                            : 'bg-gs-success-bg text-gs-success-fg'
                         }`}
                       >
                         {sug.status}
                       </span>
-                      <span className="text-slate-400">
+                      <span className="text-gs-muted tabular-nums">
                         {sug.reviewedAt
                           ? new Date(sug.reviewedAt).toLocaleDateString()
                           : new Date(sug.createdAt).toLocaleDateString()}
@@ -1439,24 +1762,24 @@ export const AdminConsole: React.FC = () => {
 
       {/* 4. Activity Stream */}
       {activeTab === 'activity' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-4">
-          <h2 className="text-base font-bold text-slate-900">Recent Platform Activity</h2>
+        <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 shadow-xs space-y-4">
+          <h2 className="text-base font-bold text-gs-text">Recent Platform Activity</h2>
           <div className="space-y-3">
             {activity.map((ev) => (
               <div
                 key={ev.id}
-                className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between text-xs"
+                className="p-3 rounded-xl bg-gs-bg border border-gs-border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
               >
-                <div className="flex items-center space-x-3">
-                  <span className="w-2 h-2 rounded-full bg-sky-500"></span>
-                  <div>
-                    <span className="font-mono font-bold text-[#05224C] mr-2">
+                <div className="flex items-center space-x-3 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-gs-green shrink-0"></span>
+                  <div className="min-w-0 break-words">
+                    <span className="font-mono font-bold text-gs-green mr-2">
                       {ev.eventType}
                     </span>
-                    <span className="text-slate-700">{ev.eventDescription}</span>
+                    <span className="text-gs-text">{ev.eventDescription}</span>
                   </div>
                 </div>
-                <span className="text-slate-400 text-[11px]">
+                <span className="text-gs-muted text-[11px] tabular-nums shrink-0">
                   {new Date(ev.createdAt).toLocaleString()}
                 </span>
               </div>
@@ -1467,12 +1790,12 @@ export const AdminConsole: React.FC = () => {
 
       {/* 4. Admin Audit Logs */}
       {activeTab === 'logs' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-4">
+        <div className="bg-gs-surface rounded-2xl border border-gs-border p-6 sm:p-8 shadow-xs space-y-4">
           <div className="flex items-center space-x-2">
-            <FileText className="w-5 h-5 text-[#05224C]" />
+            <FileText className="w-5 h-5 text-gs-green shrink-0" />
             <div>
-              <h2 className="text-base font-bold text-slate-900">Mandatory Access Audit Log</h2>
-              <p className="text-xs text-slate-500">
+              <h2 className="text-base font-bold text-gs-text">Mandatory Access Audit Log</h2>
+              <p className="text-xs text-gs-muted">
                 All administrative access, queries, and state changes are recorded with operator reason.
               </p>
             </div>
@@ -1482,14 +1805,14 @@ export const AdminConsole: React.FC = () => {
             {logs.map((l) => (
               <div
                 key={l.id}
-                className="p-3 rounded-lg border border-slate-100 bg-slate-50/50 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                className="p-3 rounded-xl border border-gs-border bg-gs-bg text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
               >
-                <div>
-                  <span className="font-bold text-slate-800">{l.action}</span>
-                  <span className="mx-2 text-slate-300">·</span>
-                  <span className="text-slate-600">Reason: "{l.reason}"</span>
+                <div className="min-w-0 break-words">
+                  <span className="font-bold text-gs-text">{l.action}</span>
+                  <span className="mx-2 text-gs-border">·</span>
+                  <span className="text-gs-muted">Reason: "{l.reason}"</span>
                 </div>
-                <div className="flex items-center space-x-3 text-slate-400 text-[11px]">
+                <div className="flex items-center space-x-3 text-gs-muted text-[11px] tabular-nums shrink-0">
                   <span>Admin ID: #{l.adminUserId}</span>
                   <span>{new Date(l.timestamp || l.createdAt).toLocaleTimeString()}</span>
                 </div>
@@ -1501,21 +1824,23 @@ export const AdminConsole: React.FC = () => {
 
       {/* Mandatory Reason Modal for Suspend/Reactivate */}
       {targetUser && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 p-6 space-y-4">
-            <div className="flex items-center space-x-2 text-amber-700">
-              <AlertTriangle className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 bg-gs-text/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-gs-surface rounded-2xl shadow-xl border border-gs-border p-6 space-y-4">
+            <div className="flex items-center space-x-2 text-gs-warning-fg">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
               <h3 className="font-bold text-sm">Administrative Account Action</h3>
             </div>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-gs-muted">
               You are altering the account status of{' '}
-              <strong>{targetUser.email}</strong> to{' '}
-              <strong>{targetUser.status === 'active' ? 'suspended' : 'active'}</strong>.
-              A clear operational justification is mandatory for compliance audit logs.
+              <strong className="text-gs-text">{targetUser.email}</strong> to{' '}
+              <strong className="text-gs-text">
+                {targetUser.status === 'active' ? 'suspended' : 'active'}
+              </strong>
+              . A clear operational justification is mandatory for compliance audit logs.
             </p>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+              <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
                 Operational Reason (Mandatory)
               </label>
               <textarea
@@ -1524,15 +1849,15 @@ export const AdminConsole: React.FC = () => {
                 value={actionReason}
                 onChange={(e) => setActionReason(e.target.value)}
                 placeholder="e.g. Terms violation review or support reactivation request"
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-[#05224C] focus:outline-none"
+                className="w-full px-3 py-2 text-xs bg-gs-field border border-gs-border text-gs-text rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none"
               />
             </div>
 
-            <div className="flex items-center justify-end space-x-3 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setTargetUser(null)}
-                className="px-3 py-1.5 text-xs text-slate-600 hover:text-slate-900 font-medium"
+                className="min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface text-xs text-gs-text hover:bg-gs-bg font-semibold transition"
               >
                 Cancel
               </button>
@@ -1540,7 +1865,7 @@ export const AdminConsole: React.FC = () => {
                 type="button"
                 disabled={!actionReason.trim() || actionSubmitting}
                 onClick={handleUpdateStatus}
-                className="px-4 py-1.5 rounded-lg bg-[#05224C] text-white text-xs font-semibold disabled:opacity-50"
+                className="min-h-11 px-5 py-2 rounded-full bg-gs-green text-gs-surface text-xs font-semibold hover:opacity-95 disabled:opacity-50 transition"
               >
                 {actionSubmitting ? 'Recording...' : 'Confirm Action'}
               </button>
@@ -1604,7 +1929,8 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
             : `Marked suggestion "${suggestion.term}" as not added.`;
       await onReviewed(summaryMsg);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : 'Could not save review decision.');
+      console.error('Could not save trait review decision:', err);
+      setErrMsg("We couldn't save that decision right now. Check your connection and try again.");
     } finally {
       setSubmitting(false);
     }
@@ -1613,57 +1939,57 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
   return (
     <form
       onSubmit={handleSubmit}
-      className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+      className="rounded-xl border border-gs-border bg-gs-bg p-4 space-y-3"
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-center gap-2 flex-wrap">
-          <Tag className="w-4 h-4 text-[#05224C] shrink-0" />
-          <span className="text-sm font-bold text-slate-900">{suggestion.term}</span>
-          <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-600">
+          <Tag className="w-4 h-4 text-gs-green shrink-0" />
+          <span className="text-sm font-bold text-gs-text">{suggestion.term}</span>
+          <span className="rounded-full border border-gs-border bg-gs-surface px-2.5 py-0.5 text-[10px] font-semibold uppercase text-gs-muted">
             Suggested: {TRAIT_CATEGORY_LABELS[suggestion.category]}
           </span>
         </div>
-        <span className="text-[11px] text-slate-500">
+        <span className="text-[11px] text-gs-muted tabular-nums">
           Submitted {new Date(suggestion.createdAt).toLocaleDateString()}
         </span>
       </div>
 
       {/* Action mode switcher */}
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-2">
         <button
           type="button"
           onClick={() => setMode('approve_new')}
-          className={`min-h-9 px-3 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+          className={`min-h-11 px-4 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
             mode === 'approve_new'
-              ? 'bg-[#05224C] border-[#05224C] text-white'
-              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+              ? 'bg-gs-green-tint border-gs-green text-gs-green'
+              : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-field'
           }`}
         >
-          <Plus className="w-3.5 h-3.5" />
+          <Plus className="w-3.5 h-3.5 shrink-0" />
           <span>Add to catalog</span>
         </button>
         <button
           type="button"
           onClick={() => setMode('merge_existing')}
-          className={`min-h-9 px-3 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+          className={`min-h-11 px-4 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
             mode === 'merge_existing'
-              ? 'bg-[#05224C] border-[#05224C] text-white'
-              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+              ? 'bg-gs-green-tint border-gs-green text-gs-green'
+              : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-field'
           }`}
         >
-          <Link2 className="w-3.5 h-3.5" />
+          <Link2 className="w-3.5 h-3.5 shrink-0" />
           <span>Map as alias to existing</span>
         </button>
         <button
           type="button"
           onClick={() => setMode('reject')}
-          className={`min-h-9 px-3 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+          className={`min-h-11 px-4 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
             mode === 'reject'
-              ? 'bg-red-700 border-red-700 text-white'
-              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+              ? 'bg-gs-error-bg border-gs-error-fg text-gs-error-fg'
+              : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-field'
           }`}
         >
-          <XCircle className="w-3.5 h-3.5" />
+          <XCircle className="w-3.5 h-3.5 shrink-0" />
           <span>Do not add</span>
         </button>
       </div>
@@ -1671,7 +1997,7 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
       {mode === 'approve_new' && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+            <label className="block text-[11px] font-semibold text-gs-text mb-1">
               Canonical name
             </label>
             <input
@@ -1680,17 +2006,17 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
               maxLength={80}
               value={canonicalName}
               onChange={(e) => setCanonicalName(e.target.value)}
-              className="w-full min-h-10 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+              className="w-full min-h-11 px-3 py-2 text-xs bg-gs-surface border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
             />
           </div>
           <div>
-            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+            <label className="block text-[11px] font-semibold text-gs-text mb-1">
               Allowed category
             </label>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value as TraitCategory)}
-              className="w-full min-h-10 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+              className="w-full min-h-11 px-3 py-2 text-xs bg-gs-surface border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
             >
               {TRAIT_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
@@ -1700,7 +2026,7 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
             </select>
           </div>
           <div>
-            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+            <label className="block text-[11px] font-semibold text-gs-text mb-1">
               Extra aliases (comma-separated)
             </label>
             <input
@@ -1708,7 +2034,7 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
               value={aliasesInput}
               onChange={(e) => setAliasesInput(e.target.value)}
               placeholder="e.g. local name, alternate spelling"
-              className="w-full min-h-10 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+              className="w-full min-h-11 px-3 py-2 text-xs bg-gs-surface border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
             />
           </div>
         </div>
@@ -1716,13 +2042,13 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
 
       {mode === 'merge_existing' && (
         <div>
-          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+          <label className="block text-[11px] font-semibold text-gs-text mb-1">
             Add &ldquo;{suggestion.term}&rdquo; as an alias for:
           </label>
           <select
             value={targetTraitId}
             onChange={(e) => setTargetTraitId(e.target.value)}
-            className="w-full min-h-10 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+            className="w-full min-h-11 px-3 py-2 text-xs bg-gs-surface border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
           >
             {catalog.map((entry) => (
               <option key={entry.id} value={entry.id}>
@@ -1740,12 +2066,16 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
           value={adminNote}
           onChange={(e) => setAdminNote(e.target.value)}
           placeholder="Optional admin note..."
-          className="flex-1 min-h-10 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+          className="flex-1 min-h-11 px-3 py-2 text-xs bg-gs-surface border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
         />
         <button
           type="submit"
           disabled={submitting}
-          className="min-h-10 px-4 py-1.5 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold disabled:opacity-60 shrink-0"
+          className={`min-h-11 px-5 py-2 rounded-full text-xs font-semibold disabled:opacity-60 shrink-0 transition ${
+            mode === 'reject'
+              ? 'bg-gs-error-fg text-gs-surface hover:opacity-95'
+              : 'bg-gs-green text-gs-surface hover:opacity-95'
+          }`}
         >
           {submitting
             ? 'Saving...'
@@ -1758,9 +2088,13 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
       </div>
 
       {errMsg && (
-        <p role="alert" className="text-xs font-medium text-red-700">
-          {errMsg}
-        </p>
+        <div
+          role="alert"
+          className="rounded-xl border border-gs-border bg-gs-error-bg px-3.5 py-2.5 text-xs font-medium text-gs-error-fg flex items-center gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 text-gs-error-fg shrink-0" />
+          <span>{errMsg}</span>
+        </div>
       )}
     </form>
   );

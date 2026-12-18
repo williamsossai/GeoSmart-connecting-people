@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { AlertCircle } from 'lucide-react';
 
 interface CountryOption {
   id: number;
@@ -35,7 +36,7 @@ interface ProfileLocationSelectorProps {
   onSelectionChange?: (selection: ProfileLocationSelection | null) => void;
 }
 
-const selectClassName = 'w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-[#05224C] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500';
+const selectClassName = 'w-full min-h-11 px-3 py-2 text-sm border border-gs-border rounded-xl bg-gs-field text-gs-text focus:ring-2 focus:ring-gs-green focus:outline-none disabled:opacity-60';
 
 export const ProfileLocationSelector: React.FC<ProfileLocationSelectorProps> = ({ label, value, onChange, onSelectionChange }) => {
   const [countries, setCountries] = useState<CountryOption[]>([]);
@@ -57,7 +58,10 @@ export const ProfileLocationSelector: React.FC<ProfileLocationSelectorProps> = (
         return response.json() as Promise<CountryOption[]>;
       })
       .then((data) => { if (!cancelled) setCountries(data); })
-      .catch((loadError) => { if (!cancelled) setError(loadError.message || 'Could not load the country list.'); })
+      .catch((loadError) => {
+        console.error('Could not load country list:', loadError);
+        if (!cancelled) setError("We couldn't load the country list. Check your connection and try again.");
+      })
       .finally(() => { if (!cancelled) setCountriesLoading(false); });
     return () => { cancelled = true; };
   }, []);
@@ -79,7 +83,10 @@ export const ProfileLocationSelector: React.FC<ProfileLocationSelectorProps> = (
         return response.json() as Promise<RegionOption[]>;
       })
       .then((data) => { if (!cancelled) setRegions(data); })
-      .catch((loadError) => { if (!cancelled) setError(loadError.message || 'Could not load regions for this country.'); })
+      .catch((loadError) => {
+        console.error('Could not load regions:', loadError);
+        if (!cancelled) setError("We couldn't load regions for this country. Check your connection and try again.");
+      })
       .finally(() => { if (!cancelled) setRegionsLoading(false); });
     return () => { cancelled = true; };
   }, [countryCode]);
@@ -100,7 +107,10 @@ export const ProfileLocationSelector: React.FC<ProfileLocationSelectorProps> = (
         return response.json() as Promise<PlaceOption[]>;
       })
       .then((data) => { if (!cancelled) setPlaces(data); })
-      .catch((loadError) => { if (!cancelled) setError(loadError.message || 'Could not load places for this area.'); })
+      .catch((loadError) => {
+        console.error('Could not load places:', loadError);
+        if (!cancelled) setError("We couldn't load places for this area. Check your connection and try again.");
+      })
       .finally(() => { if (!cancelled) setPlacesLoading(false); });
     return () => { cancelled = true; };
   }, [countryCode, regionId, regions, regionsLoading]);
@@ -134,9 +144,9 @@ export const ProfileLocationSelector: React.FC<ProfileLocationSelectorProps> = (
 
   return (
     <div className="space-y-2">
-      <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wide">{label}</label>
+      <label className="block text-xs font-semibold text-gs-text uppercase tracking-wide">{label}</label>
       {hasCurrentValue && (
-        <p className="text-xs text-slate-500">Current: <span className="font-medium text-slate-700">{value}</span>. Select a new location below to replace it.</p>
+        <p className="text-xs text-gs-muted">Current: <span className="font-medium text-gs-text">{value}</span>. Select a new location below to replace it.</p>
       )}
       <select
         aria-label={`${label} country`}
@@ -238,7 +248,15 @@ export const ProfileLocationSelector: React.FC<ProfileLocationSelectorProps> = (
           />
         </div>
       )}
-      {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
+      {error && (
+        <p
+          role="alert"
+          className="rounded-xl border border-gs-border bg-gs-error-bg px-3 py-2 text-xs text-gs-error-fg flex items-start gap-2"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{error}</span>
+        </p>
+      )}
     </div>
   );
 };

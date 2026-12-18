@@ -64,13 +64,13 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
   return (
     <div className={compact ? 'space-y-3' : 'space-y-4'}>
       {/* Prompt of the Week */}
-      <div className="rounded-2xl border border-amber-200/80 bg-amber-50/45 p-4 sm:p-5 space-y-3">
+      <div className="rounded-2xl border border-gs-border bg-gs-warning-bg/60 p-4 sm:p-5 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-950 min-w-0">
-            <Sparkles className="h-4 w-4 text-amber-700 shrink-0" />
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-gs-warning-fg min-w-0">
+            <Sparkles className="h-4 w-4 text-gs-ochre shrink-0" aria-hidden="true" />
             <span>Prompt of the week</span>
             {promptOfTheWeek && (
-              <span className="hidden sm:inline font-normal text-slate-600 truncate">
+              <span className="hidden sm:inline font-normal text-gs-muted truncate">
                 · {FAMILY_PROMPT_CATEGORY_LABELS[promptOfTheWeek.category]}
               </span>
             )}
@@ -80,27 +80,27 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
               type="button"
               disabled={busyPromptId === promptOfTheWeek.id}
               onClick={() => void onSkipPrompt(promptOfTheWeek.id)}
-              className="min-h-9 px-2 text-xs font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 transition whitespace-nowrap disabled:opacity-50 shrink-0"
+              className="min-h-11 px-2.5 text-xs font-semibold text-gs-muted hover:text-gs-text inline-flex items-center gap-1 transition whitespace-nowrap disabled:opacity-50 shrink-0"
             >
-              <SkipForward className="h-3.5 w-3.5 shrink-0" />
+              <SkipForward className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{busyPromptId === promptOfTheWeek.id ? 'Skipping…' : 'Skip'}</span>
             </button>
           ) : (
-            <span className="text-[11px] text-slate-600">Private by default</span>
+            <span className="text-[11px] text-gs-muted">Private by default</span>
           )}
         </div>
 
         {promptOfTheWeek ? (
           <>
             <div className="space-y-1">
-              <h5 className="text-base sm:text-lg font-bold text-[#05224C] leading-snug">
+              <h5 className="text-base sm:text-lg font-bold text-gs-text leading-snug">
                 {promptOfTheWeek.question}
               </h5>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              <p className="text-xs sm:text-sm text-gs-muted leading-relaxed">
                 {promptOfTheWeek.helper}
               </p>
               {answeredPromptIds.has(promptOfTheWeek.id) && (
-                <p className="text-xs font-medium text-emerald-800 pt-0.5">
+                <p className="text-xs font-medium text-gs-success-fg pt-0.5">
                   You already saved an answer to this prompt — add another anytime or skip to see a new one.
                 </p>
               )}
@@ -110,46 +110,46 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectPrompt(promptOfTheWeek, 'story', false)}
-                className="min-h-11 px-3.5 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                className="min-h-11 px-4 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
               >
-                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Write answer</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onSelectPrompt(promptOfTheWeek, 'voice_note', false)}
-                className="min-h-11 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                className="min-h-11 px-3.5 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text inline-flex items-center gap-1.5 transition whitespace-nowrap"
               >
-                <Mic className="h-3.5 w-3.5 shrink-0" />
+                <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Voice note</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onSelectPrompt(promptOfTheWeek, 'photo', false)}
-                className="hidden sm:inline-flex min-h-10 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] items-center gap-1.5 transition whitespace-nowrap"
+                className="hidden sm:inline-flex min-h-11 px-3.5 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text items-center gap-1.5 transition whitespace-nowrap"
               >
-                <Camera className="h-3.5 w-3.5 shrink-0" />
+                <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Photo</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onSelectPrompt(promptOfTheWeek, 'voice_note', true)}
-                className="min-h-11 px-2 text-xs font-semibold text-amber-950 hover:underline inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                className="min-h-11 px-2.5 text-xs font-semibold text-gs-warning-fg hover:underline inline-flex items-center gap-1.5 transition whitespace-nowrap"
               >
-                <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                <UserCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>For an elder</span>
               </button>
             </div>
           </>
         ) : (
           <div className="space-y-2">
-            <p className="text-sm font-semibold text-slate-900">
+            <p className="text-sm font-semibold text-gs-text">
               You have skipped all weekly prompts for now.
             </p>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-gs-muted">
               You can bring any skipped prompt back whenever you feel like answering one.
             </p>
             <button
@@ -158,29 +158,29 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
                 setLibraryOpen(true);
                 setCategoryFilter('skipped');
               }}
-              className="min-h-11 px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center gap-1.5 transition"
+              className="min-h-11 px-4 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text inline-flex items-center gap-1.5 transition"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               <span>View skipped prompts ({skippedPromptIds.length})</span>
             </button>
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-amber-200/70">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-gs-border">
           <button
             type="button"
             aria-expanded={libraryOpen}
             onClick={() => setLibraryOpen((prev) => !prev)}
-            className="min-h-10 text-xs font-semibold text-[#05224C] hover:underline inline-flex items-center gap-1.5"
+            className="min-h-11 text-xs font-semibold text-gs-green hover:underline inline-flex items-center gap-1.5"
           >
             {libraryOpen ? (
               <>
-                <ChevronUp className="h-4 w-4" />
+                <ChevronUp className="h-4 w-4" aria-hidden="true" />
                 <span>Hide gentle prompt library</span>
               </>
             ) : (
               <>
-                <ChevronDown className="h-4 w-4" />
+                <ChevronDown className="h-4 w-4" aria-hidden="true" />
                 <span>
                   Browse all gentle prompts ({Math.max(0, FAMILY_PROMPTS_LIBRARY.length - skippedPromptIds.length)})
                 </span>
@@ -195,7 +195,7 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
                 setLibraryOpen(true);
                 setCategoryFilter('skipped');
               }}
-              className="min-h-10 text-xs font-medium text-slate-600 hover:text-slate-900 underline"
+              className="min-h-11 text-xs font-medium text-gs-muted hover:text-gs-text underline"
             >
               Skipped ({skippedPromptIds.length})
             </button>
@@ -205,10 +205,10 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
 
       {/* Expandable Library */}
       {libraryOpen && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3.5">
+        <div className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-3.5">
           <div className="space-y-1">
-            <h5 className="text-sm font-bold text-[#05224C]">Gentle Family Prompts</h5>
-            <p className="text-xs text-slate-600">
+            <h5 className="text-sm font-bold text-gs-text">Gentle Family Prompts</h5>
+            <p className="text-xs text-gs-muted">
               Pick any question you want to answer in text, a photo, or a voice note, or sit with an elder and record their words with their permission.
             </p>
           </div>
@@ -219,10 +219,10 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
               type="button"
               aria-pressed={categoryFilter === 'all'}
               onClick={() => setCategoryFilter('all')}
-              className={`min-h-10 px-3 rounded-lg border text-xs font-semibold transition ${
+              className={`min-h-11 px-3 rounded-xl border text-xs font-semibold transition ${
                 categoryFilter === 'all'
-                  ? 'border-[#05224C] bg-[#05224C] text-white'
-                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  ? 'border-gs-green bg-gs-green text-gs-surface'
+                  : 'border-gs-border bg-gs-bg text-gs-text hover:bg-gs-field'
               }`}
             >
               All ({Math.max(0, FAMILY_PROMPTS_LIBRARY.length - skippedPromptIds.length)})
@@ -233,10 +233,10 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
                 type="button"
                 aria-pressed={categoryFilter === cat}
                 onClick={() => setCategoryFilter(cat)}
-                className={`min-h-10 px-3 rounded-lg border text-xs font-semibold transition ${
+                className={`min-h-11 px-3 rounded-xl border text-xs font-semibold transition ${
                   categoryFilter === cat
-                    ? 'border-[#05224C] bg-[#05224C] text-white'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    ? 'border-gs-green bg-gs-green text-gs-surface'
+                    : 'border-gs-border bg-gs-bg text-gs-text hover:bg-gs-field'
                 }`}
               >
                 {FAMILY_PROMPT_CATEGORY_LABELS[cat]}
@@ -247,10 +247,10 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
                 type="button"
                 aria-pressed={categoryFilter === 'skipped'}
                 onClick={() => setCategoryFilter('skipped')}
-                className={`min-h-10 px-3 rounded-lg border text-xs font-semibold transition ${
+                className={`min-h-11 px-3 rounded-xl border text-xs font-semibold transition ${
                   categoryFilter === 'skipped'
-                    ? 'border-[#05224C] bg-[#05224C] text-white'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    ? 'border-gs-green bg-gs-green text-gs-surface'
+                    : 'border-gs-border bg-gs-bg text-gs-text hover:bg-gs-field'
                 }`}
               >
                 Skipped ({skippedPromptIds.length})
@@ -259,13 +259,13 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
           </div>
 
           {filteredPrompts.length === 0 ? (
-            <p className="py-3 text-xs text-slate-500">
+            <p className="py-3 text-xs text-gs-muted">
               {categoryFilter === 'skipped'
                 ? 'No skipped prompts right now.'
                 : 'No unskipped prompts in this topic. Check Skipped to bring one back.'}
             </p>
           ) : (
-            <ul className="divide-y divide-slate-200 border border-slate-200 rounded-xl">
+            <ul className="divide-y divide-gs-border border border-gs-border rounded-xl">
               {filteredPrompts.map((prompt) => {
                 const isSkipped = skippedSet.has(prompt.id);
                 const isAnswered = answeredPromptIds.has(prompt.id);
@@ -273,11 +273,11 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
                 return (
                   <li key={prompt.id} className="p-3.5 space-y-2.5">
                     <div className="space-y-0.5">
-                      <p className="text-sm font-semibold text-slate-900 leading-snug">
+                      <p className="text-sm font-semibold text-gs-text leading-snug">
                         {prompt.question}
                       </p>
-                      <p className="text-xs text-slate-600">{prompt.helper}</p>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-xs text-gs-muted">{prompt.helper}</p>
+                      <p className="text-[11px] text-gs-muted">
                         {FAMILY_PROMPT_CATEGORY_LABELS[prompt.category]}
                         {isAnswered ? ' · Answered' : ''}
                         {isSkipped ? ' · Skipped' : ''}
@@ -289,42 +289,42 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
                           <button
                             type="button"
                             onClick={() => onSelectPrompt(prompt, 'story', false)}
-                            className="min-h-10 px-3 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                            className="min-h-11 px-3.5 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
                           >
-                            <BookOpen className="h-3.5 w-3.5" />
+                            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Text</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => onSelectPrompt(prompt, 'voice_note', false)}
-                            className="min-h-10 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                            className="min-h-11 px-3.5 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text inline-flex items-center gap-1.5 transition whitespace-nowrap"
                           >
-                            <Mic className="h-3.5 w-3.5" />
+                            <Mic className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Voice</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => onSelectPrompt(prompt, 'photo', false)}
-                            className="min-h-10 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                            className="min-h-11 px-3.5 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text inline-flex items-center gap-1.5 transition whitespace-nowrap"
                           >
-                            <Camera className="h-3.5 w-3.5" />
+                            <Camera className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Photo</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => onSelectPrompt(prompt, 'voice_note', true)}
-                            className="min-h-10 px-3 rounded-lg border border-amber-300 bg-amber-50/40 hover:bg-amber-50 text-xs font-semibold text-amber-950 inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                            className="min-h-11 px-3.5 rounded-full border border-gs-border bg-gs-warning-bg hover:opacity-95 text-xs font-semibold text-gs-warning-fg inline-flex items-center gap-1.5 transition whitespace-nowrap"
                           >
-                            <UserCheck className="h-3.5 w-3.5" />
+                            <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>For an elder</span>
                           </button>
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => void onSkipPrompt(prompt.id)}
-                            className="min-h-10 px-2.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 inline-flex items-center gap-1 transition whitespace-nowrap disabled:opacity-50"
+                            className="min-h-11 px-3 rounded-full text-xs font-medium text-gs-muted hover:bg-gs-field hover:text-gs-text inline-flex items-center gap-1 transition whitespace-nowrap disabled:opacity-50"
                           >
-                            <SkipForward className="h-3.5 w-3.5" />
+                            <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>{isBusy ? 'Skipping…' : 'Skip'}</span>
                           </button>
                         </>
@@ -333,9 +333,9 @@ export const FamilyPromptsPanel: React.FC<FamilyPromptsPanelProps> = ({
                           type="button"
                           disabled={isBusy}
                           onClick={() => void onUnskipPrompt(prompt.id)}
-                          className="min-h-10 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50"
+                          className="min-h-11 px-3.5 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text inline-flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50"
                         >
-                          <RotateCcw className="h-3.5 w-3.5" />
+                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>{isBusy ? 'Restoring…' : 'Restore prompt'}</span>
                         </button>
                       )}

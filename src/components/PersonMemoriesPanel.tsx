@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BookOpen,
   Camera,
+  CheckCircle2,
   Image as ImageIcon,
   Lock,
   Mic,
@@ -93,6 +94,10 @@ interface PersonMemoriesPanelProps {
   showPrompts?: boolean;
   /** Optional right-side header action when rendered as a standalone Family tab */
   headerAction?: React.ReactNode;
+  /** Optional: open directly into the story/memory composer */
+  initialOpenComposer?: boolean;
+  /** Optional: pre-select the composer kind when opening directly */
+  initialComposerKind?: ComposerKind;
 }
 
 export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
@@ -105,6 +110,8 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   variant = 'page',
   showPrompts = false,
   headerAction,
+  initialOpenComposer = false,
+  initialComposerKind = 'voice_note',
 }) => {
   const { currentUser, idToken } = useAuth();
   const { t } = useTranslation();
@@ -137,8 +144,8 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
 
   // Composer state
-  const [composerOpen, setComposerOpen] = useState(false);
-  const [composerKind, setComposerKind] = useState<ComposerKind>('voice_note');
+  const [composerOpen, setComposerOpen] = useState(initialOpenComposer);
+  const [composerKind, setComposerKind] = useState<ComposerKind>(initialComposerKind);
   const [selectedPersonId, setSelectedPersonId] = useState<number>(
     isPersonLocked ? lockedPersonNumericId! : 0,
   );
@@ -264,7 +271,8 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       }
       onStoriesChanged?.(remoteStories);
     } catch (loadErr: any) {
-      setError(loadErr?.message || 'Could not load saved memories.');
+      console.error('Could not load saved memories:', loadErr);
+      setError("We couldn't load saved memories right now. Check your connection and try again.");
       if (currentUser?.uid) {
         const queued = await listPendingStoryUploads(currentUser.uid);
         setPendingItems(queued);
@@ -843,7 +851,8 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
         setError('error' in result ? result.error : 'Retry failed.');
       }
     } catch (retryErr: any) {
-      setError(retryErr?.message || 'Retry failed. Check your connection and try again.');
+      console.error('Retry memory upload failed:', retryErr);
+      setError("We couldn't upload that item yet. Check your connection and try again.");
     } finally {
       setRetryingQueueId(null);
     }
@@ -975,7 +984,8 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           : 'Shared with your direct family connections.',
       );
     } catch (shareErr: any) {
-      setError(shareErr?.message || 'Could not update visibility.');
+      console.error('Could not update story sharing:', shareErr);
+      setError("We couldn't update who can see this item. Check your connection and try again.");
     } finally {
       setSharingId(null);
       setPendingShareStory(null);
@@ -1016,7 +1026,8 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       onStoriesChanged?.(next);
       setNotice('Item deleted.');
     } catch (deleteErr: any) {
-      setError(deleteErr?.message || 'Could not delete this item.');
+      console.error('Could not delete story:', deleteErr);
+      setError("We couldn't delete this item right now. Check your connection and try again.");
     } finally {
       setDeletingId(null);
       setPendingDeleteStory(null);
@@ -1039,7 +1050,8 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           : 'Elder permission revoked.',
       );
     } catch (revokeErr: any) {
-      setError(revokeErr?.message || 'Could not revoke permission.');
+      console.error('Could not revoke elder permission:', revokeErr);
+      setError("We couldn't revoke that permission right now. Check your connection and try again.");
     } finally {
       setRevokingConsentId(null);
       setPendingRevokeConsentStory(null);
@@ -1054,7 +1066,8 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       await skipFamilyPromptFs(currentUser.uid, promptId);
       setSkippedPromptIds((prev) => (prev.includes(promptId) ? prev : [...prev, promptId]));
     } catch (skipErr: any) {
-      setError(skipErr?.message || 'Could not skip prompt.');
+      console.error('Could not skip prompt:', skipErr);
+      setError("We couldn't skip that prompt right now. Try again in a moment.");
     } finally {
       setBusyPromptId(null);
     }
@@ -1068,7 +1081,8 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       await unskipFamilyPromptFs(currentUser.uid, promptId);
       setSkippedPromptIds((prev) => prev.filter((id) => id !== promptId));
     } catch (unskipErr: any) {
-      setError(unskipErr?.message || 'Could not restore prompt.');
+      console.error('Could not restore prompt:', unskipErr);
+      setError("We couldn't restore that prompt right now. Try again in a moment.");
     } finally {
       setBusyPromptId(null);
     }
@@ -1216,8 +1230,8 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           <h4
             className={
               variant === 'modal'
-                ? 'text-sm font-semibold text-slate-900'
-                : 'text-xl sm:text-2xl font-bold text-[#05224C]'
+                ? 'text-sm font-semibold text-gs-text'
+                : 'text-xl sm:text-2xl font-bold text-gs-text'
             }
           >
             {isPersonLocked
@@ -1227,7 +1241,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
               : t('stories.hubTitle')}
           </h4>
           {variant === 'page' && (
-            <p className="mt-0.5 text-xs text-slate-600">
+            <p className="mt-0.5 text-xs text-gs-muted">
               {t('stories.subtitle')}
             </p>
           )}
@@ -1239,9 +1253,9 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       {isOffline && (
         <div
           role="status"
-          className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950"
+          className="flex items-start gap-2 rounded-xl border border-gs-warning-fg/25 bg-gs-warning-bg px-3.5 py-2.5 text-xs text-gs-warning-fg"
         >
-          <AlertCircle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
+          <AlertCircle className="h-4 w-4 shrink-0 text-gs-warning-fg mt-0.5" />
           <span>
             {t('stories.offlineNotice')}
           </span>
@@ -1281,10 +1295,10 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           onClick={() => void handleOneTapRecordToggle()}
           className={`${
             variant === 'modal' ? 'min-h-11 px-2' : 'min-h-11 sm:min-h-12 px-2 sm:px-3.5'
-          } rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+          } rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
             isRecording
-              ? 'bg-red-600 hover:bg-red-700 text-white shadow-xs'
-              : 'bg-[#05224C] hover:bg-[#07306b] text-white shadow-xs'
+              ? 'bg-gs-error-fg hover:opacity-90 text-gs-surface shadow-xs'
+              : 'bg-gs-green hover:opacity-95 text-gs-surface shadow-xs'
           }`}
         >
           {isRecording ? (
@@ -1312,9 +1326,9 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           }}
           className={`${
             variant === 'modal' ? 'min-h-11 px-2' : 'min-h-11 sm:min-h-12 px-2 sm:px-3.5'
-          } rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap disabled:opacity-50`}
+          } rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-xs font-semibold text-gs-text inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap disabled:opacity-50`}
         >
-          <Camera className="h-3.5 w-3.5 shrink-0" />
+          <Camera className="h-3.5 w-3.5 shrink-0 text-gs-green" />
           <span className="sm:hidden">{t('stories.addPhotoShort')}</span>
           <span className="hidden sm:inline">
             {variant === 'modal' ? t('stories.addPhotoShort') : t('stories.addPhoto')}
@@ -1327,9 +1341,9 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           onClick={() => openQuickAction('story')}
           className={`${
             variant === 'modal' ? 'min-h-11 px-2' : 'min-h-11 sm:min-h-12 px-2 sm:px-3.5'
-          } rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C] inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap disabled:opacity-50`}
+          } rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-xs font-semibold text-gs-text inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap disabled:opacity-50`}
         >
-          <Plus className="h-3.5 w-3.5 shrink-0" />
+          <Plus className="h-3.5 w-3.5 shrink-0 text-gs-green" />
           <span className="sm:hidden">{t('stories.writeStoryShort')}</span>
           <span className="hidden sm:inline">
             {variant === 'modal' ? t('stories.writeStoryShort') : t('stories.writeStory')}
@@ -1341,20 +1355,25 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       {!composerOpen && (error || notice || recorderError) && (
         <div
           role={error || recorderError ? 'alert' : 'status'}
-          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+          className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
             error || recorderError
-              ? 'border-red-200 bg-red-50 text-red-800'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              ? 'border-gs-error-fg/25 bg-gs-error-bg text-gs-error-fg'
+              : 'border-gs-success-fg/25 bg-gs-success-bg text-gs-success-fg'
           }`}
         >
-          {error || recorderError || notice}
+          {error || recorderError ? (
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+          )}
+          <span>{error || recorderError || notice}</span>
         </div>
       )}
 
       {/* Focused Composer Popup */}
       {composerOpen && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-gs-text/60 p-4 backdrop-blur-xs"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !isRecording && !saving) {
               setComposerOpen(false);
@@ -1368,12 +1387,12 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
             aria-modal="true"
             aria-labelledby="memory-composer-title"
             onSubmit={handleSaveItem}
-            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl flex flex-col max-h-[90vh]"
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-gs-border bg-gs-surface shadow-2xl flex flex-col max-h-[90vh]"
           >
             {/* Popup Header */}
-            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between gap-3">
+            <div className="bg-gs-green px-5 py-4 text-gs-surface flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15 text-sky-100">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gs-surface/15 text-gs-on-green-body">
                   {composerKind === 'voice_note' ? (
                     <Mic className="h-4 w-4" />
                   ) : composerKind === 'photo' ? (
@@ -1402,7 +1421,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                             ? 'Write a story'
                             : `Story about ${activeShortPersonName}`}
                   </h4>
-                  <p className="text-xs text-sky-200/90 truncate">
+                  <p className="text-xs text-gs-on-green-label truncate">
                     Private by default · Saved safely even on slow connections
                   </p>
                 </div>
@@ -1416,16 +1435,16 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                   setError(null);
                 }}
                 aria-label="Close memory composer"
-                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition disabled:opacity-40"
+                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-gs-on-green-label hover:bg-gs-surface/10 hover:text-gs-surface transition disabled:opacity-40"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             {/* Popup Scrollable Body */}
-            <div className="p-5 overflow-y-auto space-y-4 flex-1 text-sm text-slate-700">
+            <div className="p-5 overflow-y-auto space-y-4 flex-1 text-sm text-gs-text">
               {/* Mode selector */}
-              <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+              <div className="grid grid-cols-4 gap-1 rounded-xl border border-gs-border bg-gs-field p-1">
                 {(
                   [
                     { id: 'voice_note', label: 'Voice' },
@@ -1440,10 +1459,10 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                     disabled={isRecording}
                     aria-pressed={composerKind === tab.id}
                     onClick={() => openQuickAction(tab.id)}
-                    className={`min-h-10 rounded-lg px-2 text-xs font-semibold transition whitespace-nowrap ${
+                    className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition whitespace-nowrap ${
                       composerKind === tab.id
-                        ? 'bg-[#05224C] text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-white'
+                        ? 'bg-gs-surface text-gs-green shadow-xs'
+                        : 'text-gs-muted hover:text-gs-text'
                     }`}
                   >
                     {tab.label}
@@ -1452,12 +1471,12 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
               </div>
 
               {draftRestored && (
-                <div role="status" className="flex items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                <div role="status" className="flex items-center justify-between gap-2 rounded-xl border border-gs-border bg-gs-green-tint px-3 py-2 text-xs text-gs-text">
                   <span>{t('connectivity.draftRestored')}</span>
                   <button
                     type="button"
                     onClick={() => resetComposer(true)}
-                    className="shrink-0 font-semibold text-[#05224C] underline"
+                    className="min-h-11 px-2 shrink-0 font-semibold text-gs-green underline"
                   >
                     Clear
                   </button>
@@ -1467,24 +1486,25 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
               {(error || recorderError) && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800"
+                  className="flex items-start gap-2 rounded-xl border border-gs-error-fg/25 bg-gs-error-bg px-3.5 py-2.5 text-xs text-gs-error-fg"
                 >
-                  {error || recorderError}
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{error || recorderError}</span>
                 </div>
               )}
 
               {selectedPrompt && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-3.5 py-2.5 flex items-start justify-between gap-2">
+                <div className="rounded-xl border border-gs-warning-fg/25 bg-gs-warning-bg/70 px-3.5 py-2.5 flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-[11px] font-semibold text-amber-900">Answering family prompt</p>
-                    <p className="text-xs font-semibold text-[#05224C] mt-0.5 leading-snug">
+                    <p className="text-[11px] font-semibold text-gs-warning-fg">Answering family prompt</p>
+                    <p className="text-xs font-semibold text-gs-text mt-0.5 leading-snug">
                       {selectedPrompt.question}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setSelectedPrompt(null)}
-                    className="min-h-9 px-2 text-xs font-semibold text-slate-600 hover:text-slate-900 shrink-0 underline"
+                    className="min-h-11 px-2 text-xs font-semibold text-gs-muted hover:text-gs-text shrink-0 underline"
                   >
                     Clear
                   </button>
@@ -1492,8 +1512,8 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
               )}
 
               {/* Narrator mode selector: own answer vs elder dictating */}
-              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                <p className="text-xs font-semibold text-slate-800">Whose answer is this?</p>
+              <div className="space-y-2 rounded-xl border border-gs-border bg-gs-bg p-3">
+                <p className="text-xs font-semibold text-gs-text">Whose answer is this?</p>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
@@ -1502,10 +1522,10 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                       setNarratorMode('self');
                       setConsentConfirmed(false);
                     }}
-                    className={`min-h-11 rounded-lg border px-2.5 text-xs font-semibold transition ${
+                    className={`min-h-11 rounded-full border px-2.5 text-xs font-semibold transition ${
                       narratorMode === 'self'
-                        ? 'border-[#05224C] bg-[#05224C] text-white'
-                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        ? 'border-gs-green bg-gs-green-tint text-gs-green'
+                        : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
                     }`}
                   >
                     My own answer
@@ -1521,10 +1541,10 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                         setElderManualName(lockedPersonName || '');
                       }
                     }}
-                    className={`min-h-11 rounded-lg border px-2.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
+                    className={`min-h-11 rounded-full border px-2.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
                       narratorMode === 'elder_dictation'
-                        ? 'border-[#05224C] bg-[#05224C] text-white'
-                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                        ? 'border-gs-green bg-gs-green-tint text-gs-green'
+                        : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
                     }`}
                   >
                     <UserCheck className="h-3.5 w-3.5 shrink-0" />
@@ -1533,14 +1553,14 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 </div>
 
                 {narratorMode === 'elder_dictation' && (
-                  <div className="space-y-2.5 pt-1 border-t border-slate-200">
+                  <div className="space-y-2.5 pt-2 border-t border-gs-border">
                     {elderMemberOptions.length > 0 && (
-                      <label className="block text-xs font-semibold text-slate-700">
+                      <label className="block text-xs font-semibold text-gs-text">
                         Which elder is dictating?
                         <select
                           value={elderPersonNumericId}
                           onChange={(e) => setElderPersonNumericId(Number(e.target.value))}
-                          className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                          className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-surface px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                         >
                           <option value={0}>Enter elder's name manually…</option>
                           {elderMemberOptions.map((m) => (
@@ -1553,7 +1573,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                     )}
 
                     {elderPersonNumericId === 0 && (
-                      <label className="block text-xs font-semibold text-slate-700">
+                      <label className="block text-xs font-semibold text-gs-text">
                         Elder's name *
                         <input
                           type="text"
@@ -1562,17 +1582,17 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                           maxLength={120}
                           required={narratorMode === 'elder_dictation' && elderPersonNumericId === 0}
                           placeholder="e.g. Grandma Grace or Uncle Tunde"
-                          className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                          className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-surface px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                         />
                       </label>
                     )}
 
-                    <label className="block text-xs font-semibold text-slate-700">
+                    <label className="block text-xs font-semibold text-gs-text">
                       How the elder gave permission
                       <select
                         value={elderConsentMethod}
                         onChange={(e) => setElderConsentMethod(e.target.value as ElderConsentMethod)}
-                        className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                        className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-surface px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       >
                         <option value="verbal_in_person">Verbal permission (in person)</option>
                         <option value="verbal_phone_video">Verbal permission (phone or video call)</option>
@@ -1580,7 +1600,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                       </select>
                     </label>
 
-                    <label className="block text-xs font-semibold text-slate-700">
+                    <label className="block text-xs font-semibold text-gs-text">
                       Permission note (optional)
                       <input
                         type="text"
@@ -1588,7 +1608,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                         onChange={(e) => setElderConsentNote(e.target.value)}
                         maxLength={300}
                         placeholder="e.g. Sitting together in the compound on Sunday afternoon"
-                        className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                        className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-surface px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       />
                     </label>
                   </div>
@@ -1597,12 +1617,12 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
 
               {/* Person picker when not locked */}
               {!isPersonLocked && (
-                <label className="block text-xs font-semibold text-slate-700">
+                <label className="block text-xs font-semibold text-gs-text">
                   Save to profile / person
                   <select
                     value={selectedPersonId}
                     onChange={(e) => setSelectedPersonId(Number(e.target.value))}
-                    className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                    className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                   >
                     {personOptions.map((p) => (
                       <option key={p.personNumericId} value={p.personNumericId}>
@@ -1615,17 +1635,17 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
 
               {/* Voice note capture area */}
               {composerKind === 'voice_note' && (
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+                <div className="rounded-xl border border-gs-border bg-gs-bg p-3.5 space-y-2.5">
                   {isRecording ? (
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-red-600 animate-pulse" />
-                        <div className="text-xs text-slate-800 min-w-0">
-                          <span className="font-semibold text-red-700">{t('stories.recording')}</span>
-                          <span className="ml-2 font-mono font-semibold tabular-nums text-slate-900">
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-gs-error-fg animate-pulse" />
+                        <div className="text-xs text-gs-text min-w-0">
+                          <span className="font-semibold text-gs-error-fg">{t('stories.recording')}</span>
+                          <span className="ml-2 font-mono font-semibold tabular-nums text-gs-text">
                             {formatDurationSeconds(recordingSeconds)}
                           </span>
-                          <p className="mt-0.5 text-xs text-slate-500">
+                          <p className="mt-0.5 text-xs text-gs-muted">
                             {t('stories.recordingHint')}
                           </p>
                         </div>
@@ -1633,7 +1653,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleOneTapRecordToggle()}
-                        className="min-h-11 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 shadow-xs"
+                        className="min-h-11 px-4 rounded-full bg-gs-error-fg hover:opacity-90 text-gs-surface text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 shadow-xs"
                       >
                         <Square className="h-3.5 w-3.5 fill-current" />
                         <span>{t('stories.stop')}</span>
@@ -1641,14 +1661,14 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                     </div>
                   ) : previewObjectUrl && selectedBlob ? (
                     <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-700">
-                        <span className="font-semibold text-slate-900">
+                      <div className="flex items-center justify-between gap-2 text-xs text-gs-text">
+                        <span className="font-semibold text-gs-text">
                           Voice note ready · {formatCompactFileSize(selectedBlob.size)}
                         </span>
                         <button
                           type="button"
                           onClick={() => void handleOneTapRecordToggle()}
-                          className="min-h-10 px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-[#05224C] hover:bg-slate-100"
+                          className="min-h-11 px-3 rounded-full border border-gs-border bg-gs-surface text-xs font-semibold text-gs-green hover:bg-gs-field"
                         >
                           Record again
                         </button>
@@ -1660,18 +1680,18 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleOneTapRecordToggle()}
-                        className="min-h-12 w-full rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition shadow-xs"
+                        className="min-h-12 w-full rounded-full border border-gs-green bg-gs-green-tint hover:opacity-90 text-gs-green text-xs font-semibold inline-flex items-center justify-center gap-2 transition"
                       >
                         <Mic className="h-4 w-4" />
                         <span>Tap to start recording</span>
                       </button>
-                      <div className="text-center text-xs text-slate-500">or choose an audio file</div>
+                      <div className="text-center text-xs text-gs-muted">or choose an audio file</div>
                       <input
                         ref={audioVideoInputRef}
                         type="file"
                         accept="audio/mp4,audio/mpeg,audio/ogg,audio/webm,audio/x-m4a,audio/aac,audio/wav"
                         onChange={handleAudioOrVideoFileSelected}
-                        className="block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-2.5 file:py-1.5"
+                        className="block w-full rounded-lg border border-gs-border bg-gs-surface px-2.5 py-2 text-xs text-gs-text file:mr-3 file:rounded-full file:border-0 file:bg-gs-field file:px-3 file:py-1.5 file:text-gs-text"
                       />
                     </div>
                   )}
@@ -1680,9 +1700,9 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
 
               {/* Photo capture / picker area */}
               {composerKind === 'photo' && (
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+                <div className="rounded-xl border border-gs-border bg-gs-bg p-3.5 space-y-2.5">
                   {optimizingPhoto ? (
-                    <p className="py-4 text-center text-xs text-slate-600">
+                    <p className="py-4 text-center text-xs text-gs-muted">
                       Preparing photo for fast upload…
                     </p>
                   ) : previewObjectUrl && selectedBlob ? (
@@ -1690,16 +1710,16 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                       <img
                         src={previewObjectUrl}
                         alt="Selected memory preview"
-                        className="max-h-56 w-full rounded-lg object-contain bg-slate-100 border border-slate-200"
+                        className="max-h-56 w-full rounded-lg object-contain bg-gs-field border border-gs-border"
                       />
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-slate-500 truncate">
+                        <span className="text-xs text-gs-muted truncate">
                           {selectedFileName} · {formatCompactFileSize(selectedBlob.size)}
                         </span>
                         <button
                           type="button"
                           onClick={() => photoInputRef.current?.click()}
-                          className="min-h-10 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-[#05224C] whitespace-nowrap"
+                          className="min-h-11 px-3.5 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-green whitespace-nowrap"
                         >
                           Change photo
                         </button>
@@ -1709,7 +1729,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => photoInputRef.current?.click()}
-                      className="min-h-24 w-full rounded-xl border-2 border-dashed border-slate-300 bg-white hover:bg-slate-50 px-4 py-4 text-xs font-semibold text-[#05224C] inline-flex flex-col items-center justify-center gap-1.5 transition"
+                      className="min-h-24 w-full rounded-xl border-2 border-dashed border-gs-border bg-gs-surface hover:bg-gs-field px-4 py-4 text-xs font-semibold text-gs-green inline-flex flex-col items-center justify-center gap-1.5 transition"
                     >
                       <Camera className="h-5 w-5" />
                       <span>Tap to choose or take a photo</span>
@@ -1720,16 +1740,16 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
 
               {/* Video picker area */}
               {composerKind === 'video' && (
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+                <div className="rounded-xl border border-gs-border bg-gs-bg p-3.5 space-y-2">
                   <input
                     ref={audioVideoInputRef}
                     type="file"
                     accept="video/mp4,video/quicktime,video/webm"
                     onChange={handleAudioOrVideoFileSelected}
-                    className="block w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-2.5 file:py-1.5"
+                    className="block w-full rounded-lg border border-gs-border bg-gs-surface px-2.5 py-2 text-xs text-gs-text file:mr-3 file:rounded-full file:border-0 file:bg-gs-field file:px-3 file:py-1.5 file:text-gs-text"
                   />
                   {selectedBlob && (
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-gs-muted">
                       {selectedFileName} · {formatCompactFileSize(selectedBlob.size)}
                     </p>
                   )}
@@ -1738,7 +1758,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
 
               {/* Title & Story Text */}
               <div className="space-y-3">
-                <label className="block text-xs font-semibold text-slate-700">
+                <label className="block text-xs font-semibold text-gs-text">
                   Title
                   <input
                     type="text"
@@ -1753,11 +1773,11 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                           ? `Voice note for ${activeShortPersonName}`
                           : `A story about ${activeShortPersonName}`
                     }
-                    className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                    className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                   />
                 </label>
 
-                <label className="block text-xs font-semibold text-slate-700">
+                <label className="block text-xs font-semibold text-gs-text">
                   {composerKind === 'story' ? 'Story *' : 'Caption or note (optional)'}
                   <textarea
                     value={description}
@@ -1770,19 +1790,19 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                         ? `Write a memory, saying, or family story about ${activeShortPersonName}…`
                         : 'Add place, year, or context for your family…'
                     }
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                    className="mt-1 w-full rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-sm font-normal leading-relaxed text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                   />
                 </label>
               </div>
 
               {/* Language & Visibility */}
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-xs font-semibold text-slate-700">
+                <label className="block text-xs font-semibold text-gs-text">
                   Language (optional)
                   <select
                     value={languageChoice}
                     onChange={(e) => setLanguageChoice(e.target.value)}
-                    className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                    className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                   >
                     <option value="">Not specified</option>
                     {STORY_LANGUAGE_OPTIONS.map((lang) => (
@@ -1794,12 +1814,12 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                   </select>
                 </label>
 
-                <label className="block text-xs font-semibold text-slate-700">
+                <label className="block text-xs font-semibold text-gs-text">
                   Who can see this
                   <select
                     value={visibility}
                     onChange={(e) => setVisibility(e.target.value as 'private' | 'family')}
-                    className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                    className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                   >
                     <option value="private">Private — only me</option>
                     <option value="family">Direct family connections</option>
@@ -1808,7 +1828,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
               </div>
 
               {languageChoice === '__custom__' && (
-                <label className="block text-xs font-semibold text-slate-700">
+                <label className="block text-xs font-semibold text-gs-text">
                   Enter language name
                   <input
                     type="text"
@@ -1816,18 +1836,18 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                     onChange={(e) => setCustomLanguage(e.target.value)}
                     maxLength={60}
                     placeholder="e.g. Isoko, Kalabari, Nupe, Cree"
-                    className="mt-1 w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-normal focus:outline-none focus:ring-2 focus:ring-[#05224C]"
+                    className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                   />
                 </label>
               )}
 
-              <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs leading-relaxed text-slate-700">
+              <label className="flex items-start gap-2.5 rounded-xl border border-gs-border bg-gs-bg p-3 text-xs leading-relaxed text-gs-text">
                 <input
                   type="checkbox"
                   checked={consentConfirmed}
                   onChange={(e) => setConsentConfirmed(e.target.checked)}
                   required
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-[#05224C]"
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-gs-green"
                 />
                 <span>
                   {narratorMode === 'elder_dictation'
@@ -1838,7 +1858,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
             </div>
 
             {/* Popup Footer */}
-            <div className="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex items-center justify-end gap-2">
+            <div className="bg-gs-bg px-5 py-3.5 border-t border-gs-border flex items-center justify-end gap-2">
               <button
                 type="button"
                 disabled={isRecording || saving}
@@ -1846,14 +1866,14 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                   setComposerOpen(false);
                   setError(null);
                 }}
-                className="min-h-11 px-4 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 transition disabled:opacity-40"
+                className="min-h-11 px-4 rounded-full border border-gs-border bg-gs-surface text-xs font-medium text-gs-text hover:bg-gs-field transition disabled:opacity-40"
               >
                 {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 disabled={saving || isRecording || optimizingPhoto}
-                className="min-h-11 px-4 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center gap-2 transition disabled:opacity-50 whitespace-nowrap"
+                className="min-h-11 px-5 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold inline-flex items-center gap-2 transition disabled:opacity-50 whitespace-nowrap"
               >
                 <Upload className="h-4 w-4" />
                 <span>
@@ -1875,9 +1895,9 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
 
       {/* Pending / Retryable Uploads Queue */}
       {visiblePendingItems.length > 0 && (
-        <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+        <div className="space-y-2 rounded-xl border border-gs-warning-fg/25 bg-gs-warning-bg/70 p-3.5">
           <div className="flex items-center justify-between gap-2">
-            <h5 className="text-xs font-bold text-amber-950">
+            <h5 className="text-xs font-bold text-gs-warning-fg">
               {t('stories.pendingHeading', { count: visiblePendingItems.length })}
             </h5>
           </div>
@@ -1885,12 +1905,12 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
             {visiblePendingItems.map((item) => (
               <div
                 key={item.id}
-                className="rounded-xl border border-amber-200 bg-white p-3 space-y-2"
+                className="rounded-xl border border-gs-border bg-gs-surface p-3 space-y-2"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-slate-900 truncate">{item.title}</p>
-                    <p className="text-[11px] text-slate-600">
+                    <p className="text-xs font-bold text-gs-text truncate">{item.title}</p>
+                    <p className="text-[11px] text-gs-muted">
                       {renderKindLabel(item.itemKind)} · {item.personName}
                       {item.language ? ` · ${item.language}` : ''} ·{' '}
                       {formatCompactFileSize(item.fileSize)}
@@ -1901,7 +1921,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => handlePreviewPendingBlob(item)}
-                        className="min-h-11 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 whitespace-nowrap"
+                        className="min-h-11 px-3 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-xs font-semibold text-gs-text whitespace-nowrap"
                       >
                         {t('stories.preview')}
                       </button>
@@ -1910,7 +1930,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                       type="button"
                       disabled={retryingQueueId === item.id}
                       onClick={() => void handleRetryQueueItem(item)}
-                      className="min-h-11 px-3 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                      className="min-h-11 px-3.5 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                       <span>{retryingQueueId === item.id ? t('stories.retrying') : t('stories.retryUpload')}</span>
@@ -1919,26 +1939,26 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                       type="button"
                       aria-label={`Discard queued ${item.title}`}
                       onClick={() => void handleDiscardQueueItem(item)}
-                      className="min-h-11 min-w-11 rounded-lg border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-700 inline-flex items-center justify-center"
+                      className="min-h-11 min-w-11 rounded-full border border-gs-border text-gs-muted hover:bg-gs-error-bg hover:text-gs-error-fg inline-flex items-center justify-center"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
                 {item.lastError && (
-                  <p className="text-[11px] text-amber-900">{item.lastError}</p>
+                  <p className="text-[11px] text-gs-warning-fg">{item.lastError}</p>
                 )}
                 {pendingLocalPreviewId === item.id && pendingLocalPreviewUrl && (
                   item.mediaType === 'photo' ? (
                     <img
                       src={pendingLocalPreviewUrl}
                       alt={item.title}
-                      className="max-h-48 w-full rounded-lg object-contain bg-slate-100"
+                      className="max-h-48 w-full rounded-lg object-contain bg-gs-field"
                     />
                   ) : item.mediaType === 'audio' ? (
                     <audio className="w-full" controls src={pendingLocalPreviewUrl} />
                   ) : item.mediaType === 'video' ? (
-                    <video className="max-h-60 w-full rounded-lg bg-black" controls playsInline src={pendingLocalPreviewUrl} />
+                    <video className="max-h-60 w-full rounded-lg bg-gs-text" controls playsInline src={pendingLocalPreviewUrl} />
                   ) : null
                 )}
               </div>
@@ -1949,14 +1969,14 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
 
       {/* Filter Bar (Page Variant only) */}
       {!isPersonLocked && stories.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5">
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gs-border bg-gs-surface p-2.5">
           <select
             aria-label="Filter by person"
             value={filterPersonId === 'all' ? 'all' : String(filterPersonId)}
             onChange={(e) =>
               setFilterPersonId(e.target.value === 'all' ? 'all' : Number(e.target.value))
             }
-            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
+            className="min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-1.5 text-xs font-medium text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
           >
             <option value="all">All people</option>
             {personOptions.map((p) => (
@@ -1970,7 +1990,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
             aria-label="Filter by memory type"
             value={filterKind}
             onChange={(e) => setFilterKind(e.target.value as 'all' | StoryItemKind)}
-            className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800"
+            className="min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-1.5 text-xs font-medium text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
           >
             <option value="all">All types</option>
             <option value="voice_note">Voice notes</option>
@@ -1983,11 +2003,11 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
 
       {/* Saved Items List */}
       {loading ? (
-        <p className="py-3 text-xs text-slate-500">
+        <p className="py-3 text-xs text-gs-muted">
           {t('common.loading')}
         </p>
       ) : visibleStories.length === 0 ? (
-        <p className="py-2 text-xs leading-relaxed text-slate-500">
+        <p className="py-2 text-xs leading-relaxed text-gs-muted">
           {isPersonLocked
             ? t('stories.emptyLocked', { name: lockedPersonNumericId === 0 ? 'you' : activeShortPersonName })
             : t('stories.emptyPage')}
@@ -2007,25 +2027,25 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
             return (
               <article
                 key={story.id}
-                className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-xs space-y-2.5"
+                className="rounded-xl border border-gs-border bg-gs-surface p-3.5 sm:p-4 shadow-xs space-y-2.5"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-start gap-2.5">
-                    <div className="mt-0.5 rounded-lg bg-sky-50 p-2 text-[#05224C] shrink-0">
+                    <div className="mt-0.5 rounded-lg bg-gs-green-tint p-2 text-gs-green shrink-0">
                       {renderKindIcon(story.itemKind)}
                     </div>
                     <div className="min-w-0">
                       {story.promptQuestion && (
-                        <p className="text-[11px] font-medium text-sky-900 leading-snug mb-0.5">
+                        <p className="text-[11px] font-medium text-gs-green leading-snug mb-0.5">
                           Prompt: {story.promptQuestion}
                         </p>
                       )}
-                      <h5 className="text-sm font-bold text-slate-900 truncate">{story.title}</h5>
-                      <p className="mt-0.5 text-[11px] text-slate-600">
+                      <h5 className="text-sm font-bold text-gs-text truncate">{story.title}</h5>
+                      <p className="mt-0.5 text-[11px] text-gs-muted">
                         {metadataParts.join(' · ')}
                       </p>
                       {story.narratorMode === 'elder_dictation' && story.narratorName && (
-                        <p className="mt-0.5 text-[11px] text-amber-900">
+                        <p className="mt-0.5 text-[11px] text-gs-warning-fg">
                           Dictated by {story.narratorName}
                           {story.elderConsentRevoked
                             ? ' · Permission revoked (kept private)'
@@ -2035,7 +2055,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                         </p>
                       )}
                       {!story.isOwner && (
-                        <p className="mt-0.5 text-[11px] text-slate-500">
+                        <p className="mt-0.5 text-[11px] text-gs-muted">
                           Added by {story.ownerName}
                         </p>
                       )}
@@ -2045,7 +2065,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                   {story.isOwner && (
                     <OverflowMenu
                       label={`Options for ${story.title}`}
-                      buttonClassName="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                      buttonClassName="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-gs-muted transition hover:bg-gs-field hover:text-gs-text"
                       items={[
                         {
                           id: 'toggle-sharing',
@@ -2100,21 +2120,21 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 </div>
 
                 {story.description && (
-                  <p className="text-xs leading-relaxed text-slate-700 whitespace-pre-line">
+                  <p className="text-xs leading-relaxed text-gs-text whitespace-pre-line">
                     {story.description}
                   </p>
                 )}
 
                 {story.mediaType !== 'text' && (
                   <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <span className="text-[11px] text-slate-500">
+                    <span className="text-[11px] text-gs-muted">
                       {formatCompactFileSize(story.fileSize)}
                     </span>
                     <button
                       type="button"
                       onClick={() => void loadRemoteMedia(story)}
                       disabled={mediaLoadingId === story.id}
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#05224C] hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-3.5 py-1.5 text-xs font-semibold text-gs-green hover:bg-gs-bg disabled:opacity-50 whitespace-nowrap"
                     >
                       <Play className="h-3.5 w-3.5" />
                       <span>
@@ -2134,7 +2154,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setLightboxImage({ src: loadedSrc, title: story.title })}
-                    className="block w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-100"
+                    className="block w-full overflow-hidden rounded-lg border border-gs-border bg-gs-field"
                   >
                     <img
                       src={loadedSrc}
@@ -2154,7 +2174,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                   loadedSrc &&
                   story.mediaType === 'video' && (
                     <video
-                      className="max-h-72 w-full rounded-lg bg-black"
+                      className="max-h-72 w-full rounded-lg bg-gs-text"
                       controls
                       playsInline
                       src={loadedSrc}
@@ -2169,7 +2189,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       {/* Share confirmation dialog */}
       {pendingShareStory && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-gs-text/60 p-4 backdrop-blur-xs"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && sharingId === null) {
               setPendingShareStory(null);
@@ -2180,13 +2200,13 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="share-memory-title"
-            className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+            className="w-full max-w-sm space-y-4 rounded-2xl border border-gs-border bg-gs-surface p-6 shadow-2xl"
           >
             <div className="space-y-1.5">
-              <h2 id="share-memory-title" className="text-base font-bold text-[#05224C]">
+              <h2 id="share-memory-title" className="text-base font-bold text-gs-text">
                 Share “{pendingShareStory.title}” with family?
               </h2>
-              <p className="text-xs leading-relaxed text-slate-600">
+              <p className="text-xs leading-relaxed text-gs-muted">
                 Only direct GeoSmart family connections can view this item. Confirm that everyone living featured in it has given permission.
               </p>
             </div>
@@ -2195,7 +2215,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 type="button"
                 disabled={sharingId !== null}
                 onClick={() => setPendingShareStory(null)}
-                className="min-h-11 flex-1 rounded-xl bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+                className="min-h-11 flex-1 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-xs font-medium text-gs-text hover:bg-gs-bg disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -2203,7 +2223,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 type="button"
                 disabled={sharingId !== null}
                 onClick={() => void executeStorySharing(pendingShareStory, 'family')}
-                className="min-h-11 flex-1 rounded-xl bg-[#05224C] px-4 py-2 text-xs font-bold text-white hover:bg-[#07306b] disabled:opacity-50"
+                className="min-h-11 flex-1 rounded-full bg-gs-green px-4 py-2 text-xs font-bold text-gs-surface hover:opacity-95 disabled:opacity-50"
               >
                 {sharingId !== null ? 'Sharing…' : 'Share with family'}
               </button>
@@ -2215,7 +2235,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       {/* Delete confirmation dialog */}
       {pendingDeleteStory && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-gs-text/60 p-4 backdrop-blur-xs"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && deletingId === null) {
               setPendingDeleteStory(null);
@@ -2226,13 +2246,13 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-memory-title"
-            className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+            className="w-full max-w-sm space-y-4 rounded-2xl border border-gs-border bg-gs-surface p-6 shadow-2xl"
           >
             <div className="space-y-1.5">
-              <h2 id="delete-memory-title" className="text-base font-bold text-slate-900">
+              <h2 id="delete-memory-title" className="text-base font-bold text-gs-text">
                 Delete “{pendingDeleteStory.title}”?
               </h2>
-              <p className="text-xs leading-relaxed text-slate-600">
+              <p className="text-xs leading-relaxed text-gs-muted">
                 This permanently deletes this item for you and any connected family members.
               </p>
             </div>
@@ -2241,7 +2261,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 type="button"
                 disabled={deletingId !== null}
                 onClick={() => setPendingDeleteStory(null)}
-                className="min-h-11 flex-1 rounded-xl bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+                className="min-h-11 flex-1 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-xs font-medium text-gs-text hover:bg-gs-bg disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -2249,7 +2269,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 type="button"
                 disabled={deletingId !== null}
                 onClick={() => void executeDeleteStory(pendingDeleteStory)}
-                className="min-h-11 flex-1 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                className="min-h-11 flex-1 rounded-full bg-gs-error-fg px-4 py-2 text-xs font-bold text-gs-surface hover:opacity-90 disabled:opacity-50"
               >
                 {deletingId !== null ? 'Deleting…' : 'Delete'}
               </button>
@@ -2261,7 +2281,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       {/* Revoke elder permission confirmation dialog */}
       {pendingRevokeConsentStory && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-gs-text/60 p-4 backdrop-blur-xs"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && revokingConsentId === null) {
               setPendingRevokeConsentStory(null);
@@ -2272,13 +2292,13 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby="revoke-consent-title"
-            className="w-full max-w-sm space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+            className="w-full max-w-sm space-y-4 rounded-2xl border border-gs-border bg-gs-surface p-6 shadow-2xl"
           >
             <div className="space-y-1.5">
-              <h2 id="revoke-consent-title" className="text-base font-bold text-[#05224C]">
+              <h2 id="revoke-consent-title" className="text-base font-bold text-gs-text">
                 Revoke elder permission for “{pendingRevokeConsentStory.title}”?
               </h2>
-              <p className="text-xs leading-relaxed text-slate-600">
+              <p className="text-xs leading-relaxed text-gs-muted">
                 This marks the permission recorded for {pendingRevokeConsentStory.narratorName || 'the elder'} as revoked, returns the story to Private if it was shared with family, and logs the change in your privacy audit trail.
               </p>
             </div>
@@ -2287,7 +2307,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 type="button"
                 disabled={revokingConsentId !== null}
                 onClick={() => setPendingRevokeConsentStory(null)}
-                className="min-h-11 flex-1 rounded-xl bg-slate-100 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+                className="min-h-11 flex-1 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-xs font-medium text-gs-text hover:bg-gs-bg disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -2295,7 +2315,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                 type="button"
                 disabled={revokingConsentId !== null}
                 onClick={() => void executeRevokeElderConsent(pendingRevokeConsentStory)}
-                className="min-h-11 flex-1 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                className="min-h-11 flex-1 rounded-full bg-gs-error-fg px-4 py-2 text-xs font-bold text-gs-surface hover:opacity-90 disabled:opacity-50"
               >
                 {revokingConsentId !== null ? 'Revoking…' : 'Revoke permission'}
               </button>
@@ -2307,19 +2327,19 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       {/* Photo Lightbox */}
       {lightboxImage && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/85 p-4"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-gs-text/85 p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setLightboxImage(null);
           }}
         >
           <div className="max-w-3xl w-full space-y-3">
-            <div className="flex items-center justify-between text-white">
+            <div className="flex items-center justify-between text-gs-surface">
               <span className="text-sm font-semibold truncate">{lightboxImage.title}</span>
               <button
                 type="button"
                 onClick={() => setLightboxImage(null)}
                 aria-label="Close photo preview"
-                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white"
+                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full bg-gs-surface/10 hover:bg-gs-surface/20 text-gs-surface"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -2327,7 +2347,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
             <img
               src={lightboxImage.src}
               alt={lightboxImage.title}
-              className="max-h-[80vh] w-full rounded-xl object-contain bg-black"
+              className="max-h-[80vh] w-full rounded-xl object-contain bg-gs-text"
             />
           </div>
         </div>

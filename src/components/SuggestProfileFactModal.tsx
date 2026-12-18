@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   Clock,
   Lock,
@@ -210,7 +211,7 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-[65] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-[65] bg-gs-text/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !submitting) onClose();
       }}
@@ -219,14 +220,14 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
         role="dialog"
         aria-modal="true"
         aria-labelledby="suggest-kin-fact-title"
-        className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90dvh]"
+        className="w-full max-w-lg bg-gs-surface rounded-2xl shadow-2xl border border-gs-border overflow-hidden flex flex-col max-h-[90dvh]"
       >
-        <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between gap-3 shrink-0">
+        <div className="bg-gs-green px-5 py-4 text-gs-surface flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h4 id="suggest-kin-fact-title" className="font-bold text-base truncate">
               Suggest trait or fact for {targetFullName}
             </h4>
-            <p className="text-xs text-sky-200 truncate">
+            <p className="text-xs text-gs-on-green-label truncate">
               Private between you and {node.firstName} until accepted
             </p>
           </div>
@@ -235,16 +236,16 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
             disabled={submitting}
             onClick={onClose}
             aria-label="Close suggest dialog"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition shrink-0"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-gs-on-green-label hover:bg-gs-surface/10 hover:text-gs-surface transition shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto space-y-5 flex-1 text-sm text-slate-700">
+        <div className="p-5 overflow-y-auto space-y-5 flex-1 text-sm text-gs-text">
           {/* Privacy Guard Notice */}
-          <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 text-xs text-slate-700 flex items-start gap-2.5 leading-relaxed">
-            <Lock className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+          <div className="rounded-xl border border-gs-border bg-gs-green-tint p-3.5 text-xs text-gs-text flex items-start gap-2.5 leading-relaxed">
+            <Lock className="w-4 h-4 text-gs-green shrink-0 mt-0.5" />
             <span>
               {isUnjoinedLiving
                 ? `${node.firstName} has not joined GeoSmart yet. Any suggestion you record here stays completely private to you and will only be offered to ${node.firstName} after they join and link their account.`
@@ -255,9 +256,9 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
           {noticeMsg && (
             <div
               role="status"
-              className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-900 flex items-center gap-2"
+              className="rounded-xl border border-gs-success-fg/25 bg-gs-success-bg p-3 text-xs font-medium text-gs-success-fg flex items-center gap-2"
             >
-              <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+              <Check className="w-4 h-4 text-gs-success-fg shrink-0" />
               <span>{noticeMsg}</span>
             </div>
           )}
@@ -265,16 +266,17 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
           {errorMsg && (
             <div
               role="alert"
-              className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-medium text-red-800"
+              className="rounded-xl border border-gs-error-fg/25 bg-gs-error-bg p-3 text-xs font-medium text-gs-error-fg flex items-start gap-2"
             >
-              {errorMsg}
+              <AlertCircle className="w-4 h-4 text-gs-error-fg shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
             </div>
           )}
 
           {loading ? (
-            <p className="text-xs text-slate-500 py-4 text-center">Checking family permissions…</p>
+            <p className="text-xs text-gs-muted py-4 text-center">Checking family permissions…</p>
           ) : !eligibility?.eligible ? (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-3 text-xs text-amber-950">
+            <div className="rounded-xl border border-gs-warning-fg/25 bg-gs-warning-bg p-4 space-y-3 text-xs text-gs-warning-fg">
               <p className="leading-relaxed">
                 {eligibility?.reason || 'You do not currently have permission to suggest additions for this relative.'}
               </p>
@@ -283,7 +285,7 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                   type="button"
                   disabled={submitting}
                   onClick={() => void handleUnblockInline()}
-                  className="min-h-10 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#05224C] text-white font-semibold"
+                  className="min-h-11 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-gs-green text-gs-surface font-semibold"
                 >
                   <UserCheck className="w-4 h-4" />
                   <span>Unblock {node.firstName}</span>
@@ -293,14 +295,14 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               {/* Kind Switch */}
-              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 border border-slate-200">
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-gs-field border border-gs-border">
                 <button
                   type="button"
                   onClick={() => setKind('trait')}
                   className={`min-h-11 rounded-lg px-3 text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
                     kind === 'trait'
-                      ? 'bg-white text-[#05224C] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-gs-surface text-gs-green shadow-xs'
+                      : 'text-gs-muted hover:text-gs-text'
                   }`}
                 >
                   <Tag className="w-4 h-4" />
@@ -311,8 +313,8 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                   onClick={() => setKind('fact')}
                   className={`min-h-11 rounded-lg px-3 text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
                     kind === 'fact'
-                      ? 'bg-white text-[#05224C] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-gs-surface text-gs-green shadow-xs'
+                      : 'text-gs-muted hover:text-gs-text'
                   }`}
                 >
                   <Sparkles className="w-4 h-4" />
@@ -323,25 +325,25 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
               {kind === 'trait' ? (
                 <div className="space-y-3">
                   <div>
-                    <p className="text-xs text-slate-600 mb-2">
+                    <p className="text-xs text-gs-muted mb-2">
                       Pick from the allowed catalog categories: talent, hobby, skill, passion, language, sport, or craft.
                     </p>
                     <div className="flex flex-col sm:flex-row gap-2">
                       <div className="relative flex-1">
-                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <Search className="w-4 h-4 text-gs-muted absolute left-3 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
                           value={traitSearch}
                           onChange={(e) => setTraitSearch(e.target.value)}
                           placeholder="Search traits (e.g. Tailoring, Piano, Yoruba)"
-                          className="w-full min-h-11 pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                          className="w-full min-h-11 pl-9 pr-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-field text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                         />
                       </div>
                       <select
                         aria-label="Filter trait category"
                         value={traitCategoryFilter}
                         onChange={(e) => setTraitCategoryFilter(e.target.value as 'all' | TraitCategory)}
-                        className="min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                        className="min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-field text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       >
                         <option value="all">All categories</option>
                         {TRAIT_CATEGORIES.map((cat) => (
@@ -354,23 +356,23 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                   </div>
 
                   {selectedTrait && (
-                    <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-[#05224C]">
+                    <div className="rounded-lg border border-gs-green/30 bg-gs-green-tint px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-gs-green">
                         Selected: {selectedTrait.name} ({TRAIT_CATEGORY_LABELS[selectedTrait.category]})
                       </span>
                       <button
                         type="button"
                         onClick={() => setSelectedTrait(null)}
-                        className="text-slate-500 hover:text-slate-800 font-medium"
+                        className="min-h-11 px-2 text-gs-muted hover:text-gs-text font-medium"
                       >
                         Clear
                       </button>
                     </div>
                   )}
 
-                  <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-white">
+                  <div className="max-h-48 overflow-y-auto border border-gs-border rounded-xl divide-y divide-gs-border bg-gs-surface">
                     {filteredCatalog.length === 0 ? (
-                      <p className="p-3 text-xs text-slate-500 text-center">
+                      <p className="p-3 text-xs text-gs-muted text-center">
                         No matching traits in the catalog. Try a simpler word or clear filters.
                       </p>
                     ) : (
@@ -388,11 +390,11 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                               })
                             }
                             className={`w-full min-h-11 px-3.5 py-2 flex items-center justify-between gap-2 text-left text-xs transition ${
-                              isPicked ? 'bg-sky-50 text-[#05224C] font-semibold' : 'hover:bg-slate-50 text-slate-800'
+                              isPicked ? 'bg-gs-green-tint text-gs-green font-semibold' : 'hover:bg-gs-bg text-gs-text'
                             }`}
                           >
                             <span>{item.name}</span>
-                            <span className="text-[11px] text-slate-500 uppercase tracking-wide">
+                            <span className="text-[11px] text-gs-muted uppercase tracking-wide">
                               {TRAIT_CATEGORY_LABELS[item.category]}
                             </span>
                           </button>
@@ -404,13 +406,13 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
               ) : (
                 <div className="space-y-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label className="block text-xs font-semibold text-gs-text mb-1">
                       Which fact would you like to suggest?
                     </label>
                     <select
                       value={factField}
                       onChange={(e) => setFactField(e.target.value as KinSuggestionFactField)}
-                      className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                      className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-field text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                     >
                       {FACT_FIELD_ORDER.map((field) => (
                         <option key={field} value={field}>
@@ -424,8 +426,8 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                     <div className="space-y-2.5">
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <div className="sm:col-span-2">
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
-                            Milestone or title <span className="text-red-500">*</span>
+                          <label className="block text-xs font-medium text-gs-text mb-1">
+                            Milestone or title <span className="text-gs-error-fg">*</span>
                           </label>
                           <input
                             type="text"
@@ -434,11 +436,11 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                             value={hlTitle}
                             onChange={(e) => setHlTitle(e.target.value)}
                             placeholder="e.g. Opened tailoring workshop"
-                            className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-field text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                          <label className="block text-xs font-medium text-gs-text mb-1">
                             Year / period
                           </label>
                           <input
@@ -447,12 +449,12 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                             value={hlPeriod}
                             onChange={(e) => setHlPeriod(e.target.value)}
                             placeholder="e.g. 1998"
-                            className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                            className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-field text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                           />
                         </div>
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                        <label className="block text-xs font-medium text-gs-text mb-1">
                           Short detail (optional)
                         </label>
                         <textarea
@@ -461,14 +463,14 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                           value={hlDetail}
                           onChange={(e) => setHlDetail(e.target.value)}
                           placeholder="Brief context or memory"
-                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                          className="w-full px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-field text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                         />
                       </div>
                     </div>
                   ) : factField === 'bio' ? (
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Suggested bio <span className="text-red-500">*</span>
+                      <label className="block text-xs font-medium text-gs-text mb-1">
+                        Suggested bio <span className="text-gs-error-fg">*</span>
                       </label>
                       <textarea
                         rows={3}
@@ -477,13 +479,13 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                         value={factValue}
                         onChange={(e) => setFactValue(e.target.value)}
                         placeholder={`Write a short bio note ${node.firstName} can review and adopt`}
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                        className="w-full px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-field text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       />
                     </div>
                   ) : (
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Suggested value <span className="text-red-500">*</span>
+                      <label className="block text-xs font-medium text-gs-text mb-1">
+                        Suggested value <span className="text-gs-error-fg">*</span>
                       </label>
                       <input
                         type="text"
@@ -510,10 +512,10 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                                   ? 'e.g. Umuahia, Abia State'
                                   : 'A short one-line intro'
                         }
-                        className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-field text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       />
                       {factField === 'currentCity' && (
-                        <p className="text-[11px] text-slate-500 mt-1">
+                        <p className="text-[11px] text-gs-muted mt-1">
                           Keep residence at city or country level only.
                         </p>
                       )}
@@ -523,7 +525,7 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
               )}
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label className="block text-xs font-medium text-gs-text mb-1">
                   Note for {node.firstName} (optional)
                 </label>
                 <input
@@ -532,23 +534,23 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Why you think this fits their profile"
-                  className="w-full min-h-11 px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-field text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={onClose}
-                  className="min-h-11 px-4 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="min-h-11 px-4 rounded-full border border-gs-border bg-gs-surface text-xs font-medium text-gs-text hover:bg-gs-bg"
                 >
                   Close
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="min-h-11 px-5 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold disabled:opacity-60 whitespace-nowrap"
+                  className="min-h-11 px-5 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold disabled:opacity-60 whitespace-nowrap"
                 >
                   {submitting
                     ? 'Saving…'
@@ -562,11 +564,11 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
 
           {/* Suggester's own sent suggestions for this person */}
           {sentSuggestions.length > 0 && (
-            <div className="border-t border-slate-200 pt-4 space-y-2.5">
-              <h5 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+            <div className="border-t border-gs-border pt-4 space-y-2.5">
+              <h5 className="text-xs font-bold uppercase tracking-wide text-gs-muted">
                 Your suggestions for {node.firstName}
               </h5>
-              <ul className="divide-y divide-slate-200 border border-slate-200 rounded-xl bg-slate-50/50">
+              <ul className="divide-y divide-gs-border border border-gs-border rounded-xl bg-gs-bg">
                 {sentSuggestions.map((sug) => {
                   const summary =
                     sug.kind === 'trait' && sug.trait
@@ -591,9 +593,9 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                       className="px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-xs"
                     >
                       <div className="min-w-0 space-y-0.5">
-                        <p className="font-semibold text-slate-900 truncate">{summary}</p>
-                        <p className="text-[11px] text-slate-600 flex items-center gap-1">
-                          {!sug.targetUid && <Clock className="w-3 h-3 text-slate-500 shrink-0" />}
+                        <p className="font-semibold text-gs-text truncate">{summary}</p>
+                        <p className="text-[11px] text-gs-muted flex items-center gap-1">
+                          {!sug.targetUid && <Clock className="w-3 h-3 text-gs-muted shrink-0" />}
                           <span>{statusLabel}</span>
                         </p>
                       </div>
@@ -603,7 +605,7 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
                           disabled={busySentId === sug.id}
                           onClick={() => void handleWithdraw(sug.id)}
                           aria-label={`Withdraw suggestion ${summary}`}
-                          className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-700 transition shrink-0"
+                          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-gs-muted hover:bg-gs-error-bg hover:text-gs-error-fg transition shrink-0"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

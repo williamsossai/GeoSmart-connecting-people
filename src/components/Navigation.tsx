@@ -1,281 +1,398 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
-  LogOut,
-  ChevronDown,
-  Edit3,
+  ArrowLeft,
+  Bell,
+  ChevronRight,
+  MessageSquare,
+  Search,
   Settings,
+  Shield,
+  UserCheck,
+  Users,
+  X,
 } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
-import { LanguageSelector } from './LanguageSelector.tsx';
-import { useTranslation } from '../i18n/LanguageContext.tsx';
+import type { CommunityMembershipSummary } from '../types.ts';
+import type { WorkspaceSection } from '../lib/workspace-routes.ts';
 
 interface NavigationProps {
-  onNavigate: (tab: 'home' | 'profile') => void;
-  onOpenEditProfile: () => void;
-  onOpenSettings: () => void;
+  section: WorkspaceSection;
+  isDeeperScreen: boolean;
+  screenTitle: string;
+  screenSubtitle?: string;
+  searchQuery: string;
+  onSearchChange: (query: string) => void;
+  onSearchSubmit?: () => void;
+  onBack: () => void;
+  onNavigateProfile: () => void;
+  onNavigateConnections: () => void;
+  onNavigateSettings: () => void;
+  onNavigateMessages: () => void;
+  onNavigateNotifications: () => void;
+  onNavigateManagedCommunities: (communityId?: string) => void;
+  onNavigateAdmin: () => void;
+  isProfileMenuOpen: boolean;
+  onProfileMenuOpenChange: (open: boolean) => void;
+  managedCommunities: CommunityMembershipSummary[];
+  notificationsCount: number;
+  messagesCount?: number;
+  connectionsWaitingCount?: number;
+  isPlatformAdmin: boolean;
 }
 
+const SEARCH_PLACEHOLDERS: Partial<Record<WorkspaceSection, string>> = {
+  overview: 'Search GeoSmart',
+  family: 'Search your family',
+  community: 'Search communities',
+};
+
 export const Navigation: React.FC<NavigationProps> = ({
-  onNavigate,
-  onOpenEditProfile,
-  onOpenSettings,
+  section,
+  isDeeperScreen,
+  screenTitle,
+  screenSubtitle,
+  searchQuery,
+  onSearchChange,
+  onSearchSubmit,
+  onBack,
+  onNavigateProfile,
+  onNavigateConnections,
+  onNavigateSettings,
+  onNavigateMessages,
+  onNavigateNotifications,
+  onNavigateManagedCommunities,
+  onNavigateAdmin,
+  isProfileMenuOpen,
+  onProfileMenuOpenChange,
+  managedCommunities,
+  notificationsCount,
+  messagesCount = 0,
+  connectionsWaitingCount = 0,
+  isPlatformAdmin,
 }) => {
-  const { currentUser, userOverview, signOut } = useAuth();
-  const { t } = useTranslation();
-
-  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
-  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
-
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  // Close dropdown when clicking outside or pressing Escape
-  useEffect(() => {
-    if (!isProfileMenuOpen) return;
-    const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setIsProfileMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsProfileMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isProfileMenuOpen]);
-
-  // Close logout confirmation modal on Escape
-  useEffect(() => {
-    if (!showLogoutConfirm) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !loggingOut) {
-        setShowLogoutConfirm(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showLogoutConfirm, loggingOut]);
+  const { currentUser, userOverview } = useAuth();
+  const avatarButtonRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const wasOpenRef = useRef(false);
 
   const firstName = userOverview?.person?.firstName || '';
   const lastName = userOverview?.person?.lastName || '';
-  const displayName = userOverview?.user.displayName || (firstName ? `${firstName} ${lastName}`.trim() : currentUser?.email?.split('@')[0] || 'Profile');
-  const userEmail = userOverview?.user.email || currentUser?.email || '';
+  const displayName =
+    userOverview?.user.displayName ||
+    (firstName ? `${firstName} ${lastName}`.trim() : currentUser?.email?.split('@')[0] || 'Member');
 
-  const handleConfirmLogout = async () => {
-    setLoggingOut(true);
-    try {
-      await signOut();
-      setShowLogoutConfirm(false);
-    } finally {
-      setLoggingOut(false);
+  useEffect(() => {
+    if (isProfileMenuOpen) {
+      wasOpenRef.current = true;
+      const timer = window.setTimeout(() => {
+        closeButtonRef.current?.focus();
+      }, 0);
+      const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          onProfileMenuOpenChange(false);
+        }
+      };
+      document.addEventListener('keydown', handleKeyDown);
+      return () => {
+        window.clearTimeout(timer);
+        document.removeEventListener('keydown', handleKeyDown);
+      };
+    } else if (wasOpenRef.current) {
+      wasOpenRef.current = false;
+      avatarButtonRef.current?.focus();
     }
+    return undefined;
+  }, [isProfileMenuOpen, onProfileMenuOpenChange]);
+
+  const searchPlaceholder = !isDeeperScreen ? SEARCH_PLACEHOLDERS[section] : undefined;
+  const managedSummaryText =
+    managedCommunities.length === 1
+      ? managedCommunities[0].community.name
+      : managedCommunities.length > 1
+        ? `${managedCommunities.length} communities`
+        : '';
+
+  const closeMenuAnd = (action: () => void) => {
+    onProfileMenuOpenChange(false);
+    action();
   };
 
   return (
-    <header className="relative z-30 shrink-0 bg-[#05224C] text-white shadow-sm">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-        <div className="flex h-14 sm:h-16 items-center justify-between">
-          {/* Logo & Brand */}
-          <div className="flex items-center space-x-6">
+    <>
+      <header className="relative z-30 h-16 shrink-0 bg-gs-bg border-b border-gs-border/60">
+        <div className="flex h-full items-center gap-1 px-2 pl-3 sm:px-4">
+          {/* Left slot: Avatar on top-level tabs, Back button on deeper screens */}
+          {isDeeperScreen ? (
             <button
-              onClick={() => onNavigate('home')}
-              aria-label={t('nav.overviewAria')}
-              className="group flex items-center space-x-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-300"
+              type="button"
+              onClick={onBack}
+              aria-label="Back"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-text transition hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
             >
-              <div className="w-8 h-8 rounded bg-white/10 flex items-center justify-center text-sky-300 font-bold tracking-wider group-hover:bg-white/20 transition">
-                GS
-              </div>
-              <div>
-                <span className="text-lg sm:text-xl font-bold tracking-tight text-white">{t('app.name')}</span>
-                <span className="hidden sm:inline-block ml-2 text-xs text-sky-200 font-medium px-2 py-0.5 rounded bg-white/15">
-                  {t('app.tagline')}
-                </span>
-              </div>
+              <ArrowLeft className="h-6 w-6" strokeWidth={1.9} aria-hidden="true" />
             </button>
-          </div>
+          ) : (
+            <button
+              ref={avatarButtonRef}
+              type="button"
+              onClick={() => onProfileMenuOpenChange(true)}
+              aria-label="Open your profile menu"
+              aria-expanded={isProfileMenuOpen}
+              aria-haspopup="dialog"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full p-0 transition hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+            >
+              <UserAvatar
+                firstName={firstName}
+                lastName={lastName}
+                displayName={displayName}
+                avatarUrl={userOverview?.profile?.avatarUrl}
+                avatarStyle={userOverview?.profile?.avatarStyle}
+                size="md"
+                showFrame={false}
+                showFlair={false}
+                fallbackClassName="bg-gs-green text-white font-bold text-[15px]"
+                className="h-11! w-11! text-[15px]"
+              />
+            </button>
+          )}
 
-          {/* Right Action Items */}
-          <div className="flex items-center space-x-2 sm:space-x-3">
-            {/* Profile Button with Dropdown Menu */}
-            {currentUser && (
-              <div className="relative" ref={menuRef}>
-                <button
-                  onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
-                  aria-expanded={isProfileMenuOpen}
-                  aria-label={t('nav.accountMenuAria')}
-                  className={`flex items-center space-x-2 py-1.5 px-2 sm:px-3 rounded-xl border transition min-h-10 ${
-                    isProfileMenuOpen
-                      ? 'bg-white/20 border-white/30 text-white shadow-inner'
-                      : 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-100'
-                  }`}
-                >
-                  {/* Profile Avatar */}
-                  <UserAvatar
-                    firstName={firstName}
-                    lastName={lastName}
-                    displayName={displayName}
-                    avatarUrl={userOverview?.profile?.avatarUrl}
-                    avatarStyle={userOverview?.profile?.avatarStyle}
-                    size="xs"
-                    showFrame={false}
-                    showFlair={false}
-                    fallbackClassName="bg-sky-300 text-[#05224C] font-bold"
+          {/* Centre slot: Search bar (Home, Family, Community) or Title (Discover / deeper screens) */}
+          <div className="flex min-w-0 flex-1 items-center px-1 sm:px-1.5">
+            {searchPlaceholder ? (
+              <form
+                role="search"
+                className="flex min-w-0 flex-1"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onSearchSubmit?.();
+                }}
+              >
+                <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-[22px] bg-gs-field px-3 sm:px-3.5 text-gs-muted focus-within:ring-2 focus-within:ring-gs-green">
+                  <Search className="h-5 w-5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => onSearchChange(e.target.value)}
+                    placeholder={searchPlaceholder}
+                    aria-label={searchPlaceholder}
+                    className="min-w-0 flex-1 border-0 bg-transparent text-[14px] sm:text-[15px] text-gs-text outline-none"
                   />
-
-                  {/* Profile Label */}
-                  <span className="text-xs font-semibold max-w-[120px] truncate hidden sm:inline">
-                    {displayName}
-                  </span>
-
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 text-slate-300 transition-transform duration-200 ${
-                      isProfileMenuOpen ? 'rotate-180 text-white' : ''
-                    }`}
-                  />
-                </button>
-
-                {/* Dropdown Menu */}
-                {isProfileMenuOpen && (
-                  <div className="absolute right-0 mt-2 w-64 sm:w-72 bg-white rounded-2xl shadow-2xl border border-slate-200 py-2 z-50 text-slate-800 animate-in fade-in zoom-in-95">
-                    {/* User Profile Header */}
-                    <div className="px-4 py-3 border-b border-slate-100 flex items-center space-x-3">
-                      <UserAvatar
-                        firstName={firstName}
-                        lastName={lastName}
-                        displayName={displayName}
-                        avatarUrl={userOverview?.profile?.avatarUrl}
-                        avatarStyle={userOverview?.profile?.avatarStyle}
-                        size="md"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-bold text-slate-900 truncate">
-                          {displayName}
-                        </p>
-                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                          {userEmail}
-                        </p>
-                        <button
-                          onClick={() => {
-                            onNavigate('profile');
-                            setIsProfileMenuOpen(false);
-                          }}
-                          className="text-[11px] font-semibold text-sky-700 hover:text-sky-900 mt-1 inline-block"
-                        >
-                          {t('nav.viewProfile')}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Menu Items */}
-                    <div className="py-1">
-                      <button
-                        onClick={() => {
-                          setIsProfileMenuOpen(false);
-                          onOpenEditProfile();
-                        }}
-                        className="w-full min-h-10 px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 flex items-center space-x-2.5 transition"
-                      >
-                        <Edit3 className="w-4 h-4 text-slate-500" />
-                        <span>{t('nav.editProfile')}</span>
-                      </button>
-
-                      <button
-                        onClick={() => {
-                          setIsProfileMenuOpen(false);
-                          onOpenSettings();
-                        }}
-                        className="w-full min-h-10 px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 flex items-center space-x-2.5 transition"
-                      >
-                        <Settings className="w-4 h-4 text-slate-500" />
-                        <span>{t('nav.privacySettings')}</span>
-                      </button>
-                    </div>
-
-                    <div className="border-t border-slate-100 my-1" />
-
-                    {/* Quick App Language Selector */}
-                    <div className="px-4 py-2">
-                      <LanguageSelector variant="compact" className="w-full justify-between" />
-                    </div>
-
-                    <div className="border-t border-slate-100 my-1" />
-
-                    {/* Session Action */}
-                    <div className="py-1">
-                      <button
-                        onClick={() => {
-                          setIsProfileMenuOpen(false);
-                          setShowLogoutConfirm(true);
-                        }}
-                        className="w-full min-h-10 px-4 py-2 text-left text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 flex items-center space-x-2.5 transition"
-                      >
-                        <LogOut className="w-4 h-4 text-slate-500" />
-                        <span>{t('nav.logOut')}</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
+                  {searchQuery.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onSearchChange('')}
+                      aria-label="Clear search"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-gs-muted hover:text-gs-text"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </label>
+              </form>
+            ) : screenSubtitle ? (
+              <div className="min-w-0">
+                <h1 className="m-0 truncate text-[16px] font-bold leading-tight text-gs-text">
+                  {screenTitle}
+                </h1>
+                <div className="truncate text-[12px] leading-tight text-gs-muted">
+                  {screenSubtitle}
+                </div>
               </div>
+            ) : (
+              <h1 className="m-0 truncate text-[20px] sm:text-[22px] font-bold text-gs-text">
+                {screenTitle}
+              </h1>
             )}
           </div>
-        </div>
-      </div>
 
-      {/* Log Out Confirmation Modal */}
-      {showLogoutConfirm && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !loggingOut) {
-              setShowLogoutConfirm(false);
-            }
-          }}
-        >
+          {/* Right slot: Messages & Notifications */}
+          <div className="flex shrink-0 items-center">
+            <button
+              type="button"
+              onClick={onNavigateMessages}
+              aria-label={messagesCount > 0 ? `Messages, ${messagesCount} new` : 'Messages'}
+              className={`relative flex h-11 w-11 items-center justify-center rounded-full transition hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green ${
+                section === 'messages' ? 'text-gs-green' : 'text-gs-text'
+              }`}
+            >
+              <MessageSquare className="h-6 w-6" strokeWidth={1.8} aria-hidden="true" />
+              {messagesCount > 0 && (
+                <span className="absolute right-1 top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-[9px] bg-gs-ochre px-1 text-[11px] font-bold text-white tabular-nums">
+                  {messagesCount > 99 ? '99+' : messagesCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onNavigateNotifications}
+              aria-label={
+                notificationsCount > 0 ? `Notifications, ${notificationsCount} new` : 'Notifications'
+              }
+              className={`relative flex h-11 w-11 items-center justify-center rounded-full transition hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green ${
+                section === 'notifications' ? 'text-gs-green' : 'text-gs-text'
+              }`}
+            >
+              <Bell className="h-6 w-6" strokeWidth={1.8} aria-hidden="true" />
+              {notificationsCount > 0 && (
+                <span className="absolute right-1 top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-[9px] bg-gs-ochre px-1 text-[11px] font-bold text-white tabular-nums">
+                  {notificationsCount > 99 ? '99+' : notificationsCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Left-slide Profile Menu Drawer */}
+      {isProfileMenuOpen && (
+        <div className="fixed inset-0 z-50 flex">
+          {/* Dimmed backdrop */}
+          <div
+            aria-hidden="true"
+            onClick={() => onProfileMenuOpenChange(false)}
+            className="fixed inset-0 bg-gs-text/45"
+          />
+
+          {/* Sliding drawer */}
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="logout-confirm-title"
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-slate-800 shadow-2xl space-y-4"
+            aria-label="Profile menu"
+            className="relative z-10 flex h-full w-[310px] max-w-[85vw] flex-col gap-2 bg-gs-surface px-4 py-6 text-gs-text shadow-[2px_0_12px_rgba(0,0,0,0.2)] overflow-y-auto"
           >
-            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-[#05224C]">
-              <LogOut className="h-5 w-5" aria-hidden="true" />
+            <button
+              ref={closeButtonRef}
+              type="button"
+              onClick={() => onProfileMenuOpenChange(false)}
+              aria-label="Close menu"
+              className="absolute right-1 top-3 flex h-11 w-11 items-center justify-center rounded-full text-gs-text transition hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+            >
+              <X className="h-[22px] w-[22px]" strokeWidth={2} aria-hidden="true" />
+            </button>
+
+            {/* User identity header */}
+            <div className="flex items-center gap-3 border-b border-gs-border pt-2 pb-4 pr-8">
+              <UserAvatar
+                firstName={firstName}
+                lastName={lastName}
+                displayName={displayName}
+                avatarUrl={userOverview?.profile?.avatarUrl}
+                avatarStyle={userOverview?.profile?.avatarStyle}
+                size="lg"
+                showFrame={false}
+                showFlair={false}
+                fallbackClassName="bg-gs-green text-white font-bold text-[18px]"
+                className="h-14 w-14 text-[18px]"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[17px] font-bold text-gs-text">
+                  {displayName}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => closeMenuAnd(onNavigateProfile)}
+                  className="mt-0.5 inline-flex min-h-[32px] items-center text-left text-[14px] font-bold text-gs-green hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                >
+                  View profile
+                </button>
+              </div>
             </div>
-            <div className="space-y-1.5 text-center">
-              <h2 id="logout-confirm-title" className="text-base font-bold text-slate-900">
-                {t('nav.logoutConfirmTitle')}
-              </h2>
-              <p className="text-xs leading-relaxed text-slate-600">
-                {t('nav.logoutConfirmBody')}
-              </p>
-            </div>
-            <div className="flex gap-2 pt-1">
+
+            {/* Menu items (<= 5 entries) */}
+            <nav aria-label="Profile menu options" className="flex flex-col">
               <button
                 type="button"
-                disabled={loggingOut}
-                onClick={() => setShowLogoutConfirm(false)}
-                className="flex-1 min-h-10 rounded-xl bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 transition disabled:opacity-50"
+                onClick={() => closeMenuAnd(onNavigateConnections)}
+                className="flex min-h-[60px] w-full items-center gap-3 rounded-xl px-1 text-left transition hover:bg-gs-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
               >
-                {t('common.cancel')}
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
+                  <UserCheck className="h-[22px] w-[22px]" strokeWidth={1.8} aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[16px] font-semibold text-gs-text">
+                    Connections
+                  </span>
+                  {connectionsWaitingCount > 0 && (
+                    <span className="block text-[13px] text-gs-muted">
+                      {connectionsWaitingCount}{' '}
+                      {connectionsWaitingCount === 1 ? 'request waiting' : 'requests waiting'}
+                    </span>
+                  )}
+                </span>
+                <ChevronRight className="h-5 w-5 shrink-0 text-gs-muted" strokeWidth={1.8} aria-hidden="true" />
               </button>
+
               <button
                 type="button"
-                disabled={loggingOut}
-                onClick={() => void handleConfirmLogout()}
-                className="flex-1 min-h-10 rounded-xl bg-[#05224C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#07306b] transition disabled:opacity-50"
+                onClick={() => closeMenuAnd(onNavigateSettings)}
+                className="flex min-h-[60px] w-full items-center gap-3 rounded-xl px-1 text-left transition hover:bg-gs-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
               >
-                {loggingOut ? t('nav.loggingOut') : t('nav.logOut')}
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
+                  <Settings className="h-[22px] w-[22px]" strokeWidth={1.8} aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[16px] font-semibold text-gs-text">
+                    Settings
+                  </span>
+                </span>
+                <ChevronRight className="h-5 w-5 shrink-0 text-gs-muted" strokeWidth={1.8} aria-hidden="true" />
               </button>
-            </div>
+
+              {managedCommunities.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    closeMenuAnd(() =>
+                      onNavigateManagedCommunities(
+                        managedCommunities.length === 1
+                          ? managedCommunities[0].communityId
+                          : undefined,
+                      ),
+                    )
+                  }
+                  className="flex min-h-[60px] w-full items-center gap-3 rounded-xl px-1 text-left transition hover:bg-gs-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
+                    <Users className="h-[22px] w-[22px]" strokeWidth={1.8} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[16px] font-semibold text-gs-text">
+                      Communities I manage
+                    </span>
+                    {managedSummaryText && (
+                      <span className="block truncate text-[13px] text-gs-muted">
+                        {managedSummaryText}
+                      </span>
+                    )}
+                  </span>
+                  <ChevronRight className="h-5 w-5 shrink-0 text-gs-muted" strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              )}
+
+              {isPlatformAdmin && (
+                <button
+                  type="button"
+                  onClick={() => closeMenuAnd(onNavigateAdmin)}
+                  className="flex min-h-[60px] w-full items-center gap-3 rounded-xl px-1 text-left transition hover:bg-gs-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
+                    <Shield className="h-[22px] w-[22px]" strokeWidth={1.8} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[16px] font-semibold text-gs-text">
+                      Admin tools
+                    </span>
+                  </span>
+                  <ChevronRight className="h-5 w-5 shrink-0 text-gs-muted" strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              )}
+            </nav>
           </div>
         </div>
       )}
-    </header>
+    </>
   );
 };

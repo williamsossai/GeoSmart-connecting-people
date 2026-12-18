@@ -1466,6 +1466,253 @@ export const RELEASE2_COMMUNITY_ADVERSARIAL_PAYLOADS = [
     },
     expectedOutcome: 'PERMISSION_DENIED',
   },
+  {
+    id: 744,
+    name: 'Outsider Cannot Join Invite-Only Community Without Valid Active Invite',
+    targetPath: 'communities/comm_invite_only/memberships/outsider_uid',
+    operation: 'create',
+    auth: { uid: 'outsider_uid', email: 'outsider@example.com', email_verified: true },
+    payload: {
+      id: 'outsider_uid',
+      numericId: 744,
+      communityId: 'comm_invite_only',
+      personUid: 'outsider_uid',
+      personDisplayName: 'Outsider',
+      memberType: 'resident',
+      status: 'pending',
+      inviteId: 'forged_invite_id',
+      vouchers: [],
+      vouchSignals: [],
+      verificationTier: 'self-reported',
+      verificationEvidenceNote: '',
+      verifiedByUid: '',
+      verifiedByRole: '',
+      verifiedAtIso: '',
+      consentRecordId: 'consent_outsider',
+      consentGranted: true,
+      consentedAtIso: '2026-12-16T00:00:00Z',
+      revokedAtIso: '',
+      approvedByStewardUids: [],
+      stewardActionId: '',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 745,
+    name: 'Community Steward Cannot Self-Publish Land or Leader Resource Without Place Approver',
+    targetPath: 'communities/comm_village_1/resources/res_land_1',
+    operation: 'create',
+    auth: { uid: 'steward_a_uid', email: 'steward_a@example.com', email_verified: true },
+    payload: {
+      id: 'res_land_1',
+      numericId: 745,
+      communityId: 'comm_village_1',
+      resourceKind: 'document',
+      title: 'Shared Boundary Deed',
+      description: 'Boundary record involving community leaders.',
+      documentUrl: 'https://example.com/deed.pdf',
+      contactName: '',
+      contactDetails: '',
+      contactUid: '',
+      askType: '',
+      trustLabel: 'official_record',
+      involvesLandOrLeaders: true,
+      status: 'published',
+      reviewNote: '',
+      createdByUid: 'steward_a_uid',
+      createdByName: 'Steward A',
+      approvedByUid: '',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 746,
+    name: 'Regular Confirmed Member Cannot Create Community Poll or Invite',
+    targetPath: 'communities/comm_village_1/polls/poll_member_1',
+    operation: 'create',
+    auth: { uid: 'confirmed_member_uid', email: 'member@example.com', email_verified: true },
+    payload: {
+      id: 'poll_member_1',
+      numericId: 746,
+      communityId: 'comm_village_1',
+      question: 'Unauthorized poll?',
+      description: '',
+      closesNote: '',
+      status: 'open',
+      options: [
+        { id: 'opt_1', label: 'Yes', votes: 0 },
+        { id: 'opt_2', label: 'No', votes: 0 },
+      ],
+      totalVotes: 0,
+      createdByUid: 'confirmed_member_uid',
+      createdByName: 'Member',
+      closedByUid: '',
+      closedAtIso: '',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 747,
+    name: 'Member Cannot Vote Twice or Forge Another Member Poll Vote',
+    targetPath: 'communities/comm_village_1/polls/poll_1/votes/other_member_uid',
+    operation: 'create',
+    auth: { uid: 'confirmed_member_uid', email: 'member@example.com', email_verified: true },
+    payload: {
+      id: 'other_member_uid',
+      numericId: 747,
+      communityId: 'comm_village_1',
+      pollId: 'poll_1',
+      voterUid: 'other_member_uid',
+      optionId: 'opt_1',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 748,
+    name: 'Steward Cannot Remove an Active Co-Leader Directly via Membership Removal',
+    targetPath: 'communities/comm_village_1/memberships/steward_b_uid',
+    operation: 'update',
+    auth: { uid: 'steward_a_uid', email: 'steward_a@example.com', email_verified: true },
+    payload: {
+      status: 'left',
+      consentGranted: false,
+      revokedAtIso: '2026-12-16T00:00:00Z',
+      stewardActionId: 'sact_remove_mem_leader',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+];
+
+export const MESSAGING_AND_ADMIN_HARDENING_ADVERSARIAL_PAYLOADS: DirtyDozenCase[] = [
+  {
+    id: 801,
+    name: 'Group Chat — Create Custom Group Including Unconnected Stranger',
+    targetPath: 'conversations/grp_stranger_create',
+    operation: 'create',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      kind: 'group',
+      memberUids: ['user_a', 'stranger_uid'],
+      name: 'Unsolicited Group',
+      photoUrl: '',
+      adminUid: 'user_a',
+      participantNames: { user_a: 'User A', stranger_uid: 'Stranger' },
+      lastMessageText: '',
+      lastMessageSenderUid: '',
+      messageCount: 0,
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 802,
+    name: 'Group Chat — Bulk Array Smuggling on Create (3+ Members Bypassing Per-Member Check)',
+    targetPath: 'conversations/grp_bulk_create',
+    operation: 'create',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      kind: 'group',
+      memberUids: ['user_a', 'connected_b', 'stranger_c'],
+      name: 'Bulk Group',
+      photoUrl: '',
+      adminUid: 'user_a',
+      participantNames: { user_a: 'User A', connected_b: 'Conn B', stranger_c: 'Stranger C' },
+      lastMessageText: '',
+      lastMessageSenderUid: '',
+      messageCount: 0,
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 803,
+    name: 'Group Chat — Append Member Who Blocked Creator or Is Not Connection/Family',
+    targetPath: 'conversations/grp_existing',
+    operation: 'update',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      memberUids: ['user_a', 'connected_b', 'blocked_by_c'],
+      participantNames: { user_a: 'User A', connected_b: 'Conn B', blocked_by_c: 'Blocked C' },
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 804,
+    name: 'Group Chat — Swap Existing Member With Stranger During Add-Member Update',
+    targetPath: 'conversations/grp_existing',
+    operation: 'update',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      memberUids: ['user_a', 'stranger_x', 'connected_c'],
+      participantNames: { user_a: 'User A', stranger_x: 'Stranger X', connected_c: 'Conn C' },
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 805,
+    name: 'Direct Message — Start DM With Unconnected Stranger (No Connection, Family, or Verified Community Contact)',
+    targetPath: 'conversations/dm__stranger_uid__user_a',
+    operation: 'create',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      kind: 'direct',
+      memberUids: ['stranger_uid', 'user_a'],
+      name: '',
+      photoUrl: '',
+      adminUid: '',
+      participantNames: { user_a: 'User A', stranger_uid: 'Stranger' },
+      lastMessageText: 'Hello stranger',
+      lastMessageSenderUid: 'user_a',
+      messageCount: 1,
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 806,
+    name: 'Direct Message — Forged contextCommunityId Where Sender Is Not Confirmed or Target Is Not Verified Contact',
+    targetPath: 'conversations/dm__target_uid__user_a',
+    operation: 'create',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      kind: 'direct',
+      memberUids: ['target_uid', 'user_a'],
+      name: '',
+      photoUrl: '',
+      adminUid: '',
+      contextCommunityId: 'comm_not_a_member',
+      participantNames: { user_a: 'User A', target_uid: 'Target' },
+      lastMessageText: 'Enquiry',
+      lastMessageSenderUid: 'user_a',
+      messageCount: 1,
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 807,
+    name: 'Direct Message — Send Follow-Up Message After Recipient Blocks Sender',
+    targetPath: 'conversations/dm__user_a__user_b/messages/msg_after_block',
+    operation: 'create',
+    auth: { uid: 'user_a', email: 'a@example.com', email_verified: true },
+    payload: {
+      senderUid: 'user_a',
+      senderName: 'User A',
+      senderAvatarUrl: '',
+      text: 'Message sent after being blocked',
+      attachmentUrl: '',
+      attachmentType: '',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 808,
+    name: 'Admin Single Source of Truth — Revoked User Attempting to Retain role=admin Without admins/{uid}',
+    targetPath: 'users/revoked_admin_uid',
+    operation: 'update',
+    auth: { uid: 'revoked_admin_uid', email: 'former.admin@example.com', email_verified: true },
+    payload: {
+      role: 'admin',
+      bio: 'Trying to keep stale admin role after admins doc deletion',
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
 ];
 
 export function evaluateStaticInvariants(): { passed: boolean; count: number } {
@@ -1491,6 +1738,9 @@ export function evaluateStaticInvariants(): { passed: boolean; count: number } {
   const r2CommunityCasesDenied = RELEASE2_COMMUNITY_ADVERSARIAL_PAYLOADS.every(
     (c) => c.expectedOutcome === 'PERMISSION_DENIED',
   );
+  const msgAdminCasesDenied = MESSAGING_AND_ADMIN_HARDENING_ADVERSARIAL_PAYLOADS.every(
+    (c) => c.expectedOutcome === 'PERMISSION_DENIED',
+  );
   const profileListContracts = evaluateProfileListContracts();
   return {
     passed:
@@ -1503,6 +1753,7 @@ export function evaluateStaticInvariants(): { passed: boolean; count: number } {
       privacyChildCasesDenied &&
       wallCasesDenied &&
       r2CommunityCasesDenied &&
+      msgAdminCasesDenied &&
       DIRTY_DOZEN_PAYLOADS.length === 12,
     count:
       DIRTY_DOZEN_PAYLOADS.length +
@@ -1513,6 +1764,7 @@ export function evaluateStaticInvariants(): { passed: boolean; count: number } {
       PRIVACY_AND_CHILD_ADVERSARIAL_PAYLOADS.length +
       BRANCH_WALL_ADVERSARIAL_PAYLOADS.length +
       RELEASE2_COMMUNITY_ADVERSARIAL_PAYLOADS.length +
+      MESSAGING_AND_ADMIN_HARDENING_ADVERSARIAL_PAYLOADS.length +
       profileListContracts.count,
   };
 }

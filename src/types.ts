@@ -175,6 +175,7 @@ export interface UserSummary {
   status: string;
   onboardingCompleted: boolean;
   primaryHomePlaceId?: string | null;
+  suggestMeToPeople?: boolean;
   createdAt: string;
 }
 
@@ -524,6 +525,7 @@ export interface CommunityWithConnection {
 
 export interface GeoSmartOverview {
   user: UserSummary;
+  isPlatformAdmin?: boolean;
   person: PersonRecord;
   profile: ProfileRecord;
   stats: {
@@ -874,7 +876,7 @@ export type BranchWallReportReason =
   | 'privacy_concern'
   | 'inaccurate'
   | 'spam';
-export type BranchWallFilterTab = 'all' | 'posts' | 'photos' | 'voice_notes' | 'events';
+export type BranchWallFilterTab = 'all' | 'posts' | 'photos' | 'voice_notes' | 'stories' | 'events';
 
 export interface BranchWallTaggedPerson {
   label: string;
@@ -983,8 +985,9 @@ export interface AccessibleWallBranch {
 
 export type Release2CommunityKind = 'village' | 'clan' | 'association';
 export type Release2CommunityStatus = 'forming' | 'active';
+export type CommunityJoinMode = 'request' | 'invite_only';
 export type CommunityMemberType = 'resident' | 'extended';
-export type CommunityMembershipStatus = 'pending' | 'confirmed' | 'left';
+export type CommunityMembershipStatus = 'pending' | 'confirmed' | 'left' | 'declined';
 export type CommunityStewardRole = 'founding_steward' | 'steward' | 'elder_advisor' | 'field_agent';
 export type CommunityStewardGroup = 'elders' | 'women' | 'youth' | 'general';
 export type CommunityStewardStatus = 'active' | 'stepped_down' | 'removed';
@@ -1013,6 +1016,20 @@ export type CommunityNoticeCategory = 'announcement' | 'event' | 'request';
 export type CommunityNoticeStatus = 'draft' | 'published' | 'archived';
 export type CommunityNoticeModerationState = 'pending' | 'approved' | 'flagged' | 'removed';
 export type CommunityNoticeReportReason = BranchWallReportReason;
+export type CommunityResourceKind = 'document' | 'contact' | 'opportunity';
+export type CommunityResourceAskType =
+  | ''
+  | 'needs_support'
+  | 'open_to_investment'
+  | 'skills_wanted'
+  | 'partnership';
+export type CommunityTrustLabel =
+  | 'official_record'
+  | 'open_data'
+  | 'estimated'
+  | 'community_verified';
+export type CommunityResourceStatus = 'published' | 'waiting_approval' | 'returned';
+export type CommunityPollStatus = 'open' | 'closed';
 export type CommunityDisputeTargetType =
   | 'lineage'
   | 'clan'
@@ -1045,6 +1062,8 @@ export interface Release2Community {
   district: string;
   village: string;
   description: string;
+  photoUrl?: string;
+  joinMode?: CommunityJoinMode;
   status: Release2CommunityStatus;
   minGroupSize: number;
   activationThreshold: number;
@@ -1070,6 +1089,8 @@ export interface CommunityDiscovery {
   region: string;
   district: string;
   village: string;
+  photoUrl?: string;
+  joinMode?: CommunityJoinMode;
   status: Release2CommunityStatus;
   searchTerms: string[];
   createdAt: string;
@@ -1127,6 +1148,8 @@ export interface CommunityMembership {
   personDisplayName: string;
   memberType: CommunityMemberType;
   status: CommunityMembershipStatus;
+  declaredOrigin?: string;
+  inviteId?: string;
   vouchers: string[];
   vouchSignals: CommunityVouchSignal[];
   verificationTier: CommunityVerificationTier;
@@ -1151,6 +1174,7 @@ export interface CommunitySteward {
   personUid: string;
   personDisplayName: string;
   role: CommunityStewardRole;
+  roleTitle?: string;
   stewardGroup?: CommunityStewardGroup;
   showNameOnProfile?: boolean;
   status: CommunityStewardStatus;
@@ -1166,6 +1190,7 @@ export interface CommunityStewardActionProposedData {
   rulesText?: string;
   description?: string;
   role?: 'steward' | 'elder_advisor' | 'field_agent';
+  roleTitle?: string;
   stewardGroup?: CommunityStewardGroup;
   targetName?: string;
   reason?: string;
@@ -1278,6 +1303,8 @@ export interface CommunityNotice {
   eventLocation: string;
   title: string;
   text: string;
+  pinned?: boolean;
+  pinnedAtIso?: string;
   status: CommunityNoticeStatus;
   moderationState: CommunityNoticeModerationState;
   moderatedByStewardUids: string[];
@@ -1287,6 +1314,76 @@ export interface CommunityNotice {
   reportCount: number;
   reports?: CommunityNoticeReport[];
   myReport?: CommunityNoticeReport | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityInvite {
+  id: string;
+  numericId: number;
+  communityId: string;
+  memberTypeDefault: CommunityMemberType;
+  createdByUid: string;
+  createdByName: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityResource {
+  id: string;
+  numericId: number;
+  communityId: string;
+  resourceKind: CommunityResourceKind;
+  title: string;
+  description: string;
+  documentUrl: string;
+  contactName: string;
+  contactDetails: string;
+  contactUid: string;
+  askType: CommunityResourceAskType;
+  trustLabel: CommunityTrustLabel;
+  involvesLandOrLeaders: boolean;
+  status: CommunityResourceStatus;
+  reviewNote: string;
+  createdByUid: string;
+  createdByName: string;
+  approvedByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityPollOption {
+  id: string;
+  label: string;
+  votes: number;
+}
+
+export interface CommunityPoll {
+  id: string;
+  numericId: number;
+  communityId: string;
+  question: string;
+  description: string;
+  closesNote: string;
+  status: CommunityPollStatus;
+  options: CommunityPollOption[];
+  totalVotes: number;
+  createdByUid: string;
+  createdByName: string;
+  closedByUid: string;
+  closedAtIso: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityPollVote {
+  id: string;
+  numericId: number;
+  communityId: string;
+  pollId: string;
+  voterUid: string;
+  optionId: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1419,3 +1516,341 @@ export interface CommunityPublicProfile {
   stewardActionId: string;
   updatedAt: string;
 }
+
+// ============================================================================
+// Discover: Public Places, Place Facts, Public Opportunities, Enquiries,
+// Opt-In Discoverable People & Non-Relative Connections
+// ============================================================================
+
+export type PlaceFactCategory =
+  | 'overview'
+  | 'population'
+  | 'history'
+  | 'services'
+  | 'needs'
+  | 'land_resources'
+  | 'leadership'
+  | 'stories'
+  | 'did_you_know';
+
+export type PlaceFactConfidence = 'high' | 'medium' | 'low';
+
+export type PlaceFactStatus = 'pending' | 'approved' | 'rejected';
+
+export interface PublicPlaceRecord {
+  id: string;
+  name: string;
+  district: string;
+  region: string;
+  country: string;
+  summary: string;
+  photoUrl: string;
+  alternateNames: string[];
+  approverEmail: string;
+  communityId: string;
+  spotlightEligible: boolean;
+  approvedByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlaceFactRecord {
+  id: string;
+  placeId: string;
+  category: PlaceFactCategory;
+  title: string;
+  summary: string;
+  source: string;
+  licence: string;
+  retrievedAt: string;
+  confidence: PlaceFactConfidence;
+  trustLabel: CommunityTrustLabel;
+  verifiedByUid: string;
+  verifiedByName: string;
+  correctionOfFactId: string;
+  status: PlaceFactStatus;
+  submittedByUid: string;
+  approvedByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlaceTarget {
+  placeId?: string;
+  name: string;
+  district?: string;
+  region?: string;
+  country?: string;
+  communityId?: string;
+}
+
+export interface PlacePageData {
+  place: PublicPlaceRecord | null;
+  displayName: string;
+  district: string;
+  region: string;
+  country: string;
+  approvedFacts: PlaceFactRecord[];
+  myPendingFacts: PlaceFactRecord[];
+  pendingReviewFacts: PlaceFactRecord[];
+  community: CommunityDiscovery | null;
+  membershipStatus: CommunityMembershipStatus | null;
+  peopleFromHere: DiscoverablePersonRecord[];
+  opportunities: PublicOpportunityRecord[];
+  isUserFromHere: boolean;
+  userPlaceConnection: PlaceWithConnection | null;
+  isPlaceApprover: boolean;
+  isLinkedCommunitySteward: boolean;
+  minGroupSize: number;
+}
+
+export interface PublicOpportunityRecord {
+  id: string;
+  communityId: string;
+  communityName: string;
+  resourceId: string;
+  placeName: string;
+  district: string;
+  region: string;
+  country: string;
+  title: string;
+  description: string;
+  askType: Exclude<CommunityResourceAskType, ''>;
+  trustLabel: CommunityTrustLabel;
+  contactName: string;
+  contactDetails: string;
+  status: 'published' | 'archived';
+  approvedByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type OpportunityEnquiryPersona = 'member' | 'diaspora' | 'partner';
+export type OpportunityEnquiryStatus = 'sent' | 'reviewed' | 'closed';
+
+export interface OpportunityEnquiryRecord {
+  id: string;
+  communityId: string;
+  opportunityId: string;
+  opportunityTitle: string;
+  senderUid: string;
+  senderName: string;
+  persona: OpportunityEnquiryPersona;
+  note: string;
+  status: OpportunityEnquiryStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DiscoverablePersonRecord {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  placeNames: string[];
+  placeKeys: string[];
+  communityIds: string[];
+  communityNames: string[];
+  enabled: boolean;
+  updatedAt: string;
+}
+
+export type ConnectionRequestStatus = 'pending' | 'accepted' | 'declined' | 'cancelled';
+
+export type ConnectionLabelType = 'friend' | 'colleague' | 'neighbour' | 'other';
+
+export interface ConnectionLabelRecord {
+  ownerUid: string;
+  otherUid: string;
+  label: ConnectionLabelType;
+  updatedAt: string;
+}
+
+export interface ConnectionRequestRecord {
+  id: string;
+  fromUid: string;
+  fromName: string;
+  toUid: string;
+  toName: string;
+  reason: string;
+  message?: string;
+  status: ConnectionRequestStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PersonConnectionRecord {
+  id: string;
+  memberUids: [string, string];
+  uidA: string;
+  nameA: string;
+  uidB: string;
+  nameB: string;
+  requestId: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface EnrichedConnectionItem {
+  connection: PersonConnectionRecord;
+  otherUid: string;
+  otherName: string;
+  avatarUrl: string;
+  placeName: string;
+  label: ConnectionLabelType | null;
+}
+
+export interface PeopleSuggestionItem {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  reason: string;
+  sharedType: 'place' | 'community' | 'mutual';
+}
+
+// ============================================================================
+// Profile Sections & Per-Section Backend Audience Enforcement
+// ============================================================================
+
+export type ProfileSectionKey =
+  | 'about'
+  | 'places'
+  | 'family'
+  | 'connections'
+  | 'communities'
+  | 'traits'
+  | 'highlights';
+
+export type ProfileAudienceLevel =
+  | 'everyone'
+  | 'family_and_connections'
+  | 'family'
+  | 'only_me';
+
+export type ProfileVerificationStatus = 'verified' | 'pending' | 'unverified';
+
+export interface ProfileSectionHeader {
+  uid: string;
+  displayName: string;
+  tagline: string;
+  avatarUrl: string;
+  avatarStyle: AvatarStyle;
+  verificationStatus: ProfileVerificationStatus;
+  placeOfOriginName: string;
+  placeOfOriginCountry: string;
+  discoverable: boolean;
+  allowedFamilyUids: string[];
+  updatedAt: string;
+}
+
+export interface ProfileSectionRecord {
+  sectionKey: ProfileSectionKey;
+  ownerUid: string;
+  audience: ProfileAudienceLevel;
+  bio: string;
+  languages: string[];
+  originPlace: string;
+  originCountry: string;
+  currentCity: string;
+  work: string;
+  school: string;
+  items: string[];
+  updatedAt: string;
+}
+
+export interface OtherPersonProfileData {
+  uid: string;
+  header: ProfileSectionHeader | null;
+  sections: Partial<Record<ProfileSectionKey, ProfileSectionRecord>>;
+  relationStatus: 'connected' | 'requested_outgoing' | 'requested_incoming' | 'family' | 'none';
+  connectionRecord: PersonConnectionRecord | null;
+  pendingRequest: ConnectionRequestRecord | null;
+  privateLabel: ConnectionLabelType | null;
+  commonItems: string[];
+  suggestionReasons: string[];
+}
+
+// ============================================================================
+// Private & Group Messaging
+// ============================================================================
+
+export type ConversationKind = 'direct' | 'group' | 'community' | 'family';
+
+export interface ConversationRecord {
+  id: string;
+  kind: ConversationKind;
+  memberUids: string[];
+  name: string;
+  photoUrl: string;
+  adminUid: string;
+  contextCommunityId?: string;
+  participantNames: Record<string, string>;
+  lastMessageText: string;
+  lastMessageSenderUid: string;
+  lastMessageAt: string;
+  lastMessageMs: number;
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  senderAvatarUrl: string;
+  text: string;
+  attachmentUrl: string;
+  attachmentType: '' | 'photo';
+  createdAt: string;
+  createdAtMs: number;
+}
+
+export interface ConversationStateRecord {
+  convId: string;
+  lastReadCount: number;
+  muted: boolean;
+  updatedAt: string;
+}
+
+export interface MessageablePerson {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  category: 'connection' | 'family';
+  badgeLabel: string;
+  placeName: string;
+}
+
+export interface LiveGroupChatTarget {
+  convId: string;
+  kind: 'community' | 'family';
+  targetId: string;
+  name: string;
+  memberNames: string[];
+}
+
+export type OpenChatTarget =
+  | {
+      kind: 'direct';
+      uid: string;
+      displayName: string;
+      avatarUrl?: string;
+      subtitle?: string;
+      contextCommunityId?: string;
+    }
+  | {
+      kind: 'community';
+      communityId: string;
+      name: string;
+    }
+  | {
+      kind: 'family';
+      familyGroupId: string;
+      name: string;
+    }
+  | {
+      kind: 'conversation';
+      convId: string;
+    };
+
+

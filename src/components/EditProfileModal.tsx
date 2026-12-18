@@ -376,11 +376,8 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ isOpen, onCl
         setDraftNotice(t('editProfile.savedOffline'));
         setSuccessMsg(null);
       } catch (error) {
-        setErrorMsg(
-          error instanceof Error
-            ? error.message
-            : 'Could not save your profile draft on this device.',
-        );
+        console.error('Could not save offline profile draft:', error);
+        setErrorMsg("We couldn't save your draft on this device. Please try again.");
       } finally {
         setSaving(false);
       }

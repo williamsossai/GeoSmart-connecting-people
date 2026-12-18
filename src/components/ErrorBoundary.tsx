@@ -19,20 +19,15 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let displayMessage = 'Something went wrong while loading GeoSmart.';
-    try {
-      const parsed = JSON.parse(error.message);
-      if (parsed && typeof parsed.error === 'string') {
-        if (parsed.error.toLowerCase().includes('permission') || parsed.error.toLowerCase().includes('insufficient')) {
-          displayMessage = 'Access was denied for this action. Please make sure you are signed in with a verified email account.';
-        } else {
-          displayMessage = parsed.error;
-        }
-      }
-    } catch {
-      if (error?.message) {
-        displayMessage = error.message;
-      }
+    let displayMessage =
+      'Something went wrong while loading this screen. Reload GeoSmart and try again.';
+    const raw = typeof error?.message === 'string' ? error.message.toLowerCase() : '';
+    if (raw.includes('permission') || raw.includes('insufficient')) {
+      displayMessage =
+        "You don't have permission to view this right now. Make sure you are signed in with a verified email and reload GeoSmart.";
+    } else if (raw.includes('offline') || raw.includes('network') || raw.includes('failed to fetch')) {
+      displayMessage =
+        'Check your internet connection, then reload GeoSmart to try again.';
     }
     return { hasError: true, message: displayMessage };
   }
@@ -49,21 +44,21 @@ export class ErrorBoundary extends React.Component<
           : null;
       const locale: SupportedUiLocale = stored || 'en';
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white rounded-2xl border border-red-200 p-8 text-center space-y-4 shadow-md">
-            <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto">
-              <AlertTriangle className="w-6 h-6" />
+        <div className="min-h-screen bg-gs-bg flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-gs-surface rounded-2xl border border-gs-border p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-full bg-gs-error-bg text-gs-error-fg flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" aria-hidden="true" />
             </div>
-            <h2 className="text-xl font-bold text-slate-900">Unable to Complete Request</h2>
-            <p className="text-sm text-slate-600 leading-relaxed">{this.state.message}</p>
+            <h2 className="text-[20px] font-bold text-gs-text">Something went wrong</h2>
+            <p className="text-[14px] text-gs-muted leading-relaxed">{this.state.message}</p>
             <button
               type="button"
               onClick={() => {
                 window.location.reload();
               }}
-              className="inline-flex min-h-10 items-center space-x-2 rounded-lg bg-[#05224C] px-4 py-2 text-sm font-medium text-white hover:bg-[#07306b] transition"
+              className="inline-flex min-h-11 items-center gap-2 rounded-[22px] bg-gs-green px-5 py-2.5 text-[14px] font-bold text-gs-surface hover:opacity-95 transition"
             >
-              <RotateCw className="w-4 h-4" />
+              <RotateCw className="w-4 h-4" aria-hidden="true" />
               <span>{translate(locale, 'common.reloadApp')}</span>
             </button>
           </div>

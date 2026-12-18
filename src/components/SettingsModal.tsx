@@ -51,6 +51,7 @@ import {
   getOwnerBranchPermissionsFs,
   getSentFamilyInvitationsFs,
   getSharingAuditTrailFs,
+  getSuggestMeToPeopleFs,
   getUserCommunitiesFs,
   getUserFamilyFs,
   getUserFamilyGroupsFs,
@@ -63,6 +64,7 @@ import {
   revokeConsentRecordFs,
   revokeFamilyInvitationFs,
   saveMyCommunityDirectoryEntryFs,
+  setSuggestMeToPeopleFs,
   unblockRelativeFs,
   updateBranchPermissionLevelFs,
   updateFamilyStorySharingFs,
@@ -208,6 +210,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Preference toggles
   const [discoveryNotifications, setDiscoveryNotifications] = useState(true);
+  const [suggestMeToPeople, setSuggestMeToPeople] = useState(false);
+  const [savingSuggestMe, setSavingSuggestMe] = useState(false);
+  const [suggestMeError, setSuggestMeError] = useState<string | null>(null);
   const [savingMatchAlerts, setSavingMatchAlerts] = useState(false);
   const [matchAlertsError, setMatchAlertsError] = useState<string | null>(null);
 
@@ -245,6 +250,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         listConsentRecordsFs(uid).catch(() => [] as ConsentRecord[]),
         getSharingAuditTrailFs(uid).catch(() => [] as SharingAuditEntry[]),
       ]);
+      const suggestEnabled = await getSuggestMeToPeopleFs(uid).catch(() => false);
+      setSuggestMeToPeople(suggestEnabled);
       setPlaceConnections(places);
       setCommunityConnections(communities);
       setCommunityMemberships(r2Memberships);
@@ -2374,7 +2381,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div>
                 <h4 className="text-sm font-bold text-slate-900">Your Account Details</h4>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Core identity record stored in Cloud Firestore.
+                  Your private GeoSmart account details.
                 </p>
               </div>
 
@@ -2406,10 +2413,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 <div className="flex justify-between items-center text-xs border-t border-slate-200/70 pt-2">
-                  <span className="text-slate-500 font-medium">Database Persistence</span>
+                  <span className="text-slate-500 font-medium">Privacy Default</span>
                   <span className="inline-flex items-center text-slate-600 font-medium space-x-1">
-                    <Database className="w-3 h-3 text-emerald-600" />
-                    <span>Cloud Firestore</span>
+                    <Lock className="w-3 h-3 text-emerald-600" />
+                    <span>Private by default</span>
                   </span>
                 </div>
               </div>
@@ -2444,6 +2451,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
               <div className="space-y-3">
+                <div className="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between gap-4 bg-white">
+                  <div>
+                    <h5 className="text-xs font-bold text-slate-800">
+                      Suggest me to people who may know me
+                    </h5>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Off by default. When on, people who share a place or active community with you may see you in Discover. GeoSmart never reads your phone contacts.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={suggestMeToPeople}
+                    aria-label="Suggest me to people who may know me"
+                    disabled={savingSuggestMe}
+                    onClick={async () => {
+                      if (!currentUser?.uid) return;
+                      const next = !suggestMeToPeople;
+                      setSavingSuggestMe(true);
+                      setSuggestMeError(null);
+                      try {
+                        await setSuggestMeToPeopleFs(currentUser.uid, next);
+                        setSuggestMeToPeople(next);
+                        showTemporarySuccess(
+                          next
+                            ? 'You can now be suggested to people who share a place or community with you.'
+                            : 'You are now hidden from People you may know suggestions.',
+                        );
+                      } catch (err) {
+                        setSuggestMeError(
+                          formatFirestoreUiError(err, 'Could not update suggestion visibility.'),
+                        );
+                      } finally {
+                        setSavingSuggestMe(false);
+                      }
+                    }}
+                    className={`w-11 h-6 rounded-full transition-colors relative focus:outline-none disabled:opacity-60 shrink-0 ${
+                      suggestMeToPeople ? 'bg-gs-green' : 'bg-slate-300'
+                    }`}
+                  >
+                    <div
+                      className={`w-4 h-4 rounded-full bg-white absolute top-1 transition-transform ${
+                        suggestMeToPeople ? 'left-6' : 'left-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+                {suggestMeError && (
+                  <p role="alert" className="text-xs text-red-600">
+                    {suggestMeError}
+                  </p>
+                )}
+
                 <div className="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between gap-4 bg-white">
                   <div>
                     <h5 className="text-xs font-bold text-slate-800">Family Suggestions</h5>

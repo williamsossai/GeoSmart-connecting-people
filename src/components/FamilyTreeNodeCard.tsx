@@ -62,29 +62,29 @@ export const FamilyTreeNodeCard: React.FC<FamilyTreeNodeCardProps> = ({
     ? traitPalette
       ? `${traitPalette.cardBgClass} ${traitPalette.cardBorderClass} ${traitPalette.cardHoverBorderClass} ${
           highlighted
-            ? `ring-2 ring-offset-1 ${traitPalette.ringClass} shadow-sm`
+            ? `ring-2 ring-offset-1 ${traitPalette.ringClass}`
             : isSelf
-            ? 'ring-2 ring-[#05224C] shadow-sm'
+            ? 'ring-2 ring-gs-green'
             : isFocused
-            ? 'ring-2 ring-sky-300 shadow-sm'
-            : 'shadow-xs'
+            ? 'ring-2 ring-gs-green/50'
+            : ''
         } ${isUnconfirmed ? 'border-dashed' : ''}`
-      : `bg-slate-50/90 hover:bg-slate-100/80 ${
-          isUnconfirmed ? 'border-dashed border-amber-400' : 'border-slate-200 hover:border-slate-300'
+      : `bg-gs-bg hover:bg-gs-field ${
+          isUnconfirmed ? 'border-dashed border-gs-ochre' : 'border-gs-border'
         } ${
           highlighted
-            ? 'ring-2 ring-offset-1 ring-slate-400 shadow-sm'
+            ? 'ring-2 ring-offset-1 ring-gs-muted'
             : isSelf
-            ? 'ring-2 ring-[#05224C] shadow-sm'
-            : 'shadow-xs'
+            ? 'ring-2 ring-gs-green'
+            : ''
         }`
     : isSelf
-    ? 'bg-gradient-to-b from-[#05224C] to-[#083068] text-white border-sky-400 shadow-md ring-2 ring-sky-400/35'
+    ? 'bg-gs-green-tint border-2 border-gs-green text-gs-text'
     : isFocused
-    ? 'bg-sky-50/90 border-sky-500 shadow-sm ring-2 ring-sky-300'
+    ? 'bg-gs-green-tint border-gs-green text-gs-text'
     : isUnconfirmed
-    ? 'bg-white hover:bg-amber-50/30 border-dashed border-amber-400 hover:border-amber-500 shadow-xs'
-    : 'bg-white hover:bg-slate-50/80 border-slate-200 hover:border-slate-300 shadow-xs';
+    ? 'bg-gs-surface border-dashed border-gs-ochre hover:bg-gs-warning-bg/30'
+    : 'bg-gs-surface hover:bg-gs-field/50 border-gs-border';
 
   return (
     <div
@@ -98,71 +98,61 @@ export const FamilyTreeNodeCard: React.FC<FamilyTreeNodeCardProps> = ({
       id={`family-node-${node.personId}`}
       role="button"
       tabIndex={0}
-      className={`relative group cursor-pointer transition-all duration-200 text-left rounded-xl border select-none active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#05224C] ${widthClass} ${
-        isCompact ? 'p-2.5 sm:p-3' : 'p-3.5 sm:p-4'
+      className={`relative group cursor-pointer transition-all duration-150 text-left rounded-[14px] border select-none active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gs-green ${widthClass} ${
+        isCompact ? 'p-2.5' : 'p-3 sm:p-3.5'
       } ${cardSurfaceClass} ${dimmed ? 'opacity-45' : ''}`}
     >
-      {/* Top Meta Row: unboxed typographic relationship & status */}
-      <div className="flex items-center justify-between gap-1.5 mb-2">
+      {/* Top Meta Row: relationship & status */}
+      <div className="flex items-center justify-between gap-1.5 mb-1.5">
         <span
           className={`font-bold uppercase tracking-wider truncate min-w-0 flex-1 ${
             isCompact ? 'text-[9px]' : 'text-[10px]'
-          } ${
-            useDarkSelfSurface
-              ? 'text-sky-200'
-              : isSelf
-              ? 'text-[#05224C]'
-              : 'text-slate-600'
-          }`}
+          } ${isSelf ? 'text-gs-green' : 'text-gs-muted'}`}
         >
           {isSelf ? 'You' : getDisplayRelationshipLabel(node)}
         </span>
 
-        {/* Verification & Visibility */}
-        <div className="flex items-center space-x-1.5 flex-shrink-0">
+        <div className="flex items-center space-x-1.5 shrink-0">
           {node.hasAccount ? (
             <span
               title="Verified GeoSmart Member"
-              className={`flex items-center space-x-1 font-medium ${
+              className={`flex items-center space-x-1 font-medium text-gs-green ${
                 isCompact ? 'text-[9px]' : 'text-[10px]'
-              } ${useDarkSelfSurface ? 'text-emerald-300' : 'text-emerald-700'}`}
+              }`}
             >
-              <CheckCircle className="w-3 h-3" />
+              <CheckCircle className="w-3 h-3" aria-hidden="true" />
               <span className="hidden sm:inline">Member</span>
             </span>
           ) : !node.isLiving ? (
             <span
-              title="Remembered Relative (Deceased)"
-              className={`font-medium flex items-center space-x-1 text-slate-500 ${
+              title="Remembered Relative"
+              className={`font-medium flex items-center space-x-1 text-gs-muted ${
                 isCompact ? 'text-[9px]' : 'text-[10px]'
               }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+              <span className="w-1.5 h-1.5 rounded-full bg-gs-muted" />
               <span className="hidden sm:inline">In Memory</span>
             </span>
           ) : (
             <span
-              title="Family profile (Unclaimed account)"
-              className={`font-medium flex items-center space-x-1 text-amber-700 ${
+              title="Not on GeoSmart yet"
+              className={`font-medium flex items-center space-x-1 text-gs-warning-fg ${
                 isCompact ? 'text-[9px]' : 'text-[10px]'
               }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-              <span className="hidden sm:inline">Unlinked</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-gs-ochre" />
+              <span className="hidden sm:inline">Not joined</span>
             </span>
           )}
 
           {!isCompact && (
-            <div
-              title={`Visibility: ${node.visibility}`}
-              className={useDarkSelfSurface ? 'text-slate-300' : 'text-slate-400'}
-            >
+            <div title={`Visibility: ${node.visibility}`} className="text-gs-muted">
               {node.visibility === 'public' ? (
-                <Eye className="w-3 h-3" />
+                <Eye className="w-3 h-3" aria-hidden="true" />
               ) : node.visibility === 'shared' ? (
-                <Users className="w-3 h-3" />
+                <Users className="w-3 h-3" aria-hidden="true" />
               ) : (
-                <Lock className="w-3 h-3" />
+                <Lock className="w-3 h-3" aria-hidden="true" />
               )}
             </div>
           )}
@@ -171,50 +161,40 @@ export const FamilyTreeNodeCard: React.FC<FamilyTreeNodeCardProps> = ({
 
       {/* Main Avatar & Name */}
       <div className="flex items-center space-x-2.5">
-        <div className="relative flex-shrink-0">
+        <div className="relative shrink-0">
           <UserAvatar
             firstName={node.firstName}
             lastName={node.lastName}
             avatarUrl={node.avatarUrl}
             avatarStyle={node.avatarStyle}
-            size={isCompact ? 'sm' : 'md'}
+            size={isCompact ? 'xs' : 'sm'}
             showFrame={!isCompact}
             showFlair={!isCompact}
             fallbackClassName={
-              useDarkSelfSurface
-                ? 'bg-white text-[#05224C] font-extrabold'
-                : isSelf
-                ? 'bg-[#05224C] text-white font-extrabold'
-                : 'bg-slate-100 text-[#05224C] border border-slate-200'
+              isSelf
+                ? 'bg-gs-green text-white font-bold'
+                : 'bg-gs-green-tint text-gs-green font-bold'
             }
           />
-          {node.hasAccount && (!node.avatarStyle?.flair || node.avatarStyle.flair === 'none' || isCompact) && (
-            <span
-              className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 sm:w-3 sm:h-3 bg-emerald-500 border-2 border-white rounded-full"
-              title="Active account"
-            />
-          )}
         </div>
 
         <div className="min-w-0 flex-1">
           <h4
-            className={`font-semibold truncate ${isCompact ? 'text-xs leading-tight' : 'text-sm'} ${
-              useDarkSelfSurface ? 'text-white' : 'text-slate-900 group-hover:text-[#05224C]'
+            className={`font-bold truncate text-gs-text group-hover:text-gs-green ${
+              isCompact ? 'text-xs leading-tight' : 'text-[13px]'
             }`}
           >
             {node.firstName} {node.lastName}
           </h4>
 
           {node.otherNames && !isCompact && (
-            <p className={`text-[11px] truncate ${useDarkSelfSurface ? 'text-slate-300' : 'text-slate-500'}`}>
-              ({node.otherNames})
-            </p>
+            <p className="text-[11px] truncate text-gs-muted">({node.otherNames})</p>
           )}
 
           {isUnconfirmed && (
             <p
-              title="Unconfirmed relationship — open card to confirm"
-              className={`flex items-center gap-1 font-medium text-amber-800 ${
+              title="Unconfirmed relationship — open profile to confirm"
+              className={`flex items-center gap-1 font-medium text-gs-warning-fg ${
                 isCompact ? 'text-[9px]' : 'text-[10px]'
               }`}
             >
@@ -224,7 +204,7 @@ export const FamilyTreeNodeCard: React.FC<FamilyTreeNodeCardProps> = ({
           )}
 
           {!isSelf && combinedParentLabel && (
-            <p className={`truncate ${isCompact ? 'text-[10px]' : 'text-[11px]'} text-sky-700 font-medium`}>
+            <p className={`truncate ${isCompact ? 'text-[10px]' : 'text-[11px]'} text-gs-green font-medium`}>
               {isCompact
                 ? `via ${combinedParentLabel}`
                 : getAnchorContextPhrase(
@@ -238,30 +218,27 @@ export const FamilyTreeNodeCard: React.FC<FamilyTreeNodeCardProps> = ({
           )}
 
           {!node.isLiving && (node.birthDate || node.deathDate) && (
-            <p className={`truncate ${isCompact ? 'text-[10px]' : 'text-[11px]'} text-slate-500`}>
+            <p className={`truncate ${isCompact ? 'text-[10px]' : 'text-[11px]'} text-gs-muted`}>
               {[node.birthDate, node.deathDate].filter(Boolean).join(' – ')}
             </p>
           )}
 
-          {/* Place of Origin / Roots */}
           {node.placeOfOrigin ? (
             <p
               className={`flex items-center space-x-1 mt-0.5 truncate ${
                 isCompact ? 'text-[10px]' : 'text-[11px]'
-              } ${useDarkSelfSurface ? 'text-sky-200' : 'text-slate-600'}`}
+              } text-gs-muted`}
             >
-              <MapPin className="w-2.5 h-2.5 flex-shrink-0 text-sky-600" />
+              <MapPin className="w-2.5 h-2.5 shrink-0 text-gs-green" aria-hidden="true" />
               <span className="truncate">{node.placeOfOrigin}</span>
             </p>
-          ) : !isCompact && !combinedParentLabel ? (
-            <p className={`text-[10px] mt-0.5 truncate ${useDarkSelfSurface ? 'text-slate-300' : 'text-slate-500'}`}>
-              {node.notes || 'Tap for details'}
-            </p>
+          ) : !isCompact && !combinedParentLabel && node.notes ? (
+            <p className="text-[10px] mt-0.5 truncate text-gs-muted">{node.notes}</p>
           ) : null}
         </div>
       </div>
 
-      {/* Dominant Accepted Trait Category Row (when Colour-by-Trait mode is active) */}
+      {/* Dominant Accepted Trait Category Row */}
       {shadedByTrait && (
         <div
           title={
@@ -271,11 +248,7 @@ export const FamilyTreeNodeCard: React.FC<FamilyTreeNodeCardProps> = ({
                   .join(', ')}`
               : undefined
           }
-          className={`mt-2 pt-1.5 border-t flex items-center justify-between gap-1.5 ${
-            traitPalette
-              ? 'border-slate-900/10'
-              : 'border-slate-200/80'
-          }`}
+          className="mt-2 pt-1.5 border-t border-gs-border flex items-center justify-between gap-1.5"
         >
           {traitPalette && dominantTrait?.category ? (
             <>
@@ -297,19 +270,18 @@ export const FamilyTreeNodeCard: React.FC<FamilyTreeNodeCardProps> = ({
               </span>
             </>
           ) : (
-            <span className={`text-slate-500 truncate ${isCompact ? 'text-[10px]' : 'text-[11px]'}`}>
+            <span className={`text-gs-muted truncate ${isCompact ? 'text-[10px]' : 'text-[11px]'}`}>
               No shared traits
             </span>
           )}
         </div>
       )}
 
-      {/* Footer prompt if living and not claimed */}
       {!isSelf && !node.hasAccount && node.isLiving && !isCompact && !shadedByTrait && (
-        <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-sky-700 font-medium group-hover:text-sky-800">
+        <div className="mt-2 pt-1.5 border-t border-gs-border flex items-center justify-between text-[10px] text-gs-green font-semibold">
           <span className="flex items-center space-x-1">
-            <Mail className="w-2.5 h-2.5" />
-            <span>Invite / Link account</span>
+            <Mail className="w-2.5 h-2.5" aria-hidden="true" />
+            <span>Invite to GeoSmart</span>
           </span>
           <span>→</span>
         </div>

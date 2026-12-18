@@ -75,14 +75,14 @@ export const OverflowMenu: React.FC<OverflowMenuProps> = ({
         }}
         className={
           buttonClassName ||
-          'relative inline-flex min-h-10 min-w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#05224C]'
+          'relative inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-gs-border bg-gs-surface text-gs-muted transition hover:bg-gs-field hover:text-gs-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gs-green'
         }
       >
         <MoreVertical className={iconClassName} aria-hidden="true" />
         {hasIndicatorDot && (
           <span
             aria-hidden="true"
-            className="absolute right-2 top-2 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white"
+            className="absolute right-2 top-2 h-2 w-2 rounded-full bg-gs-ochre ring-2 ring-gs-surface"
           />
         )}
       </button>
@@ -91,13 +91,13 @@ export const OverflowMenu: React.FC<OverflowMenuProps> = ({
         <div
           role="menu"
           aria-label={label}
-          className={`absolute top-full z-50 mt-1.5 min-w-[200px] rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl ${
+          className={`absolute top-full z-50 mt-1.5 min-w-[200px] max-w-[calc(100vw-2rem)] rounded-2xl border border-gs-border bg-gs-surface py-1.5 shadow-xl ${
             align === 'right' ? 'right-0' : 'left-0'
           }`}
         >
           {items.map((item) => (
             <React.Fragment key={item.id}>
-              {item.dividerBefore && <div className="my-1 border-t border-slate-100" />}
+              {item.dividerBefore && <div className="my-1 border-t border-gs-border" />}
               <button
                 type="button"
                 role="menuitem"
@@ -107,17 +107,25 @@ export const OverflowMenu: React.FC<OverflowMenuProps> = ({
                   setOpen(false);
                   item.onClick();
                 }}
-                className={`flex w-full min-h-10 items-center justify-between gap-3 px-3.5 py-2 text-left text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                className={`flex w-full min-h-11 items-center justify-between gap-3 px-3.5 py-2 text-left text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
                   item.destructive
-                    ? 'text-red-600 hover:bg-red-50'
+                    ? 'text-gs-error-fg hover:bg-gs-error-bg'
                     : item.active
-                    ? 'bg-sky-50/70 font-semibold text-[#05224C]'
-                    : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900'
+                    ? 'bg-gs-green-tint font-semibold text-gs-green'
+                    : 'text-gs-text hover:bg-gs-field'
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-2.5">
                   {item.icon && (
-                    <span className={`shrink-0 ${item.destructive ? 'text-red-500' : 'text-slate-500'}`}>
+                    <span
+                      className={`shrink-0 ${
+                        item.destructive
+                          ? 'text-gs-error-fg'
+                          : item.active
+                          ? 'text-gs-green'
+                          : 'text-gs-muted'
+                      }`}
+                    >
                       {item.icon}
                     </span>
                   )}
@@ -125,9 +133,11 @@ export const OverflowMenu: React.FC<OverflowMenuProps> = ({
                 </span>
                 <span className="flex shrink-0 items-center gap-1.5">
                   {item.badge !== undefined && item.badge !== null && item.badge !== 0 && (
-                    <span className="text-[11px] font-bold text-[#05224C]">{item.badge}</span>
+                    <span className="text-[11px] font-bold text-gs-ochre tabular-nums">
+                      {item.badge}
+                    </span>
                   )}
-                  {item.active && <Check className="h-3.5 w-3.5 text-[#05224C]" aria-hidden="true" />}
+                  {item.active && <Check className="h-3.5 w-3.5 text-gs-green" aria-hidden="true" />}
                 </span>
               </button>
             </React.Fragment>

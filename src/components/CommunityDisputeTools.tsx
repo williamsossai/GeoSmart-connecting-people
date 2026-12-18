@@ -12,6 +12,7 @@ import {
   ScrollText,
   ShieldAlert,
   SplitSquareHorizontal,
+  X,
 } from 'lucide-react';
 import { formatFirestoreUiError } from '../lib/firebase.ts';
 import {
@@ -72,10 +73,10 @@ const TARGET_TYPE_OPTIONS: Array<{
   { id: 'lineage', label: 'Lineage claim', hint: 'Parentage, ancestor order, or family branch link' },
   { id: 'clan', label: 'Clan or kindred claim', hint: 'Compound, clan, or kindred affiliation' },
   { id: 'land', label: 'Land or boundary claim', hint: 'Community ward, compound, or shared land claim' },
-  { id: 'membership', label: 'Membership record', hint: 'Resident / extended role or member record' },
-  { id: 'directory_entry', label: 'Directory entry', hint: 'Person, organisation, or enterprise register listing' },
-  { id: 'verification', label: 'Verification record', hint: 'Submitted community record change or evidence note' },
-  { id: 'notice', label: 'Notice board post', hint: 'Accuracy or dispute about a community notice' },
+  { id: 'membership', label: 'Membership record', hint: 'Resident or extended member record' },
+  { id: 'directory_entry', label: 'Directory entry', hint: 'Person, organisation, or enterprise listing' },
+  { id: 'verification', label: 'Community record', hint: 'Submitted community record or evidence note' },
+  { id: 'notice', label: 'Community update', hint: 'Accuracy or dispute about a community update' },
   { id: 'other', label: 'Other community record', hint: 'Any other shared community detail' },
 ];
 
@@ -85,8 +86,8 @@ const TARGET_TYPE_LABELS: Record<CommunityDisputeTargetType, string> = {
   land: 'Land claim',
   membership: 'Membership record',
   directory_entry: 'Directory entry',
-  verification: 'Verification record',
-  notice: 'Notice post',
+  verification: 'Community record',
+  notice: 'Community update',
   other: 'Community record',
 };
 
@@ -97,13 +98,13 @@ const OUTCOME_OPTIONS: Array<{
 }> = [
   {
     id: 'dual_accounts_published',
-    label: 'Publish both accounts side by side (Contested)',
+    label: 'Show both accounts side by side (Contested)',
     description:
       'Marks the claim as Contested and keeps differing accounts visible side by side without overwriting either.',
   },
   {
     id: 'remains_contested',
-    label: 'Keep contested while evidence remains open',
+    label: 'Keep contested while more information is gathered',
     description:
       'Preserves all accounts side by side as Contested so nothing is silently overwritten.',
   },
@@ -111,45 +112,45 @@ const OUTCOME_OPTIONS: Array<{
     id: 'record_amended',
     label: 'Record amended under community rules',
     description:
-      'Records that stewards verified a correction under the rules while keeping the full history intact.',
+      'Records that community leaders verified a correction under the rules while keeping the full history intact.',
   },
   {
     id: 'dismissed',
-    label: 'Dismiss dispute under community rules',
+    label: 'Dismiss under community rules',
     description:
-      'Closes the flag after review while keeping the reason and full audit trail visible.',
+      'Closes the flag after review while keeping the reason and full record of decisions visible.',
   },
 ];
 
 function formatDisputeStatusLabel(status: CommunityDisputeStatus): string {
   if (status === 'contested') return 'Contested';
-  if (status === 'under_review') return 'Under steward review';
+  if (status === 'under_review') return 'Under review';
   if (status === 'resolved') return 'Resolved';
   if (status === 'dismissed') return 'Dismissed';
   return 'Open';
 }
 
 function formatDisputeStatusClass(status: CommunityDisputeStatus): string {
-  if (status === 'contested') return 'text-amber-900';
-  if (status === 'under_review') return 'text-sky-900';
-  if (status === 'resolved') return 'text-emerald-800';
-  if (status === 'dismissed') return 'text-slate-600';
-  return 'text-[#05224C]';
+  if (status === 'contested') return 'text-gs-warning-fg';
+  if (status === 'under_review') return 'text-gs-green';
+  if (status === 'resolved') return 'text-gs-success-fg';
+  if (status === 'dismissed') return 'text-gs-muted';
+  return 'text-gs-text';
 }
 
 function formatOutcomeLabel(outcome: CommunityDisputeOutcome): string {
-  if (outcome === 'dual_accounts_published') return 'Both accounts published side by side (Contested)';
-  if (outcome === 'remains_contested') return 'Remains contested (alternative accounts preserved)';
+  if (outcome === 'dual_accounts_published') return 'Both accounts shown side by side (Contested)';
+  if (outcome === 'remains_contested') return 'Remains contested (alternative accounts kept)';
   if (outcome === 'record_amended') return 'Record amended under community rules';
   if (outcome === 'dismissed') return 'Dismissed under community rules';
-  return 'Pending steward decision';
+  return 'Waiting for decision';
 }
 
 function formatAuditActionLabel(action: string): string {
   if (action === 'flagged') return 'Record flagged';
   if (action === 'alternative_account_added') return 'Alternative account added';
-  if (action === 'steward_review_started') return 'Steward review started';
-  if (action === 'steward_decision_recorded') return 'Two-steward decision recorded';
+  if (action === 'steward_review_started') return 'Leader review started';
+  if (action === 'steward_decision_recorded') return 'Two-leader decision recorded';
   return action.replace(/_/g, ' ');
 }
 
@@ -246,13 +247,12 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
     return map;
   }, [allActions]);
 
-  // Lookup existing records so disputes display clear human context and know involved UIDs
   const recordLookup = useMemo(() => {
     const map = new Map<string, ResolvedTargetSummary>();
     for (const m of memberships) {
       map.set(`membership:${m.personUid}`, {
         title: m.personDisplayName,
-        detail: `${m.memberType === 'extended' ? 'Extended member' : 'Resident'} · Tier: ${m.verificationTier}`,
+        detail: `${m.memberType === 'extended' ? 'Extended member' : 'Resident'} · ${m.verificationTier}`,
         ownerUids: [m.personUid],
       });
     }
@@ -276,13 +276,13 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
     for (const v of verifications) {
       map.set(`verification:${v.id}`, {
         title: `${v.recordType.replace(/_/g, ' ')} (${v.tier})`,
-        detail: v.evidenceNote || 'Community verification record',
+        detail: v.evidenceNote || 'Community record',
         ownerUids: [v.createdByUid, v.subjectUid].filter(Boolean),
       });
       if (v.recordType === 'lineage') {
         map.set(`lineage:${v.id}`, {
           title: `Lineage note (${v.tier})`,
-          detail: v.evidenceNote || 'Community lineage verification',
+          detail: v.evidenceNote || 'Community lineage record',
           ownerUids: [v.createdByUid, v.subjectUid].filter(Boolean),
         });
       }
@@ -311,7 +311,6 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
     return map;
   }, [memberships, directoryEntries, verifications, heritageLinks, notices]);
 
-  // Selectable records for the flag form when user chooses a target type manually
   const recordCandidatesForType = useMemo(() => {
     if (targetType === 'membership') {
       return memberships.map((m) => ({
@@ -435,8 +434,8 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
       onClearPrefill();
       await onRefresh(
         initialAltAccount.trim()
-          ? 'Record flagged with your alternative account recorded side by side (marked Contested).'
-          : 'Record flagged for community steward review under the published rules.',
+          ? 'Record flagged with your alternative account saved side by side (marked Contested).'
+          : 'Record flagged for community leaders to review under the published rules.',
       );
     } catch (err) {
       setErrorMsg(formatFirestoreUiError(err, 'Could not submit this flag right now.'));
@@ -472,7 +471,7 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
       await markDisputeUnderReviewFs(uid, communityId, reviewTarget.id, reviewRuleClause);
       setReviewTarget(null);
       setReviewRuleClause('Published community rules');
-      await onRefresh('Marked under steward review with the rule reference logged.');
+      await onRefresh('Marked under review with the rule reference logged.');
     } catch (err) {
       setErrorMsg(formatFirestoreUiError(err, 'Could not start review.'));
     } finally {
@@ -486,7 +485,7 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
     const cleanDecision = decideNote.trim();
     const cleanClause = decideClause.trim() || 'Published community rules';
     if (cleanDecision.length < 3) {
-      setErrorMsg('Enter the steward decision note (at least 3 characters).');
+      setErrorMsg('Enter the decision note (at least 3 characters).');
       return;
     }
     const targetInfo =
@@ -518,10 +517,10 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
       setDecideTarget(null);
       setDecideNote('');
       await onRefresh(
-        'Decision proposed. A second steward must agree before the decision takes effect.',
+        'Decision proposed. A second community leader must agree before it takes effect.',
       );
     } catch (err) {
-      setErrorMsg(formatFirestoreUiError(err, 'Could not propose dispute decision.'));
+      setErrorMsg(formatFirestoreUiError(err, 'Could not propose decision.'));
     } finally {
       setBusyKey(null);
     }
@@ -532,9 +531,9 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
     setErrorMsg(null);
     try {
       await approveAndExecuteStewardActionFs(uid, communityId, act.id);
-      await onRefresh('Two-steward decision recorded and logged to the dispute audit trail.');
+      await onRefresh('Two-leader decision recorded and logged.');
     } catch (err) {
-      setErrorMsg(formatFirestoreUiError(err, 'Could not apply dispute decision.'));
+      setErrorMsg(formatFirestoreUiError(err, 'Could not apply decision.'));
     } finally {
       setBusyKey(null);
     }
@@ -545,7 +544,7 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
     setErrorMsg(null);
     try {
       await rejectStewardActionFs(uid, communityId, act.id);
-      await onRefresh('Declined proposed dispute decision.');
+      await onRefresh('Declined proposed decision.');
     } catch (err) {
       setErrorMsg(formatFirestoreUiError(err, 'Could not decline proposal.'));
     } finally {
@@ -554,28 +553,28 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      {/* Header & How Disputes Work */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-2xs space-y-4">
+    <div className="space-y-4">
+      {/* Header & How Corrections Work */}
+      <section className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-          <div className="space-y-1">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-              <Scale className="w-5 h-5 text-[#05224C]" />
-              <span>Dispute &amp; Correction Tools</span>
+          <div className="space-y-1 min-w-0">
+            <h2 className="text-[16px] sm:text-[18px] font-bold text-gs-text flex items-center gap-2">
+              <Scale className="w-5 h-5 text-gs-green shrink-0" />
+              <span>Corrections &amp; disputes</span>
             </h2>
-            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              Any confirmed member can flag a membership, lineage link, clan or land claim, directory listing, or notice with a reason. Where accounts differ, alternative accounts stay recorded side by side and marked{' '}
-              <span className="font-semibold text-amber-900">Contested</span> — never silently overwritten.
+            <p className="text-[13px] text-gs-muted leading-relaxed">
+              Any confirmed member can flag a record that needs correction. Where accounts differ, alternative accounts stay recorded side by side and marked{' '}
+              <span className="font-semibold text-gs-warning-fg">Contested</span> — never silently overwritten.
             </p>
           </div>
           <div className="flex flex-wrap gap-2 shrink-0">
             <button
               type="button"
               onClick={onOpenRules}
-              className="min-h-11 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5"
+              className="min-h-11 px-3.5 py-2 rounded-xl border border-gs-border bg-gs-surface hover:bg-gs-bg text-[12px] font-semibold text-gs-text inline-flex items-center gap-1.5"
             >
-              <BookOpen className="w-4 h-4 text-[#05224C]" />
-              <span>Read community rules</span>
+              <BookOpen className="w-4 h-4 text-gs-green" />
+              <span>Community rules</span>
             </button>
             <button
               type="button"
@@ -588,7 +587,7 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                   setErrorMsg(null);
                 }
               }}
-              className="min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition"
+              className="min-h-11 px-4 py-2 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-[13px] font-semibold inline-flex items-center gap-1.5 transition"
             >
               <Flag className="w-4 h-4" />
               <span>{showFlagForm ? 'Close form' : 'Flag a record'}</span>
@@ -597,23 +596,23 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
         </div>
 
         {/* Plain-language guarantees */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1">
-            <p className="font-bold text-slate-900">1. Side-by-side accounts</p>
-            <p className="text-slate-600">
-              Differing lineage, clan, or land claims stay visible together rather than replacing one another.
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[12px]">
+          <div className="rounded-xl border border-gs-border bg-gs-bg p-3 space-y-1">
+            <p className="font-semibold text-gs-text">1. Side-by-side accounts</p>
+            <p className="text-gs-muted">
+              Differing lineage, clan, or land accounts stay visible together rather than replacing one another.
             </p>
           </div>
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1">
-            <p className="font-bold text-slate-900">2. Review under community rules</p>
-            <p className="text-slate-600">
-              Stewards review flags under {communityName}&rsquo;s published rules; two stewards must agree on final decisions.
+          <div className="rounded-xl border border-gs-border bg-gs-bg p-3 space-y-1">
+            <p className="font-semibold text-gs-text">2. Reviewed under rules</p>
+            <p className="text-gs-muted">
+              Community leaders review flags under {communityName}&rsquo;s rules; two leaders must agree on final decisions.
             </p>
           </div>
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-1">
-            <p className="font-bold text-slate-900">3. Full audit trail &amp; outcome</p>
-            <p className="text-slate-600">
-              Every action is permanently logged so everyone involved can see the reasoning and outcome.
+          <div className="rounded-xl border border-gs-border bg-gs-bg p-3 space-y-1">
+            <p className="font-semibold text-gs-text">3. Permanent decision log</p>
+            <p className="text-gs-muted">
+              Every step is logged so everyone involved can see the reasoning and outcome.
             </p>
           </div>
         </div>
@@ -621,26 +620,26 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
         {errorMsg && (
           <div
             role="alert"
-            className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs sm:text-sm flex items-start gap-2.5"
+            className="p-3.5 rounded-xl bg-gs-error-bg border border-gs-error-fg/20 text-gs-error-fg text-[13px] flex items-start gap-2.5"
           >
-            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>
         )}
 
-        {/* Flag / Raise Dispute Form */}
+        {/* Flag / Raise Correction Form */}
         {showFlagForm && (
           <form
             onSubmit={handleSubmitFlag}
-            className="rounded-xl border border-slate-300 bg-slate-50/80 p-4 sm:p-5 space-y-4"
+            className="rounded-2xl border border-gs-border bg-gs-bg p-4 sm:p-5 space-y-4"
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm sm:text-base font-bold text-[#05224C]">
-                  Flag a Record or Raise a Correction
+                <h3 className="text-[15px] font-bold text-gs-text">
+                  Flag a record or suggest a correction
                 </h3>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Visible only to confirmed members and stewards of {communityName}.
+                <p className="text-[12px] text-gs-muted mt-0.5">
+                  Visible only to confirmed members and leaders of {communityName}.
                 </p>
               </div>
               {prefillTarget && (
@@ -651,7 +650,7 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                     setSelectedTargetId('');
                     setSubjectLabel('');
                   }}
-                  className="text-xs font-semibold text-[#05224C] underline self-start"
+                  className="text-[12px] font-semibold text-gs-green underline self-start"
                 >
                   Choose a different record
                 </button>
@@ -660,8 +659,8 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  What kind of record?
+                <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                  Kind of record
                 </label>
                 <select
                   value={targetType}
@@ -669,7 +668,7 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                     setTargetType(e.target.value as CommunityDisputeTargetType);
                     setSelectedTargetId('');
                   }}
-                  className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+                  className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                 >
                   {TARGET_TYPE_OPTIONS.map((opt) => (
                     <option key={opt.id} value={opt.id}>
@@ -681,13 +680,13 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
 
               {recordCandidatesForType.length > 0 ? (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                  <label className="block text-[12px] font-semibold text-gs-muted mb-1">
                     Specific record (optional)
                   </label>
                   <select
                     value={selectedTargetId}
                     onChange={(e) => setSelectedTargetId(e.target.value)}
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+                    className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                   >
                     <option value="">General or not listed below</option>
                     {recordCandidatesForType.map((c) => (
@@ -699,7 +698,7 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                  <label className="block text-[12px] font-semibold text-gs-muted mb-1">
                     Topic or claim name
                   </label>
                   <input
@@ -708,7 +707,7 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                     value={subjectLabel}
                     onChange={(e) => setSubjectLabel(e.target.value)}
                     placeholder="e.g. Umueze compound founder lineage"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+                    className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                   />
                 </div>
               )}
@@ -716,7 +715,7 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
 
             {recordCandidatesForType.length > 0 && !selectedTargetId && (
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                <label className="block text-[12px] font-semibold text-gs-muted mb-1">
                   Subject or claim title (optional)
                 </label>
                 <input
@@ -725,14 +724,14 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                   value={subjectLabel}
                   onChange={(e) => setSubjectLabel(e.target.value)}
                   placeholder="Name the person, lineage link, compound, or entry concerned"
-                  className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+                  className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                 />
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                Reason for flagging (Required)
+              <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                Reason for flagging
               </label>
               <textarea
                 rows={3}
@@ -742,24 +741,24 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                 value={flagReason}
                 onChange={(e) => setFlagReason(e.target.value)}
                 placeholder="Explain clearly what needs correction or why accounts differ."
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+                className="w-full px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-surface text-gs-text"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                Alternative account to display side by side (Optional)
+              <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                Alternative account to show side by side (optional)
               </label>
               <textarea
                 rows={3}
                 maxLength={1200}
                 value={initialAltAccount}
                 onChange={(e) => setInitialAltAccount(e.target.value)}
-                placeholder="For contested lineage, clan, or land claims, share the alternative family or oral history account so both versions are kept side by side."
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+                placeholder="Share the alternative family or oral history account so both versions are kept side by side."
+                className="w-full px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-surface text-gs-text"
               />
-              <p className="text-[11px] text-slate-600 mt-1">
-                Adding an alternative account marks the record as Contested immediately without deleting or overwriting anything.
+              <p className="text-[12px] text-gs-muted mt-1">
+                Adding an alternative account marks the record as Contested without deleting or overwriting anything.
               </p>
             </div>
 
@@ -770,16 +769,16 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                   setShowFlagForm(false);
                   onClearPrefill();
                 }}
-                className="w-full sm:w-auto min-h-11 px-4 py-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700"
+                className="w-full sm:w-auto min-h-11 px-4 py-2 rounded-xl border border-gs-border bg-gs-surface text-[14px] font-semibold text-gs-text"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={busyKey === 'flag_submit'}
-                className="w-full sm:flex-1 min-h-11 px-5 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold disabled:opacity-50"
+                className="w-full sm:flex-1 min-h-11 px-5 py-2 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-[14px] font-semibold disabled:opacity-50"
               >
-                {busyKey === 'flag_submit' ? 'Submitting…' : 'Submit flag for steward review'}
+                {busyKey === 'flag_submit' ? 'Submitting…' : 'Submit flag for review'}
               </button>
             </div>
           </form>
@@ -787,9 +786,9 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
 
         {/* Filter Bar */}
         <div
-          className="flex flex-wrap gap-2"
+          className="flex flex-wrap gap-1.5"
           role="group"
-          aria-label="Filter disputes and corrections"
+          aria-label="Filter corrections and disputes"
         >
           {(
             [
@@ -804,10 +803,10 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
               key={opt.id}
               type="button"
               onClick={() => setFilterMode(opt.id)}
-              className={`min-h-11 px-3.5 py-2 rounded-xl border text-xs font-semibold transition ${
+              className={`min-h-11 px-3 py-2 rounded-xl border text-[12px] font-semibold transition ${
                 filterMode === opt.id
-                  ? 'bg-[#05224C] text-white border-[#05224C]'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  ? 'bg-gs-green text-white border-gs-green'
+                  : 'bg-gs-surface text-gs-text border-gs-border hover:bg-gs-bg'
               }`}
             >
               {opt.label}
@@ -818,15 +817,15 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
 
       {/* Disputes List */}
       {filteredDisputes.length === 0 ? (
-        <section className="bg-white rounded-2xl border border-slate-200 p-8 text-center shadow-2xs space-y-2">
-          <Scale className="w-7 h-7 text-slate-400 mx-auto" />
-          <p className="text-sm font-bold text-slate-800">
+        <section className="bg-gs-surface rounded-2xl border border-gs-border p-8 text-center space-y-2">
+          <Scale className="w-7 h-7 text-gs-muted mx-auto" />
+          <p className="text-[14px] font-semibold text-gs-text">
             {disputes.length === 0
               ? 'No flagged records or contested claims right now'
-              : 'No disputes match that filter'}
+              : 'No items match that filter'}
           </p>
-          <p className="text-xs text-slate-600 max-w-md mx-auto">
-            Confirmed members can flag any record that needs correction or record alternative accounts side by side when community histories differ.
+          <p className="text-[13px] text-gs-muted max-w-md mx-auto">
+            Confirmed members can flag any record that needs correction or save alternative accounts side by side when histories differ.
           </p>
         </section>
       ) : (
@@ -866,27 +865,27 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
             return (
               <article
                 key={dispute.id}
-                className={`bg-white rounded-2xl border p-4 sm:p-6 shadow-2xs space-y-4 ${
+                className={`bg-gs-surface rounded-2xl border p-4 sm:p-5 space-y-4 ${
                   focusDisputeId === dispute.id
-                    ? 'border-[#05224C] ring-1 ring-[#05224C]'
-                    : 'border-slate-200'
+                    ? 'border-gs-green ring-1 ring-gs-green'
+                    : 'border-gs-border'
                 }`}
               >
                 {/* Header */}
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 border-b border-gs-border pb-3">
                   <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                      <span className="font-bold text-[#05224C]">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
+                      <span className="font-semibold text-gs-green">
                         {TARGET_TYPE_LABELS[dispute.targetRecordType]}
                       </span>
-                      <span className="text-slate-400">·</span>
-                      <span className={`font-bold ${formatDisputeStatusClass(dispute.status)}`}>
+                      <span className="text-gs-muted">·</span>
+                      <span className={`font-semibold ${formatDisputeStatusClass(dispute.status)}`}>
                         {formatDisputeStatusLabel(dispute.status)}
                       </span>
                       {isContested && (
                         <>
-                          <span className="text-slate-400">·</span>
-                          <span className="font-semibold text-amber-900 inline-flex items-center gap-1">
+                          <span className="text-gs-muted">·</span>
+                          <span className="font-semibold text-gs-warning-fg inline-flex items-center gap-1">
                             <SplitSquareHorizontal className="w-3.5 h-3.5" />
                             <span>Side-by-side accounts kept</span>
                           </span>
@@ -894,17 +893,17 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                       )}
                       {involved && (
                         <>
-                          <span className="text-slate-400">·</span>
-                          <span className="font-semibold text-emerald-800">You are involved</span>
+                          <span className="text-gs-muted">·</span>
+                          <span className="font-semibold text-gs-success-fg">You are involved</span>
                         </>
                       )}
                     </div>
 
-                    <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                    <h3 className="text-[15px] font-bold text-gs-text">
                       {targetInfo?.title || `${TARGET_TYPE_LABELS[dispute.targetRecordType]} dispute`}
                     </h3>
-                    <p className="text-xs text-slate-600">
-                      Flagged by <span className="font-semibold text-slate-800">{dispute.raisedByName}</span> ·{' '}
+                    <p className="text-[12px] text-gs-muted">
+                      Flagged by <span className="font-semibold text-gs-text">{dispute.raisedByName}</span> ·{' '}
                       {formatDateTime(dispute.createdAt)}
                     </p>
                   </div>
@@ -913,37 +912,35 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                 {/* Side-by-Side Accounts Comparison (never overwritten) */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                   {/* Left: Flagged Record & Reason */}
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 sm:p-4 space-y-2">
-                    <p className="text-xs font-bold uppercase tracking-wide text-slate-600">
-                      Original Record &amp; Flagged Concern
+                  <div className="rounded-xl border border-gs-border bg-gs-bg p-3.5 space-y-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-gs-muted">
+                      Original record &amp; concern
                     </p>
                     {targetInfo && (
-                      <p className="text-xs text-slate-700 bg-white border border-slate-200 rounded-lg p-2.5">
-                        <span className="font-semibold text-slate-900">Current record:</span>{' '}
+                      <p className="text-[12px] text-gs-muted bg-gs-surface border border-gs-border rounded-lg p-2.5">
+                        <span className="font-semibold text-gs-text">Current record:</span>{' '}
                         {targetInfo.detail}
                       </p>
                     )}
-                    <p className="text-xs sm:text-sm text-slate-900 leading-relaxed whitespace-pre-wrap">
+                    <p className="text-[13px] text-gs-text leading-relaxed whitespace-pre-wrap">
                       {dispute.reason}
                     </p>
                   </div>
 
                   {/* Right: Alternative Accounts Side by Side */}
                   <div
-                    className={`rounded-xl border p-3.5 sm:p-4 space-y-2.5 ${
+                    className={`rounded-xl border p-3.5 space-y-2.5 ${
                       isContested
-                        ? 'border-amber-300 bg-amber-50/40'
-                        : 'border-slate-200 bg-white'
+                        ? 'border-gs-warning-fg/25 bg-gs-warning-bg/60'
+                        : 'border-gs-border bg-gs-surface'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-bold uppercase tracking-wide text-amber-950">
-                        Alternative Accounts Side by Side ({dispute.alternativeAccounts.length})
-                      </p>
-                    </div>
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-gs-warning-fg">
+                      Alternative accounts side by side ({dispute.alternativeAccounts.length})
+                    </p>
 
                     {dispute.alternativeAccounts.length === 0 ? (
-                      <p className="text-xs text-slate-600 leading-relaxed">
+                      <p className="text-[12px] text-gs-muted leading-relaxed">
                         No alternative account recorded yet. Any confirmed member can add another account side by side without overwriting the existing claim.
                       </p>
                     ) : (
@@ -951,16 +948,16 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                         {dispute.alternativeAccounts.map((alt, idx) => (
                           <div
                             key={alt.id}
-                            className="rounded-lg border border-amber-200 bg-white p-3 space-y-1"
+                            className="rounded-lg border border-gs-border bg-gs-surface p-3 space-y-1"
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-600">
-                              <span className="font-bold text-slate-900">
+                            <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-gs-muted">
+                              <span className="font-semibold text-gs-text">
                                 Account {idx + 1} · {alt.authorName}
                                 {alt.authorUid === uid ? ' (You)' : ''}
                               </span>
                               <span>{formatDateTime(alt.recordedAtIso)}</span>
                             </div>
-                            <p className="text-xs sm:text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
+                            <p className="text-[13px] text-gs-text leading-relaxed whitespace-pre-wrap">
                               {alt.accountText}
                             </p>
                           </div>
@@ -976,17 +973,17 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                           setAltAccountText('');
                           setErrorMsg(null);
                         }}
-                        className="min-h-11 px-3.5 py-2 rounded-xl border border-amber-400 bg-white hover:bg-amber-50 text-xs font-semibold text-amber-950 inline-flex items-center gap-1.5"
+                        className="min-h-11 px-3.5 py-2 rounded-xl border border-gs-border bg-gs-surface hover:bg-gs-bg text-[12px] font-semibold text-gs-text inline-flex items-center gap-1.5"
                       >
-                        <MessageSquarePlus className="w-4 h-4" />
-                        <span>Add alternative account side by side</span>
+                        <MessageSquarePlus className="w-4 h-4 text-gs-green" />
+                        <span>Add alternative account</span>
                       </button>
                     )}
 
                     {altComposerDisputeId === dispute.id && (
                       <form
                         onSubmit={(e) => void handleAddAltAccount(e, dispute.id)}
-                        className="space-y-2.5 pt-2 border-t border-amber-200"
+                        className="space-y-2.5 pt-2 border-t border-gs-border"
                       >
                         <textarea
                           rows={3}
@@ -996,7 +993,7 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                           value={altAccountText}
                           onChange={(e) => setAltAccountText(e.target.value)}
                           placeholder="Share the differing lineage, clan, land, or record account. Existing accounts remain intact."
-                          className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-xl bg-white"
+                          className="w-full px-3 py-2 text-[13px] border border-gs-border rounded-xl bg-gs-surface text-gs-text"
                         />
                         <div className="flex flex-col-reverse sm:flex-row gap-2">
                           <button
@@ -1005,14 +1002,14 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                               setAltComposerDisputeId(null);
                               setAltAccountText('');
                             }}
-                            className="min-h-11 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                            className="min-h-11 px-3.5 py-2 rounded-xl border border-gs-border bg-gs-surface text-[12px] font-semibold text-gs-text"
                           >
                             Cancel
                           </button>
                           <button
                             type="submit"
                             disabled={busyKey === `alt_${dispute.id}`}
-                            className="flex-1 min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold disabled:opacity-50"
+                            className="flex-1 min-h-11 px-4 py-2 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-[12px] font-semibold disabled:opacity-50"
                           >
                             {busyKey === `alt_${dispute.id}`
                               ? 'Saving…'
@@ -1024,66 +1021,66 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                   </div>
                 </div>
 
-                {/* Steward Outcome (Visible to everyone involved & confirmed members) */}
+                {/* Leader Outcome */}
                 {(dispute.outcome !== 'pending' || dispute.stewardDecision) && (
                   <div
-                    className={`rounded-xl border p-3.5 sm:p-4 space-y-1.5 ${
+                    className={`rounded-xl border p-3.5 space-y-1.5 ${
                       dispute.status === 'resolved'
-                        ? 'border-emerald-200 bg-emerald-50/60'
+                        ? 'border-gs-success-fg/20 bg-gs-success-bg'
                         : dispute.status === 'dismissed'
-                          ? 'border-slate-200 bg-slate-50'
-                          : 'border-amber-200 bg-amber-50/60'
+                          ? 'border-gs-border bg-gs-bg'
+                          : 'border-gs-warning-fg/20 bg-gs-warning-bg'
                     }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-bold text-slate-900 inline-flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4 text-[#05224C] shrink-0" />
-                        <span>Steward Outcome: {formatOutcomeLabel(dispute.outcome)}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                      <span className="font-semibold text-gs-text inline-flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-gs-green shrink-0" />
+                        <span>Decision: {formatOutcomeLabel(dispute.outcome)}</span>
                       </span>
                       {linkedAction?.rulesClause && (
-                        <span className="text-slate-700 font-medium">
+                        <span className="text-gs-muted font-medium">
                           Rule: {linkedAction.rulesClause}
                         </span>
                       )}
                     </div>
-                    <p className="text-xs sm:text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
+                    <p className="text-[13px] text-gs-text leading-relaxed whitespace-pre-wrap">
                       {dispute.stewardDecision}
                     </p>
                     {dispute.stewardApproverUids.length > 0 && (
-                      <p className="text-[11px] text-slate-600">
-                        Agreed by stewards:{' '}
+                      <p className="text-[11px] text-gs-muted">
+                        Agreed by:{' '}
                         {dispute.stewardApproverUids
-                          .map((suid) => memberNameByUid.get(suid) || 'Steward')
+                          .map((suid) => memberNameByUid.get(suid) || 'Community leader')
                           .join(', ')}
                       </p>
                     )}
                   </div>
                 )}
 
-                {/* Pending Dual-Steward Decision Proposal Banner */}
+                {/* Pending Dual-Leader Decision Proposal Banner */}
                 {pendingResolveProposal && (
-                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-2.5">
+                  <div className="rounded-xl border border-gs-warning-fg/25 bg-gs-warning-bg p-3.5 space-y-2.5">
                     <div className="space-y-1">
-                      <p className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
+                      <p className="text-[12px] font-semibold text-gs-warning-fg flex items-center gap-1.5">
                         <Clock className="w-4 h-4 shrink-0" />
                         <span>
-                          Proposed steward decision (waiting for two-steward agreement)
+                          Proposed decision (waiting for a 2nd leader to agree)
                         </span>
                       </p>
-                      <p className="text-xs text-slate-800">
+                      <p className="text-[12px] text-gs-text">
                         <span className="font-semibold">Proposed outcome:</span>{' '}
                         {formatOutcomeLabel(
                           pendingResolveProposal.proposedData?.disputeOutcome || 'remains_contested',
                         )}
                       </p>
                       {pendingResolveProposal.proposedData?.stewardDecision && (
-                        <p className="text-xs text-slate-800 bg-white border border-amber-200 rounded-lg p-2.5">
+                        <p className="text-[12px] text-gs-text bg-gs-surface border border-gs-border rounded-lg p-2.5">
                           {pendingResolveProposal.proposedData.stewardDecision}
                         </p>
                       )}
-                      <p className="text-[11px] text-slate-600">
+                      <p className="text-[11px] text-gs-muted">
                         Proposed by{' '}
-                        {memberNameByUid.get(pendingResolveProposal.initiatorStewardUid) || 'Steward'} · Rule:{' '}
+                        {memberNameByUid.get(pendingResolveProposal.initiatorStewardUid) || 'Community leader'} · Rule:{' '}
                         {pendingResolveProposal.rulesClause || 'Published community rules'}
                       </p>
                     </div>
@@ -1096,17 +1093,17 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                               type="button"
                               disabled={busyKey === `agree_${pendingResolveProposal.id}`}
                               onClick={() => void handleAgreeDecision(pendingResolveProposal)}
-                              className="min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold disabled:opacity-50"
+                              className="min-h-11 px-4 py-2 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-[12px] font-semibold disabled:opacity-50"
                             >
                               {busyKey === `agree_${pendingResolveProposal.id}`
                                 ? 'Applying…'
-                                : 'Agree & Record Decision'}
+                                : 'Agree & record decision'}
                             </button>
                             <button
                               type="button"
                               disabled={busyKey === `reject_${pendingResolveProposal.id}`}
                               onClick={() => void handleRejectDecision(pendingResolveProposal)}
-                              className="min-h-11 px-4 py-2 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs font-semibold disabled:opacity-50"
+                              className="min-h-11 px-4 py-2 rounded-xl border border-gs-error-fg/25 bg-gs-surface hover:bg-gs-error-bg text-gs-error-fg text-[12px] font-semibold disabled:opacity-50"
                             >
                               {busyKey === `reject_${pendingResolveProposal.id}`
                                 ? 'Declining…'
@@ -1118,15 +1115,15 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                             type="button"
                             disabled={busyKey === `agree_${pendingResolveProposal.id}`}
                             onClick={() => void handleAgreeDecision(pendingResolveProposal)}
-                            className="min-h-11 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold disabled:opacity-50"
+                            className="min-h-11 px-4 py-2 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-[12px] font-semibold disabled:opacity-50"
                           >
                             {busyKey === `agree_${pendingResolveProposal.id}`
                               ? 'Applying…'
                               : 'Apply agreed decision'}
                           </button>
                         ) : (
-                          <p className="text-xs font-medium text-amber-900">
-                            Proposed by you — waiting for a second steward to agree.
+                          <p className="text-[12px] font-medium text-gs-warning-fg">
+                            Proposed by you — waiting for a second leader to agree.
                           </p>
                         )}
                       </div>
@@ -1134,8 +1131,8 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                   </div>
                 )}
 
-                {/* Action Row: Steward Controls & Audit Trail Toggle */}
-                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                {/* Action Row: Leader Controls & Decision Log Toggle */}
+                <div className="pt-2 border-t border-gs-border flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap gap-2">
                     {isGovSteward &&
                       (dispute.status === 'open' || dispute.status === 'contested') && (
@@ -1145,9 +1142,9 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                             setReviewTarget(dispute);
                             setReviewRuleClause('Published community rules');
                           }}
-                          className="min-h-11 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#05224C]"
+                          className="min-h-11 px-3.5 py-2 rounded-xl border border-gs-border bg-gs-surface hover:bg-gs-bg text-[12px] font-semibold text-gs-green"
                         >
-                          Start review under rules
+                          Start review
                         </button>
                       )}
 
@@ -1169,11 +1166,11 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                             setDecideClause('Published community rules');
                             setDecideNote('');
                           }}
-                          className="min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold disabled:opacity-50"
+                          className="min-h-11 px-4 py-2 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-[12px] font-semibold disabled:opacity-50"
                         >
                           {govStewardCount < 2
-                            ? 'Need 2 stewards to record decision'
-                            : 'Propose decision (2 stewards)'}
+                            ? 'Need 2 leaders to decide'
+                            : 'Propose decision (2 leaders)'}
                         </button>
                       )}
                   </div>
@@ -1186,10 +1183,10 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                         [dispute.id]: !prev[dispute.id],
                       }))
                     }
-                    className="min-h-11 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5"
+                    className="min-h-11 px-3.5 py-2 rounded-xl border border-gs-border bg-gs-bg hover:bg-gs-field text-[12px] font-semibold text-gs-text inline-flex items-center gap-1.5"
                   >
-                    <ScrollText className="w-4 h-4 text-[#05224C]" />
-                    <span>Audit trail ({dispute.auditTrail.length})</span>
+                    <ScrollText className="w-4 h-4 text-gs-green" />
+                    <span>Record of decisions ({dispute.auditTrail.length})</span>
                     {showAudit ? (
                       <ChevronUp className="w-4 h-4" />
                     ) : (
@@ -1198,28 +1195,28 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                   </button>
                 </div>
 
-                {/* Full Audit Trail */}
+                {/* Full Decision Log */}
                 {showAudit && (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
-                    <p className="text-xs font-bold uppercase tracking-wide text-slate-600">
-                      Full Audit Trail (Append-Only)
+                  <div className="rounded-xl border border-gs-border bg-gs-bg p-3.5 space-y-2.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-gs-muted">
+                      Record of decisions (permanent)
                     </p>
                     <ol className="space-y-2">
                       {dispute.auditTrail.map((entry) => (
                         <li
                           key={entry.id}
-                          className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs space-y-0.5"
+                          className="rounded-lg border border-gs-border bg-gs-surface p-2.5 text-[12px] space-y-0.5"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-bold text-[#05224C]">
+                            <span className="font-semibold text-gs-green">
                               {formatAuditActionLabel(entry.action)}
                             </span>
-                            <span className="text-[11px] text-slate-500">
+                            <span className="text-[11px] text-gs-muted">
                               {memberNameByUid.get(entry.actorUid) || 'Member'} ·{' '}
                               {formatDateTime(entry.recordedAtIso)}
                             </span>
                           </div>
-                          {entry.note && <p className="text-slate-700 leading-relaxed">{entry.note}</p>}
+                          {entry.note && <p className="text-gs-text leading-relaxed">{entry.note}</p>}
                         </li>
                       ))}
                     </ol>
@@ -1231,33 +1228,33 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
         </div>
       )}
 
-      {/* MODAL: Steward Start Review Under Community Rules */}
+      {/* MODAL: Start Review Under Community Rules */}
       {reviewTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh]">
-            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between shrink-0">
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="max-w-md w-full bg-gs-surface rounded-t-2xl sm:rounded-2xl border border-gs-border overflow-hidden flex flex-col max-h-[92dvh]">
+            <div className="px-5 py-4 border-b border-gs-border flex items-center justify-between shrink-0">
               <div>
-                <h3 className="font-bold text-base">Start Steward Review Under Rules</h3>
-                <p className="text-xs text-slate-200 mt-0.5">
-                  Logged permanently in the dispute audit trail
+                <h3 className="font-bold text-[16px] text-gs-text">Start review under rules</h3>
+                <p className="text-[12px] text-gs-muted mt-0.5">
+                  Logged permanently in the record of decisions
                 </p>
               </div>
               <button
                 type="button"
                 aria-label="Close"
                 onClick={() => setReviewTarget(null)}
-                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-slate-200 hover:text-white font-bold"
+                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl text-gs-muted hover:text-gs-text"
               >
-                ✕
+                <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleStartReview} className="p-5 space-y-4 overflow-y-auto">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
-                <p className="font-bold text-slate-900">Published rules excerpt:</p>
+              <div className="rounded-xl border border-gs-border bg-gs-bg p-3 text-[12px] text-gs-muted space-y-1">
+                <p className="font-semibold text-gs-text">Published rules excerpt:</p>
                 <p className="line-clamp-4 whitespace-pre-wrap">{communityRulesText}</p>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                <label className="block text-[12px] font-semibold text-gs-muted mb-1">
                   Rule or section applied
                 </label>
                 <input
@@ -1267,23 +1264,23 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                   value={reviewRuleClause}
                   onChange={(e) => setReviewRuleClause(e.target.value)}
                   placeholder="e.g. Lineage & contested accounts section"
-                  className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                  className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                 />
               </div>
               <div className="flex flex-col-reverse sm:flex-row gap-2">
                 <button
                   type="button"
                   onClick={() => setReviewTarget(null)}
-                  className="w-full sm:w-auto min-h-11 px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700"
+                  className="w-full sm:w-auto min-h-11 px-4 py-2 rounded-xl border border-gs-border bg-gs-surface text-[14px] font-semibold text-gs-text"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={busyKey === `review_${reviewTarget.id}`}
-                  className="w-full sm:flex-1 min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold disabled:opacity-50"
+                  className="w-full sm:flex-1 min-h-11 px-4 py-2 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-[14px] font-semibold disabled:opacity-50"
                 >
-                  {busyKey === `review_${reviewTarget.id}` ? 'Saving…' : 'Mark Under Review'}
+                  {busyKey === `review_${reviewTarget.id}` ? 'Saving…' : 'Mark under review'}
                 </button>
               </div>
             </form>
@@ -1291,43 +1288,43 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
         </div>
       )}
 
-      {/* MODAL: Two-Steward Dispute Decision Proposal */}
+      {/* MODAL: Two-Leader Dispute Decision Proposal */}
       {decideTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="max-w-lg w-full bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[92dvh]">
-            <div className="bg-[#05224C] px-5 py-4 text-white flex items-center justify-between shrink-0">
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="max-w-lg w-full bg-gs-surface rounded-t-2xl sm:rounded-2xl border border-gs-border overflow-hidden flex flex-col max-h-[92dvh]">
+            <div className="px-5 py-4 border-b border-gs-border flex items-center justify-between shrink-0">
               <div>
-                <h3 className="font-bold text-base">Record Steward Dispute Decision</h3>
-                <p className="text-xs text-slate-200 mt-0.5">
-                  Requires two stewards to agree under community rules
+                <h3 className="font-bold text-[16px] text-gs-text">Propose decision</h3>
+                <p className="text-[12px] text-gs-muted mt-0.5">
+                  Requires two community leaders to agree under the rules
                 </p>
               </div>
               <button
                 type="button"
                 aria-label="Close"
                 onClick={() => setDecideTarget(null)}
-                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-slate-200 hover:text-white font-bold"
+                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl text-gs-muted hover:text-gs-text"
               >
-                ✕
+                <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleProposeDecision} className="p-5 space-y-4 overflow-y-auto">
               {govStewardCount < 2 && (
-                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 flex items-start gap-2">
-                  <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="rounded-xl border border-gs-warning-fg/25 bg-gs-warning-bg p-3 text-[12px] text-gs-warning-fg flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>
-                    Two active stewards are required before recording a final dispute decision. Appoint a second steward first.
+                    Two active leaders are required before recording a final decision. Add a second leader first.
                   </span>
                 </div>
               )}
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 space-y-1">
-                <p className="font-bold text-slate-900">Community rules reference:</p>
+              <div className="rounded-xl border border-gs-border bg-gs-bg p-3 text-[12px] text-gs-muted space-y-1">
+                <p className="font-semibold text-gs-text">Community rules reference:</p>
                 <p className="line-clamp-4 whitespace-pre-wrap">{communityRulesText}</p>
               </div>
 
               <div className="space-y-2">
-                <label className="block text-xs font-semibold text-slate-700 uppercase">
+                <label className="block text-[12px] font-semibold text-gs-muted">
                   Outcome
                 </label>
                 {OUTCOME_OPTIONS.map((opt) => (
@@ -1335,8 +1332,8 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                     key={opt.id}
                     className={`flex items-start gap-3 rounded-xl border p-3 cursor-pointer ${
                       decideOutcome === opt.id
-                        ? 'border-[#05224C] bg-sky-50/50'
-                        : 'border-slate-200 bg-white'
+                        ? 'border-gs-green bg-gs-green-tint/40'
+                        : 'border-gs-border bg-gs-surface'
                     }`}
                   >
                     <input
@@ -1344,19 +1341,19 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                       name="disputeOutcome"
                       checked={decideOutcome === opt.id}
                       onChange={() => setDecideOutcome(opt.id)}
-                      className="mt-0.5 w-4 h-4 accent-[#05224C]"
+                      className="mt-0.5 w-4 h-4 accent-gs-green"
                     />
-                    <div className="text-xs space-y-0.5">
-                      <span className="font-bold text-slate-900 block">{opt.label}</span>
-                      <span className="text-slate-600">{opt.description}</span>
+                    <div className="text-[12px] space-y-0.5">
+                      <span className="font-semibold text-gs-text block">{opt.label}</span>
+                      <span className="text-gs-muted">{opt.description}</span>
                     </div>
                   </label>
                 ))}
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Published rule clause applied
+                <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                  Rule clause applied
                 </label>
                 <input
                   type="text"
@@ -1366,13 +1363,13 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                   value={decideClause}
                   onChange={(e) => setDecideClause(e.target.value)}
                   placeholder="Cite the community rule clause"
-                  className="w-full min-h-11 px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                  className="w-full min-h-11 px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                  Steward decision &amp; explanation (Required)
+                <label className="block text-[12px] font-semibold text-gs-muted mb-1">
+                  Decision &amp; explanation
                 </label>
                 <textarea
                   rows={3}
@@ -1382,7 +1379,7 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                   value={decideNote}
                   onChange={(e) => setDecideNote(e.target.value)}
                   placeholder="Explain the decision clearly for the people involved and the community record."
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                  className="w-full px-3 py-2 text-[14px] border border-gs-border rounded-xl bg-gs-field text-gs-text"
                 />
               </div>
 
@@ -1390,18 +1387,18 @@ export const CommunityDisputeTools: React.FC<CommunityDisputeToolsProps> = ({
                 <button
                   type="button"
                   onClick={() => setDecideTarget(null)}
-                  className="w-full sm:w-auto min-h-11 px-4 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700"
+                  className="w-full sm:w-auto min-h-11 px-4 py-2 rounded-xl border border-gs-border bg-gs-surface text-[14px] font-semibold text-gs-text"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={govStewardCount < 2 || busyKey === `propose_decide_${decideTarget.id}`}
-                  className="w-full sm:flex-1 min-h-11 px-4 py-2 rounded-xl bg-[#05224C] hover:bg-[#07306b] text-white text-sm font-semibold disabled:opacity-50"
+                  className="w-full sm:flex-1 min-h-11 px-4 py-2 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-[14px] font-semibold disabled:opacity-50"
                 >
                   {busyKey === `propose_decide_${decideTarget.id}`
                     ? 'Proposing…'
-                    : 'Propose Decision for 2nd Steward'}
+                    : 'Propose for 2nd leader'}
                 </button>
               </div>
             </form>

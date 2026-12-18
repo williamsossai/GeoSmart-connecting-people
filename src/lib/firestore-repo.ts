@@ -68,6 +68,8 @@ import type {
   CommunityDisputeStatus,
   CommunityDisputeTargetType,
   CommunityHeritageLink,
+  CommunityInvite,
+  CommunityJoinMode,
   CommunityMemberType,
   CommunityMembership,
   CommunityMembershipSummary,
@@ -78,9 +80,17 @@ import type {
   CommunityNoticeReport,
   CommunityNoticeReportReason,
   CommunityNoticeStatus,
+  CommunityPoll,
+  CommunityPollOption,
+  CommunityPollStatus,
+  CommunityPollVote,
   CommunityPublicHeritageLink,
   CommunityPublicProfile,
   CommunityPublicVisibilitySettings,
+  CommunityResource,
+  CommunityResourceAskType,
+  CommunityResourceKind,
+  CommunityResourceStatus,
   CommunitySteward,
   CommunityStewardAction,
   CommunityStewardActionProposedData,
@@ -89,6 +99,7 @@ import type {
   CommunityStewardGroup,
   CommunityStewardRole,
   CommunityStewardStatus,
+  CommunityTrustLabel,
   CommunityType,
   CommunityVerification,
   CommunityVerificationRecordType,
@@ -96,10 +107,15 @@ import type {
   CommunityVouchAnomaly,
   CommunityVouchSignal,
   CommunityWithConnection,
+  ConnectionLabelType,
+  ConnectionRequestRecord,
+  ConnectionRequestStatus,
   ConsentMethod,
   ConsentRecord,
   ConsentScope,
+  DiscoverablePersonRecord,
   ElderConsentMethod,
+  EnrichedConnectionItem,
   HeritageLinkKind,
   HeritageLinkLevel,
   FamilyEventRecord,
@@ -128,10 +144,29 @@ import type {
   KinSuggestionStatus,
   KinshipDiscoveryMatch,
   LifeHighlightItem,
+  OpportunityEnquiryPersona,
+  OpportunityEnquiryRecord,
+  OpportunityEnquiryStatus,
+  OtherPersonProfileData,
+  PeopleSuggestionItem,
+  PersonConnectionRecord,
   PersonProfileFieldKey,
   PersonProfileFieldVisibilityMap,
   PlaceConnectionType,
+  PlaceFactCategory,
+  PlaceFactConfidence,
+  PlaceFactRecord,
+  PlaceFactStatus,
+  PlacePageData,
+  PlaceTarget,
   PlaceWithConnection,
+  ProfileAudienceLevel,
+  ProfileSectionHeader,
+  ProfileSectionKey,
+  ProfileSectionRecord,
+  ProfileVerificationStatus,
+  PublicOpportunityRecord,
+  PublicPlaceRecord,
   RelationshipConfidence,
   RelationshipType,
   Release2Community,
@@ -359,6 +394,24 @@ function isBootstrapAdminUser(user: User | null): boolean {
   );
 }
 
+/**
+ * Single source of truth for platform admin checks (matches firestore.rules hasAdminClaim):
+ * verified bootstrap admin email OR presence of /admins/{uid}.
+ * Never trusts users/{uid}.role for authorization.
+ */
+export async function isCurrentUserPlatformAdminFs(fbUser?: User | null): Promise<boolean> {
+  const user = fbUser ?? auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  if (isBootstrapAdminUser(user)) return true;
+  if (!isValidSafeDocId(user.uid)) return false;
+  try {
+    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
+    return adminSnap.exists();
+  } catch {
+    return false;
+  }
+}
+
 interface UserAccountDoc {
   uid: string;
   numericId: number;
@@ -389,6 +442,7 @@ interface UserAccountDoc {
   status: 'active' | 'suspended';
   onboardingCompleted: boolean;
   alertsEnabled: boolean;
+  suggestMeToPeople?: boolean;
   activityReadAt: unknown;
   createdAt: unknown;
   updatedAt: unknown;
@@ -424,6 +478,7 @@ const USER_ACCOUNT_ALLOWED_KEYS = new Set<string>([
   'status',
   'onboardingCompleted',
   'alertsEnabled',
+  'suggestMeToPeople',
   'activityReadAt',
   'createdAt',
   'updatedAt',
@@ -2566,7 +2621,16 @@ export async function getUserOverviewFs(uid: string): Promise<GeoSmartOverview> 
     userData = userSnap.data() as UserAccountDoc;
   }
 
-  const [places, communities, familyMembers, activityEvents, traitDocs, highlightDocs, fieldVisDocs] =
+  const [
+    places,
+    communities,
+    familyMembers,
+    activityEvents,
+    traitDocs,
+    highlightDocs,
+    fieldVisDocs,
+    isPlatformAdmin,
+  ] =
     await Promise.all([
       listOwnerSubcollection<PlaceDoc>(uid, 'places'),
       listOwnerSubcollection<CommunityDoc>(uid, 'communities'),
@@ -2579,6 +2643,9 @@ export async function getUserOverviewFs(uid: string): Promise<GeoSmartOverview> 
       listOwnerSubcollection<UserFieldVisibilityDoc>(uid, 'fieldVisibility').catch(
         () => [] as UserFieldVisibilityDoc[],
       ),
+      auth.currentUser?.uid === uid
+        ? isCurrentUserPlatformAdminFs(auth.currentUser)
+        : Promise.resolve(false),
     ]);
   const effectiveFieldVisibility = mergeFieldVisibilityFromSubcollectionAndLegacy(
     fieldVisDocs,
@@ -2633,15 +2700,17 @@ export async function getUserOverviewFs(uid: string): Promise<GeoSmartOverview> 
   }
 
   return {
+    isPlatformAdmin,
     user: {
       id: userData.numericId,
       uid: userData.uid,
       email: userData.email,
       displayName: userData.displayName || null,
-      role: userData.role,
+      role: isPlatformAdmin ? 'admin' : 'user',
       status: userData.status,
       onboardingCompleted: userData.onboardingCompleted,
       primaryHomePlaceId: userData.primaryHomePlaceId || null,
+      suggestMeToPeople: userData.suggestMeToPeople === true,
       createdAt: tsToIso(userData.createdAt),
     },
     person: {
@@ -7956,6 +8025,8 @@ export async function exportUserDataFs(uid: string): Promise<Record<string, unkn
     claimedChildProfiles,
     wallPosts,
     communityMemberships,
+    personConnections,
+    connectionRequests,
   ] = await Promise.all([
     getUserOverviewFs(uid),
     getUserPlacesFs(uid),
@@ -7980,6 +8051,11 @@ export async function exportUserDataFs(uid: string): Promise<Record<string, unkn
     listMyClaimedChildProfilesFs(uid).catch(() => [] as ChildProfileRecord[]),
     exportUserWallPostsFs(uid).catch(() => [] as BranchWallPost[]),
     listMyCommunityMembershipsFs(uid).catch(() => [] as CommunityMembershipSummary[]),
+    listMyConnectionsFs(uid).catch(() => [] as PersonConnectionRecord[]),
+    listMyConnectionRequestsFs(uid).catch(() => ({
+      incoming: [] as ConnectionRequestRecord[],
+      outgoing: [] as ConnectionRequestRecord[],
+    })),
   ]);
 
   const ownedStories = stories.filter((s) => s.isOwner);
@@ -7995,6 +8071,8 @@ export async function exportUserDataFs(uid: string): Promise<Record<string, unkn
     places,
     communities,
     communityMemberships,
+    connections: personConnections,
+    connectionRequests,
     family: familyMembers,
     familyTree: {
       summary: familyTree.summary,
@@ -8011,6 +8089,7 @@ export async function exportUserDataFs(uid: string): Promise<Record<string, unkn
     sharingAndPermissions: {
       profileVisibility: overview.profile.visibility,
       profileFieldVisibility: overview.profile.fieldVisibility,
+      suggestMeToPeople: overview.user.suggestMeToPeople === true,
       sharedPlaces: places.filter((p) => p.visibility !== 'private'),
       activeBranchPermissions: branchPermissions.filter((p) => p.status === 'active'),
       pastBranchPermissions: branchPermissions.filter((p) => p.status !== 'active'),
@@ -8222,6 +8301,33 @@ export async function deleteUserAccountFs(uid: string): Promise<void> {
     // Continue deletion of private account records
   }
 
+  // Remove opt-in discoverablePeople index, connectionRequests, and connections cleanly
+  try {
+    await deleteDoc(doc(db, 'discoverablePeople', uid)).catch(() => undefined);
+    const [reqFrom, reqTo, connSnap] = await Promise.all([
+      getDocs(query(collection(db, 'connectionRequests'), where('fromUid', '==', uid))).catch(() => null),
+      getDocs(query(collection(db, 'connectionRequests'), where('toUid', '==', uid))).catch(() => null),
+      getDocs(query(collection(db, 'connections'), where('memberUids', 'array-contains', uid))).catch(() => null),
+    ]);
+    const discoverRefs: Array<ReturnType<typeof doc>> = [];
+    const seenDiscover = new Set<string>();
+    for (const snap of [reqFrom, reqTo, connSnap]) {
+      if (!snap) continue;
+      for (const d of snap.docs) {
+        if (seenDiscover.has(d.ref.path)) continue;
+        seenDiscover.add(d.ref.path);
+        discoverRefs.push(d.ref);
+      }
+    }
+    for (let i = 0; i < discoverRefs.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const ref of discoverRefs.slice(i, i + 400)) batch.delete(ref);
+      await batch.commit();
+    }
+  } catch {
+    // Continue deletion of private account records
+  }
+
   const subcollections = [
     'places',
     'communities',
@@ -8234,6 +8340,7 @@ export async function deleteUserAccountFs(uid: string): Promise<void> {
     'traits',
     'lifeHighlights',
     'fieldVisibility',
+    'dismissedSuggestions',
   ] as const;
   const docRefs: Array<ReturnType<typeof doc>> = [];
 
@@ -12918,6 +13025,8 @@ function mapDiscoveryDoc(raw: Record<string, unknown>, id: string): CommunityDis
     region: typeof raw.region === 'string' ? raw.region : '',
     district: typeof raw.district === 'string' ? raw.district : '',
     village: typeof raw.village === 'string' ? raw.village : '',
+    photoUrl: typeof raw.photoUrl === 'string' ? raw.photoUrl : '',
+    joinMode: raw.joinMode === 'invite_only' ? 'invite_only' : 'request',
     status: raw.status === 'active' ? 'active' : 'forming',
     searchTerms: Array.isArray(raw.searchTerms)
       ? raw.searchTerms.filter((t): t is string => typeof t === 'string')
@@ -12998,6 +13107,8 @@ function mapRelease2CommunityDoc(raw: Record<string, unknown>, id: string): Rele
     district: typeof raw.district === 'string' ? raw.district : '',
     village: typeof raw.village === 'string' ? raw.village : '',
     description: typeof raw.description === 'string' ? raw.description : '',
+    photoUrl: typeof raw.photoUrl === 'string' ? raw.photoUrl : '',
+    joinMode: raw.joinMode === 'invite_only' ? 'invite_only' : 'request',
     status,
     minGroupSize:
       typeof raw.minGroupSize === 'number' ? raw.minGroupSize : DEFAULT_COMMUNITY_MIN_GROUP_SIZE,
@@ -13074,7 +13185,15 @@ function mapCommunityMembershipDoc(raw: Record<string, unknown>, id: string): Co
     personDisplayName: typeof raw.personDisplayName === 'string' ? raw.personDisplayName : 'Member',
     memberType: raw.memberType === 'extended' ? 'extended' : 'resident',
     status:
-      raw.status === 'confirmed' ? 'confirmed' : raw.status === 'left' ? 'left' : 'pending',
+      raw.status === 'confirmed'
+        ? 'confirmed'
+        : raw.status === 'left'
+          ? 'left'
+          : raw.status === 'declined'
+            ? 'declined'
+            : 'pending',
+    declaredOrigin: typeof raw.declaredOrigin === 'string' ? raw.declaredOrigin : '',
+    inviteId: typeof raw.inviteId === 'string' ? raw.inviteId : '',
     vouchers,
     vouchSignals: mapVouchSignals(raw.vouchSignals),
     verificationTier,
@@ -13244,12 +13363,14 @@ export async function listMyCommunityMembershipsFs(uid: string): Promise<Communi
     }),
   );
 
+  const visibleSummaries = summaries.filter((s) => s.membership.status !== 'declined');
   const statusOrder: Record<CommunityMembership['status'], number> = {
     confirmed: 1,
     pending: 2,
     left: 3,
+    declined: 4,
   };
-  return summaries.sort(
+  return visibleSummaries.sort(
     (a, b) =>
       statusOrder[a.membership.status] - statusOrder[b.membership.status] ||
       a.discovery.name.localeCompare(b.discovery.name),
@@ -13373,6 +13494,8 @@ export async function proposeCommunityFs(
     district: cleanDistrict,
     village: cleanVillage,
     description: cleanDesc,
+    photoUrl: '',
+    joinMode: 'request' as CommunityJoinMode,
     status: 'forming',
     minGroupSize,
     activationThreshold,
@@ -13396,6 +13519,8 @@ export async function proposeCommunityFs(
     region: cleanRegion,
     district: cleanDistrict,
     village: cleanVillage,
+    photoUrl: '',
+    joinMode: 'request' as CommunityJoinMode,
     status: 'forming',
     searchTerms,
     createdAt: serverTimestamp(),
@@ -13416,6 +13541,8 @@ export async function proposeCommunityFs(
     personDisplayName: displayName,
     memberType,
     status: 'confirmed',
+    declaredOrigin: homePlace ? clamp(formatHomePlaceSummary(homePlace), 160) : '',
+    inviteId: '',
     vouchers: [] as string[],
     vouchSignals: [] as CommunityVouchSignal[],
     verificationTier: 'self-reported' as CommunityVerificationTier,
@@ -13439,7 +13566,9 @@ export async function proposeCommunityFs(
     personUid: uid,
     personDisplayName: displayName,
     role: 'founding_steward',
+    roleTitle: '',
     stewardGroup,
+    showNameOnProfile: false,
     status: 'active',
     appointedByUid: uid,
     coApprovedByUid: '',
@@ -13489,6 +13618,7 @@ export async function requestJoinCommunityFs(
   uid: string,
   communityId: string,
   memberType: CommunityMemberType,
+  options?: { inviteId?: string; declaredOrigin?: string },
 ): Promise<void> {
   requireVerifiedCurrentUser();
   const cleanCid = clamp(communityId, 128);
@@ -13497,6 +13627,7 @@ export async function requestJoinCommunityFs(
   }
 
   const cleanMemberType: CommunityMemberType = memberType === 'extended' ? 'extended' : 'resident';
+  const cleanInviteId = clamp(options?.inviteId || '', 128);
   const discRef = doc(db, 'communityDiscoveries', cleanCid);
   const memRef = doc(db, 'communities', cleanCid, 'memberships', uid);
 
@@ -13511,6 +13642,18 @@ export async function requestJoinCommunityFs(
   }
   const discovery = mapDiscoveryDoc(discSnap.data() as Record<string, unknown>, discSnap.id);
 
+  if (discovery.joinMode === 'invite_only') {
+    if (!cleanInviteId || !isValidSafeDocId(cleanInviteId)) {
+      throw new Error('This community is by invitation only. Ask an administrator for an invite link.');
+    }
+    const invSnap = await getDoc(doc(db, 'communities', cleanCid, 'invites', cleanInviteId)).catch(
+      () => null,
+    );
+    if (!invSnap || !invSnap.exists() || (invSnap.data() as { active?: boolean }).active !== true) {
+      throw new Error('This invitation link is no longer active. Ask an administrator for a new one.');
+    }
+  }
+
   const matchCheck = doesPrimaryHomePlaceMatchCommunity(personInfo.homePlace, discovery);
   if (!matchCheck.matches) {
     throw new Error(matchCheck.reason);
@@ -13522,10 +13665,14 @@ export async function requestJoinCommunityFs(
       throw new Error(`You are already a confirmed member of ${discovery.name}.`);
     }
     if (existingMem.status === 'pending') {
-      throw new Error(`Your request to join ${discovery.name} is already waiting for steward approval.`);
+      throw new Error(`Your request to join ${discovery.name} is already waiting for approval.`);
     }
   }
 
+  const cleanDeclaredOrigin = clamp(
+    options?.declaredOrigin || (personInfo.homePlace ? formatHomePlaceSummary(personInfo.homePlace) : ''),
+    160,
+  );
   const consentId = generateSafeId('consent');
   const nowIso = new Date().toISOString();
   const consentRef = doc(db, 'users', uid, 'consentRecords', consentId);
@@ -13555,6 +13702,8 @@ export async function requestJoinCommunityFs(
     batch.update(memRef, {
       memberType: cleanMemberType,
       status: 'pending',
+      declaredOrigin: cleanDeclaredOrigin,
+      inviteId: cleanInviteId,
       vouchers: [] as string[],
       vouchSignals: [] as CommunityVouchSignal[],
       verificationTier: 'self-reported' as CommunityVerificationTier,
@@ -13579,6 +13728,8 @@ export async function requestJoinCommunityFs(
       personDisplayName: personInfo.displayName,
       memberType: cleanMemberType,
       status: 'pending',
+      declaredOrigin: cleanDeclaredOrigin,
+      inviteId: cleanInviteId,
       vouchers: [] as string[],
       vouchSignals: [] as CommunityVouchSignal[],
       verificationTier: 'self-reported' as CommunityVerificationTier,
@@ -13848,6 +13999,11 @@ export interface CommunityWorkspaceData {
   disputes: CommunityDispute[];
   heritageLinks: CommunityHeritageLink[];
   publicProfile: CommunityPublicProfile | null;
+  resources: CommunityResource[];
+  polls: CommunityPoll[];
+  myPollVotes: Record<string, CommunityPollVote>;
+  invites: CommunityInvite[];
+  isPlaceApprover: boolean;
 }
 
 function normalizeStewardGroup(raw: unknown): CommunityStewardGroup {
@@ -13873,6 +14029,7 @@ function mapCommunityStewardDoc(raw: Record<string, unknown>, id: string): Commu
     personUid: typeof raw.personUid === 'string' ? raw.personUid : id,
     personDisplayName: typeof raw.personDisplayName === 'string' ? raw.personDisplayName : 'Steward',
     role: normalizeStewardRole(raw.role),
+    roleTitle: typeof raw.roleTitle === 'string' ? raw.roleTitle : '',
     stewardGroup: normalizeStewardGroup(raw.stewardGroup),
     showNameOnProfile: raw.showNameOnProfile === true,
     status: normalizeStewardStatus(raw.status),
@@ -13892,6 +14049,7 @@ function mapStewardActionProposedData(raw: unknown): CommunityStewardActionPropo
   if (typeof m.rulesText === 'string') out.rulesText = m.rulesText;
   if (typeof m.description === 'string') out.description = m.description;
   if (m.role === 'steward' || m.role === 'elder_advisor' || m.role === 'field_agent') out.role = m.role;
+  if (typeof m.roleTitle === 'string') out.roleTitle = m.roleTitle;
   if (
     m.stewardGroup === 'elders' ||
     m.stewardGroup === 'women' ||
@@ -14288,6 +14446,8 @@ function mapCommunityNoticeDoc(raw: Record<string, unknown>, id: string): Commun
     eventLocation: typeof raw.eventLocation === 'string' ? raw.eventLocation : '',
     title: typeof raw.title === 'string' ? raw.title : '',
     text: typeof raw.text === 'string' ? raw.text : '',
+    pinned: raw.pinned === true,
+    pinnedAtIso: typeof raw.pinnedAtIso === 'string' ? raw.pinnedAtIso : '',
     status,
     moderationState,
     moderatedByStewardUids: Array.isArray(raw.moderatedByStewardUids)
@@ -14299,6 +14459,117 @@ function mapCommunityNoticeDoc(raw: Record<string, unknown>, id: string): Commun
     reportCount: typeof raw.reportCount === 'number' && raw.reportCount >= 0 ? raw.reportCount : 0,
     reports: [],
     myReport: null,
+    createdAt: tsToIso(raw.createdAt),
+    updatedAt: tsToIso(raw.updatedAt),
+  };
+}
+
+function mapCommunityInviteDoc(raw: Record<string, unknown>, id: string): CommunityInvite {
+  return {
+    id,
+    numericId: typeof raw.numericId === 'number' ? raw.numericId : toNumericId(id),
+    communityId: typeof raw.communityId === 'string' ? raw.communityId : '',
+    memberTypeDefault: raw.memberTypeDefault === 'extended' ? 'extended' : 'resident',
+    createdByUid: typeof raw.createdByUid === 'string' ? raw.createdByUid : '',
+    createdByName: typeof raw.createdByName === 'string' ? raw.createdByName : 'Admin',
+    active: raw.active === true,
+    createdAt: tsToIso(raw.createdAt),
+    updatedAt: tsToIso(raw.updatedAt),
+  };
+}
+
+function normalizeResourceKind(raw: unknown): CommunityResourceKind {
+  if (raw === 'contact' || raw === 'opportunity') return raw;
+  return 'document';
+}
+
+function normalizeResourceAskType(raw: unknown): CommunityResourceAskType {
+  if (
+    raw === 'needs_support' ||
+    raw === 'open_to_investment' ||
+    raw === 'skills_wanted' ||
+    raw === 'partnership'
+  ) {
+    return raw;
+  }
+  return '';
+}
+
+function normalizeTrustLabel(raw: unknown): CommunityTrustLabel {
+  if (raw === 'official_record' || raw === 'open_data' || raw === 'estimated') return raw;
+  return 'community_verified';
+}
+
+function normalizeResourceStatus(raw: unknown): CommunityResourceStatus {
+  if (raw === 'waiting_approval' || raw === 'returned') return raw;
+  return 'published';
+}
+
+function mapCommunityResourceDoc(raw: Record<string, unknown>, id: string): CommunityResource {
+  return {
+    id,
+    numericId: typeof raw.numericId === 'number' ? raw.numericId : toNumericId(id),
+    communityId: typeof raw.communityId === 'string' ? raw.communityId : '',
+    resourceKind: normalizeResourceKind(raw.resourceKind),
+    title: typeof raw.title === 'string' ? raw.title : '',
+    description: typeof raw.description === 'string' ? raw.description : '',
+    documentUrl: typeof raw.documentUrl === 'string' ? raw.documentUrl : '',
+    contactName: typeof raw.contactName === 'string' ? raw.contactName : '',
+    contactDetails: typeof raw.contactDetails === 'string' ? raw.contactDetails : '',
+    contactUid: typeof raw.contactUid === 'string' ? raw.contactUid : '',
+    askType: normalizeResourceAskType(raw.askType),
+    trustLabel: normalizeTrustLabel(raw.trustLabel),
+    involvesLandOrLeaders: raw.involvesLandOrLeaders === true,
+    status: normalizeResourceStatus(raw.status),
+    reviewNote: typeof raw.reviewNote === 'string' ? raw.reviewNote : '',
+    createdByUid: typeof raw.createdByUid === 'string' ? raw.createdByUid : '',
+    createdByName: typeof raw.createdByName === 'string' ? raw.createdByName : 'Admin',
+    approvedByUid: typeof raw.approvedByUid === 'string' ? raw.approvedByUid : '',
+    createdAt: tsToIso(raw.createdAt),
+    updatedAt: tsToIso(raw.updatedAt),
+  };
+}
+
+function mapCommunityPollDoc(raw: Record<string, unknown>, id: string): CommunityPoll {
+  const rawOptions = Array.isArray(raw.options) ? raw.options : [];
+  const options: CommunityPollOption[] = rawOptions
+    .filter((o): o is Record<string, unknown> => Boolean(o) && typeof o === 'object' && !Array.isArray(o))
+    .map((o, idx) => ({
+      id: typeof o.id === 'string' && o.id ? o.id : `opt_${idx + 1}`,
+      label: typeof o.label === 'string' ? o.label : '',
+      votes: typeof o.votes === 'number' && Number.isFinite(o.votes) ? Math.max(0, Math.floor(o.votes)) : 0,
+    }))
+    .filter((o) => Boolean(o.label));
+  return {
+    id,
+    numericId: typeof raw.numericId === 'number' ? raw.numericId : toNumericId(id),
+    communityId: typeof raw.communityId === 'string' ? raw.communityId : '',
+    question: typeof raw.question === 'string' ? raw.question : '',
+    description: typeof raw.description === 'string' ? raw.description : '',
+    closesNote: typeof raw.closesNote === 'string' ? raw.closesNote : '',
+    status: raw.status === 'closed' ? 'closed' : 'open',
+    options,
+    totalVotes:
+      typeof raw.totalVotes === 'number' && Number.isFinite(raw.totalVotes)
+        ? Math.max(0, Math.floor(raw.totalVotes))
+        : options.reduce((acc, o) => acc + o.votes, 0),
+    createdByUid: typeof raw.createdByUid === 'string' ? raw.createdByUid : '',
+    createdByName: typeof raw.createdByName === 'string' ? raw.createdByName : 'Admin',
+    closedByUid: typeof raw.closedByUid === 'string' ? raw.closedByUid : '',
+    closedAtIso: typeof raw.closedAtIso === 'string' ? raw.closedAtIso : '',
+    createdAt: tsToIso(raw.createdAt),
+    updatedAt: tsToIso(raw.updatedAt),
+  };
+}
+
+function mapCommunityPollVoteDoc(raw: Record<string, unknown>, id: string): CommunityPollVote {
+  return {
+    id,
+    numericId: typeof raw.numericId === 'number' ? raw.numericId : toNumericId(id),
+    communityId: typeof raw.communityId === 'string' ? raw.communityId : '',
+    pollId: typeof raw.pollId === 'string' ? raw.pollId : '',
+    voterUid: typeof raw.voterUid === 'string' ? raw.voterUid : id,
+    optionId: typeof raw.optionId === 'string' ? raw.optionId : '',
     createdAt: tsToIso(raw.createdAt),
     updatedAt: tsToIso(raw.updatedAt),
   };
@@ -14468,15 +14739,31 @@ export async function getCommunityWorkspaceFs(
         .catch(() => null)
     : Promise.resolve(null);
 
-  const actionsPromise: Promise<CommunityStewardAction[]> = isActiveGovSteward
-    ? getDocs(query(collection(db, 'communities', cleanCid, 'stewardActions'), limit(100)))
-        .then((s) =>
-          s.docs
-            .map((d) => mapStewardActionDoc(d.data() as Record<string, unknown>, d.id))
-            .sort((a, b) => (b.createdAt || b.updatedAt).localeCompare(a.createdAt || a.updatedAt)),
+  const isPlaceApprover = await isCurrentUserPlaceApproverFs(uid);
+
+  const actionsPromise: Promise<CommunityStewardAction[]> =
+    isActiveGovSteward || isPlaceApprover
+      ? getDocs(query(collection(db, 'communities', cleanCid, 'stewardActions'), limit(100)))
+          .then((s) =>
+            s.docs
+              .map((d) => mapStewardActionDoc(d.data() as Record<string, unknown>, d.id))
+              .sort((a, b) => (b.createdAt || b.updatedAt).localeCompare(a.createdAt || a.updatedAt)),
+          )
+          .catch(() => [] as CommunityStewardAction[])
+      : getDocs(
+          query(
+            collection(db, 'communities', cleanCid, 'stewardActions'),
+            where('actionType', '==', 'appoint_steward'),
+            where('targetId', '==', uid),
+            limit(10),
+          ),
         )
-        .catch((err) => handleFirestoreError(err, OperationType.LIST, `communities/${cleanCid}/stewardActions`))
-    : Promise.resolve([]);
+          .then((s) =>
+            s.docs
+              .map((d) => mapStewardActionDoc(d.data() as Record<string, unknown>, d.id))
+              .sort((a, b) => (b.createdAt || b.updatedAt).localeCompare(a.createdAt || a.updatedAt)),
+          )
+          .catch(() => [] as CommunityStewardAction[]);
 
   const myDirectoryPromise: Promise<CommunityDirectoryEntry | null> = getDoc(
     doc(db, 'communities', cleanCid, 'directoryEntries', uid),
@@ -14541,82 +14828,90 @@ export async function getCommunityWorkspaceFs(
               .catch(() => []))
       : Promise.resolve([]);
 
-  const noticesPromise: Promise<CommunityNotice[]> =
-    community.status === 'active'
-      ? (isActiveGovSteward
-          ? getDocs(query(collection(db, 'communities', cleanCid, 'notices'), limit(100)))
-              .then((s) =>
-                s.docs
-                  .map((d) => mapCommunityNoticeDoc(d.data() as Record<string, unknown>, d.id))
-                  .sort((a, b) => (b.createdAt || b.updatedAt).localeCompare(a.createdAt || a.updatedAt)),
-              )
-              .catch(() => [] as CommunityNotice[])
-          : Promise.all([
-              getDocs(
-                query(
-                  collection(db, 'communities', cleanCid, 'notices'),
-                  where('status', '==', 'published'),
-                  where('moderationState', '==', 'approved'),
-                  limit(80),
-                ),
-              ).catch(() => null),
-              getDocs(
-                query(
-                  collection(db, 'communities', cleanCid, 'notices'),
-                  where('authorUid', '==', uid),
-                  limit(30),
-                ),
-              ).catch(() => null),
-            ]).then(([pubSnap, mineSnap]) => {
-              const merged = new Map<string, CommunityNotice>();
-              if (pubSnap) {
-                for (const d of pubSnap.docs) {
-                  merged.set(d.id, mapCommunityNoticeDoc(d.data() as Record<string, unknown>, d.id));
-                }
-              }
-              if (mineSnap) {
-                for (const d of mineSnap.docs) {
-                  merged.set(d.id, mapCommunityNoticeDoc(d.data() as Record<string, unknown>, d.id));
-                }
-              }
-              return Array.from(merged.values()).sort((a, b) =>
-                (b.createdAt || b.updatedAt).localeCompare(a.createdAt || a.updatedAt),
-              );
-            })
-        ).then(async (list) => {
-          const reportedList = list.filter((n) => n.reportCount > 0);
-          if (reportedList.length === 0) return list;
-          await Promise.all(
-            reportedList.map(async (n) => {
-              if (isActiveGovSteward) {
-                const repSnap = await getDocs(
-                  query(
-                    collection(db, 'communities', cleanCid, 'notices', n.id, 'reports'),
-                    limit(30),
-                  ),
-                ).catch(() => null);
-                if (repSnap) {
-                  n.reports = repSnap.docs
-                    .map((r) => mapCommunityNoticeReportDoc(r.data() as Record<string, unknown>, r.id))
-                    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-                  n.myReport = n.reports.find((r) => r.reporterUid === uid) || null;
-                }
-              } else {
-                const myRepSnap = await getDoc(
-                  doc(db, 'communities', cleanCid, 'notices', n.id, 'reports', uid),
-                ).catch(() => null);
-                if (myRepSnap && myRepSnap.exists()) {
-                  n.myReport = mapCommunityNoticeReportDoc(
-                    myRepSnap.data() as Record<string, unknown>,
-                    myRepSnap.id,
-                  );
-                }
-              }
-            }),
-          );
-          return list;
+  const sortNoticesPinnedFirst = (arr: CommunityNotice[]): CommunityNotice[] =>
+    arr.sort((a, b) => {
+      const aPinned = a.pinned === true && a.moderationState !== 'removed' ? 1 : 0;
+      const bPinned = b.pinned === true && b.moderationState !== 'removed' ? 1 : 0;
+      if (aPinned !== bPinned) return bPinned - aPinned;
+      if (aPinned === 1) {
+        const pinCmp = (b.pinnedAtIso || b.updatedAt).localeCompare(a.pinnedAtIso || a.updatedAt);
+        if (pinCmp !== 0) return pinCmp;
+      }
+      return (b.createdAt || b.updatedAt).localeCompare(a.createdAt || a.updatedAt);
+    });
+
+  const noticesPromise: Promise<CommunityNotice[]> = (
+    isActiveGovSteward
+      ? getDocs(query(collection(db, 'communities', cleanCid, 'notices'), limit(100)))
+          .then((s) =>
+            sortNoticesPinnedFirst(
+              s.docs.map((d) => mapCommunityNoticeDoc(d.data() as Record<string, unknown>, d.id)),
+            ),
+          )
+          .catch(() => [] as CommunityNotice[])
+      : Promise.all([
+          getDocs(
+            query(
+              collection(db, 'communities', cleanCid, 'notices'),
+              where('status', '==', 'published'),
+              where('moderationState', '==', 'approved'),
+              limit(80),
+            ),
+          ).catch(() => null),
+          getDocs(
+            query(
+              collection(db, 'communities', cleanCid, 'notices'),
+              where('authorUid', '==', uid),
+              limit(30),
+            ),
+          ).catch(() => null),
+        ]).then(([pubSnap, mineSnap]) => {
+          const merged = new Map<string, CommunityNotice>();
+          if (pubSnap) {
+            for (const d of pubSnap.docs) {
+              merged.set(d.id, mapCommunityNoticeDoc(d.data() as Record<string, unknown>, d.id));
+            }
+          }
+          if (mineSnap) {
+            for (const d of mineSnap.docs) {
+              merged.set(d.id, mapCommunityNoticeDoc(d.data() as Record<string, unknown>, d.id));
+            }
+          }
+          return sortNoticesPinnedFirst(Array.from(merged.values()));
         })
-      : Promise.resolve([]);
+  ).then(async (list) => {
+    const reportedList = list.filter((n) => n.reportCount > 0);
+    if (reportedList.length === 0) return list;
+    await Promise.all(
+      reportedList.map(async (n) => {
+        if (isActiveGovSteward) {
+          const repSnap = await getDocs(
+            query(
+              collection(db, 'communities', cleanCid, 'notices', n.id, 'reports'),
+              limit(30),
+            ),
+          ).catch(() => null);
+          if (repSnap) {
+            n.reports = repSnap.docs
+              .map((r) => mapCommunityNoticeReportDoc(r.data() as Record<string, unknown>, r.id))
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+            n.myReport = n.reports.find((r) => r.reporterUid === uid) || null;
+          }
+        } else {
+          const myRepSnap = await getDoc(
+            doc(db, 'communities', cleanCid, 'notices', n.id, 'reports', uid),
+          ).catch(() => null);
+          if (myRepSnap && myRepSnap.exists()) {
+            n.myReport = mapCommunityNoticeReportDoc(
+              myRepSnap.data() as Record<string, unknown>,
+              myRepSnap.id,
+            );
+          }
+        }
+      }),
+    );
+    return list;
+  });
 
   const disputesPromise: Promise<CommunityDispute[]> = getDocs(
     query(collection(db, 'communities', cleanCid, 'disputes'), limit(80)),
@@ -14646,6 +14941,61 @@ export async function getCommunityWorkspaceFs(
     )
     .catch(() => null);
 
+  const resourcesPromise: Promise<CommunityResource[]> = getDocs(
+    isActiveGovSteward || isPlaceApprover
+      ? query(collection(db, 'communities', cleanCid, 'resources'), limit(100))
+      : query(
+          collection(db, 'communities', cleanCid, 'resources'),
+          where('status', '==', 'published'),
+          limit(100),
+        ),
+  )
+    .then((s) =>
+      s.docs
+        .map((d) => mapCommunityResourceDoc(d.data() as Record<string, unknown>, d.id))
+        .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt)),
+    )
+    .catch(() => [] as CommunityResource[]);
+
+  const pollsAndVotesPromise: Promise<{
+    polls: CommunityPoll[];
+    myPollVotes: Record<string, CommunityPollVote>;
+  }> = getDocs(query(collection(db, 'communities', cleanCid, 'polls'), limit(40)))
+    .then(async (s) => {
+      const polls = s.docs
+        .map((d) => mapCommunityPollDoc(d.data() as Record<string, unknown>, d.id))
+        .sort((a, b) => {
+          if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
+          return (b.createdAt || b.updatedAt).localeCompare(a.createdAt || a.updatedAt);
+        });
+      const myPollVotes: Record<string, CommunityPollVote> = {};
+      await Promise.all(
+        polls.map(async (p) => {
+          const vSnap = await getDoc(
+            doc(db, 'communities', cleanCid, 'polls', p.id, 'votes', uid),
+          ).catch(() => null);
+          if (vSnap && vSnap.exists()) {
+            myPollVotes[p.id] = mapCommunityPollVoteDoc(
+              vSnap.data() as Record<string, unknown>,
+              vSnap.id,
+            );
+          }
+        }),
+      );
+      return { polls, myPollVotes };
+    })
+    .catch(() => ({ polls: [] as CommunityPoll[], myPollVotes: {} as Record<string, CommunityPollVote> }));
+
+  const invitesPromise: Promise<CommunityInvite[]> = isActiveGovSteward
+    ? getDocs(query(collection(db, 'communities', cleanCid, 'invites'), limit(30)))
+        .then((s) =>
+          s.docs
+            .map((d) => mapCommunityInviteDoc(d.data() as Record<string, unknown>, d.id))
+            .sort((a, b) => (b.createdAt || b.updatedAt).localeCompare(a.createdAt || a.updatedAt)),
+        )
+        .catch(() => [] as CommunityInvite[])
+    : Promise.resolve([]);
+
   const [
     stewards,
     verifications,
@@ -14658,6 +15008,9 @@ export async function getCommunityWorkspaceFs(
     disputes,
     heritageLinks,
     publicProfile,
+    resources,
+    pollsBundle,
+    invites,
   ] = await Promise.all([
     stewardsPromise,
     verificationsPromise,
@@ -14670,6 +15023,9 @@ export async function getCommunityWorkspaceFs(
     disputesPromise,
     heritageLinksPromise,
     publicProfilePromise,
+    resourcesPromise,
+    pollsAndVotesPromise,
+    invitesPromise,
   ]);
 
   const sortedMemberships = memberships.sort((a, b) =>
@@ -14695,6 +15051,11 @@ export async function getCommunityWorkspaceFs(
     disputes,
     heritageLinks,
     publicProfile,
+    resources,
+    polls: pollsBundle.polls,
+    myPollVotes: pollsBundle.myPollVotes,
+    invites,
+    isPlaceApprover,
   };
 }
 
@@ -17341,6 +17702,7 @@ export async function stewardModerateNoticeFs(
     moderationActionId: actionId,
     moderationNote: cleanReason,
     rulesClause: cleanClause,
+    ...(input.decision === 'removed' ? { pinned: false, pinnedAtIso: '' } : {}),
     updatedAt: serverTimestamp(),
   });
 
@@ -18087,6 +18449,3272 @@ export async function markDisputeUnderReviewFs(
 }
 
 export { resolvePrimaryHomePlace, doesPrimaryHomePlaceMatchCommunity, formatHomePlaceSummary, isEligiblePrimaryHomePlace };
+
+// ============================================================================
+// Release 2: Community Management Tools (Option A Single-Steward + Enforced Gates)
+// ============================================================================
+
+const PLACE_APPROVER_EMAILS = new Set([
+  'alphaonesolutionsltd@gmail.com',
+  'samsonossai4life@gmail.com',
+]);
+
+export async function isCurrentUserPlaceApproverFs(_uid?: string): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  const email = (user.email || '').trim().toLowerCase();
+  if (email && PLACE_APPROVER_EMAILS.has(email)) {
+    return true;
+  }
+  return isCurrentUserPlatformAdminFs(user);
+}
+
+export async function validateCommunityInviteFs(
+  communityId: string,
+  inviteId: string,
+): Promise<{ invite: CommunityInvite; discovery: CommunityDiscovery } | null> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanInvId = clamp(inviteId, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanInvId)) return null;
+
+  const [invSnap, discSnap] = await Promise.all([
+    getDoc(doc(db, 'communities', cleanCid, 'invites', cleanInvId)).catch(() => null),
+    getDoc(doc(db, 'communityDiscoveries', cleanCid)).catch(() => null),
+  ]);
+  if (!invSnap || !invSnap.exists() || !discSnap || !discSnap.exists()) return null;
+  const invite = mapCommunityInviteDoc(invSnap.data() as Record<string, unknown>, invSnap.id);
+  if (!invite.active) return null;
+  const discovery = mapDiscoveryDoc(discSnap.data() as Record<string, unknown>, discSnap.id);
+  return { invite, discovery };
+}
+
+export async function approveJoinRequestDirectFs(
+  uid: string,
+  communityId: string,
+  memberUid: string,
+  options?: { verifyOrigin?: boolean; evidenceNote?: string },
+): Promise<{ actionId: string }> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanMemberUid = clamp(memberUid, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanMemberUid)) {
+    throw new Error('Invalid community or member identifier.');
+  }
+
+  const commRef = doc(db, 'communities', cleanCid);
+  const memRef = doc(db, 'communities', cleanCid, 'memberships', cleanMemberUid);
+  const cntRef = doc(db, 'communities', cleanCid, 'stewardCounters', 'summary');
+  const myStewRef = doc(db, 'communities', cleanCid, 'stewards', uid);
+
+  const [commSnap, memSnap, cntSnap, myStewSnap] = await Promise.all([
+    getDoc(commRef).catch((err) => handleFirestoreError(err, OperationType.GET, commRef.path)),
+    getDoc(memRef).catch((err) => handleFirestoreError(err, OperationType.GET, memRef.path)),
+    getDoc(cntRef).catch((err) => handleFirestoreError(err, OperationType.GET, cntRef.path)),
+    getDoc(myStewRef).catch((err) => handleFirestoreError(err, OperationType.GET, myStewRef.path)),
+  ]);
+
+  if (!commSnap.exists() || !memSnap.exists() || !cntSnap.exists()) {
+    throw new Error('This join request could not be found.');
+  }
+  if (!myStewSnap.exists()) {
+    throw new Error('Only community administrators can approve join requests.');
+  }
+  const myStew = mapCommunityStewardDoc(myStewSnap.data() as Record<string, unknown>, myStewSnap.id);
+  if (myStew.status !== 'active' || myStew.role === 'field_agent') {
+    throw new Error('Only community administrators can approve join requests.');
+  }
+
+  const comm = mapRelease2CommunityDoc(commSnap.data() as Record<string, unknown>, commSnap.id);
+  const mem = mapCommunityMembershipDoc(memSnap.data() as Record<string, unknown>, memSnap.id);
+  if (mem.status !== 'pending' || !mem.consentGranted) {
+    throw new Error('This request is no longer waiting for approval.');
+  }
+
+  const cntData = cntSnap.data() as { residentConfirmedCount?: number; extendedConfirmedCount?: number };
+  const nextRes =
+    (typeof cntData.residentConfirmedCount === 'number' ? cntData.residentConfirmedCount : 0) +
+    (mem.memberType === 'resident' ? 1 : 0);
+  const nextExt =
+    (typeof cntData.extendedConfirmedCount === 'number' ? cntData.extendedConfirmedCount : 0) +
+    (mem.memberType === 'extended' ? 1 : 0);
+  const nextProgress = computeActivationProgressPercent(
+    nextRes,
+    nextExt,
+    comm.minGroupSize,
+    comm.activationThreshold,
+  );
+  const counts = computeDisplayCountsForCommunity(comm, nextRes, nextExt);
+
+  const actionId = generateSafeId('sact');
+  const actRef = doc(db, 'communities', cleanCid, 'stewardActions', actionId);
+  const nowIso = new Date().toISOString();
+  const shouldVerify = options?.verifyOrigin === true;
+  const cleanNote = shouldVerify
+    ? clamp(
+        options?.evidenceNote ||
+          `Confirmed as from ${comm.village || comm.district || comm.name} on approval`,
+        800,
+      )
+    : '';
+
+  const batch = writeBatch(db);
+  batch.set(actRef, {
+    id: actionId,
+    numericId: toNumericId(actionId),
+    communityId: cleanCid,
+    actionType: 'confirm_member' as CommunityStewardActionType,
+    initiatorStewardUid: uid,
+    approverStewardUids: [uid],
+    targetCollection: 'memberships',
+    targetId: cleanMemberUid,
+    summary: clamp(
+      `Approved ${mem.personDisplayName} as ${mem.memberType === 'extended' ? 'extended member' : 'resident'}${shouldVerify ? ' and marked Community verified' : ''}`,
+      500,
+    ),
+    rulesClause: 'Community administrator join approval',
+    status: 'executed' as CommunityStewardActionStatus,
+    rejectedByUid: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(memRef, {
+    status: 'confirmed',
+    approvedByStewardUids: [uid],
+    stewardActionId: actionId,
+    ...(shouldVerify
+      ? {
+          verificationTier: 'verified',
+          verifiedByUid: uid,
+          verifiedByRole: myStew.role,
+          verifiedAtIso: nowIso,
+          verificationEvidenceNote: cleanNote.length >= 3 ? cleanNote : 'Confirmed by community administrator',
+        }
+      : {}),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(cntRef, {
+    residentConfirmedCount: nextRes,
+    extendedConfirmedCount: nextExt,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(commRef, {
+    residentDisplayCount: counts.residentDisplayCount,
+    extendedDisplayCount: counts.extendedDisplayCount,
+    activationProgressPercent: nextProgress,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, memRef.path);
+  }
+
+  void recordJoinRequestApprovedMetricFs();
+  return { actionId };
+}
+
+export async function declineJoinRequestSilentFs(
+  uid: string,
+  communityId: string,
+  memberUid: string,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanMemberUid = clamp(memberUid, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanMemberUid)) {
+    throw new Error('Invalid community or member identifier.');
+  }
+
+  const memRef = doc(db, 'communities', cleanCid, 'memberships', cleanMemberUid);
+  const myStewRef = doc(db, 'communities', cleanCid, 'stewards', uid);
+  const [memSnap, myStewSnap] = await Promise.all([
+    getDoc(memRef).catch((err) => handleFirestoreError(err, OperationType.GET, memRef.path)),
+    getDoc(myStewRef).catch((err) => handleFirestoreError(err, OperationType.GET, myStewRef.path)),
+  ]);
+  if (!myStewSnap.exists()) {
+    throw new Error('Only community administrators can decline join requests.');
+  }
+  const myStew = mapCommunityStewardDoc(myStewSnap.data() as Record<string, unknown>, myStewSnap.id);
+  if (myStew.status !== 'active' || myStew.role === 'field_agent') {
+    throw new Error('Only community administrators can decline join requests.');
+  }
+  if (!memSnap.exists()) {
+    throw new Error('This join request could not be found.');
+  }
+  const mem = mapCommunityMembershipDoc(memSnap.data() as Record<string, unknown>, memSnap.id);
+  if (mem.status !== 'pending') {
+    throw new Error('This request is no longer waiting for approval.');
+  }
+
+  try {
+    await updateDoc(memRef, {
+      status: 'declined',
+      consentGranted: false,
+      revokedAtIso: new Date().toISOString(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, memRef.path);
+  }
+}
+
+export async function verifyMemberAsFromOriginFs(
+  uid: string,
+  communityId: string,
+  memberUid: string,
+  evidenceNote?: string,
+): Promise<{ actionId: string }> {
+  const cleanNote =
+    clamp(evidenceNote || '', 800) || 'Confirmed as belonging to this place by a community administrator';
+  return verifyWithEvidenceNoteFs(uid, communityId, {
+    targetCollection: 'memberships',
+    targetId: memberUid,
+    evidenceNote: cleanNote.length >= 3 ? cleanNote : 'Confirmed by community administrator',
+  });
+}
+
+export async function removeConfirmedMemberDirectFs(
+  uid: string,
+  communityId: string,
+  memberUid: string,
+  reason?: string,
+): Promise<{ actionId: string }> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanMemberUid = clamp(memberUid, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanMemberUid)) {
+    throw new Error('Invalid community or member identifier.');
+  }
+  if (cleanMemberUid === uid) {
+    throw new Error('Use Leave community to remove yourself.');
+  }
+
+  const commRef = doc(db, 'communities', cleanCid);
+  const memRef = doc(db, 'communities', cleanCid, 'memberships', cleanMemberUid);
+  const cntRef = doc(db, 'communities', cleanCid, 'stewardCounters', 'summary');
+  const dirRef = doc(db, 'communities', cleanCid, 'directoryEntries', cleanMemberUid);
+  const targetStewRef = doc(db, 'communities', cleanCid, 'stewards', cleanMemberUid);
+
+  const [commSnap, memSnap, cntSnap, dirSnap, targetStewSnap] = await Promise.all([
+    getDoc(commRef).catch((err) => handleFirestoreError(err, OperationType.GET, commRef.path)),
+    getDoc(memRef).catch((err) => handleFirestoreError(err, OperationType.GET, memRef.path)),
+    getDoc(cntRef).catch((err) => handleFirestoreError(err, OperationType.GET, cntRef.path)),
+    getDoc(dirRef).catch(() => null),
+    getDoc(targetStewRef).catch(() => null),
+  ]);
+
+  if (!commSnap.exists() || !memSnap.exists() || !cntSnap.exists()) {
+    throw new Error('Member record could not be loaded.');
+  }
+  if (targetStewSnap && targetStewSnap.exists()) {
+    const tStew = mapCommunityStewardDoc(targetStewSnap.data() as Record<string, unknown>, targetStewSnap.id);
+    if (tStew.status === 'active' && tStew.role !== 'field_agent') {
+      throw new Error('Remove their leader role first before removing them from the community.');
+    }
+  }
+
+  const comm = mapRelease2CommunityDoc(commSnap.data() as Record<string, unknown>, commSnap.id);
+  const mem = mapCommunityMembershipDoc(memSnap.data() as Record<string, unknown>, memSnap.id);
+  if (mem.status !== 'confirmed') {
+    throw new Error('This person is no longer a confirmed member.');
+  }
+
+  const cntData = cntSnap.data() as { residentConfirmedCount?: number; extendedConfirmedCount?: number };
+  const nextRes = Math.max(
+    0,
+    (typeof cntData.residentConfirmedCount === 'number' ? cntData.residentConfirmedCount : 0) -
+      (mem.memberType === 'resident' ? 1 : 0),
+  );
+  const nextExt = Math.max(
+    0,
+    (typeof cntData.extendedConfirmedCount === 'number' ? cntData.extendedConfirmedCount : 0) -
+      (mem.memberType === 'extended' ? 1 : 0),
+  );
+  const counts = computeDisplayCountsForCommunity(comm, nextRes, nextExt);
+  const nextProgress = computeActivationProgressPercent(
+    nextRes,
+    nextExt,
+    comm.minGroupSize,
+    comm.activationThreshold,
+  );
+
+  const actionId = generateSafeId('sact');
+  const actRef = doc(db, 'communities', cleanCid, 'stewardActions', actionId);
+  const cleanReason = clamp(reason || '', 300);
+  let removedListedDir = false;
+
+  const batch = writeBatch(db);
+  batch.set(actRef, {
+    id: actionId,
+    numericId: toNumericId(actionId),
+    communityId: cleanCid,
+    actionType: 'remove_member' as CommunityStewardActionType,
+    initiatorStewardUid: uid,
+    approverStewardUids: [uid],
+    targetCollection: 'memberships',
+    targetId: cleanMemberUid,
+    summary: clamp(
+      `Removed ${mem.personDisplayName} from the community${cleanReason ? ` (${cleanReason})` : ''}`,
+      500,
+    ),
+    rulesClause: 'Community administrator member removal',
+    status: 'executed' as CommunityStewardActionStatus,
+    rejectedByUid: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  if (dirSnap && dirSnap.exists() && (dirSnap.data() as { listed?: boolean }).listed === true) {
+    removedListedDir = true;
+    batch.update(dirRef, {
+      listed: false,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  batch.update(memRef, {
+    status: 'left',
+    consentGranted: false,
+    revokedAtIso: new Date().toISOString(),
+    stewardActionId: actionId,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(cntRef, {
+    residentConfirmedCount: nextRes,
+    extendedConfirmedCount: nextExt,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(commRef, {
+    residentDisplayCount: counts.residentDisplayCount,
+    extendedDisplayCount: counts.extendedDisplayCount,
+    activationProgressPercent: nextProgress,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, memRef.path);
+  }
+
+  if (removedListedDir) {
+    void recordDirectoryListingDeltaMetricFs(-1);
+  }
+  return { actionId };
+}
+
+export async function createCommunityInviteLinkFs(
+  uid: string,
+  communityId: string,
+  memberTypeDefault: CommunityMemberType = 'resident',
+): Promise<CommunityInvite> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  if (!isValidSafeDocId(cleanCid)) {
+    throw new Error('Invalid community identifier.');
+  }
+  const cleanType: CommunityMemberType = memberTypeDefault === 'extended' ? 'extended' : 'resident';
+  const myMemSnap = await getDoc(doc(db, 'communities', cleanCid, 'memberships', uid)).catch(() => null);
+  const createdByName =
+    myMemSnap && myMemSnap.exists()
+      ? clamp((myMemSnap.data() as { personDisplayName?: string }).personDisplayName || 'Admin', 120) || 'Admin'
+      : 'Admin';
+
+  const inviteId = generateSafeId('cinv');
+  const invRef = doc(db, 'communities', cleanCid, 'invites', inviteId);
+  const nowIso = new Date().toISOString();
+  const numericId = toNumericId(inviteId);
+
+  try {
+    await setDoc(invRef, {
+      id: inviteId,
+      numericId,
+      communityId: cleanCid,
+      memberTypeDefault: cleanType,
+      createdByUid: uid,
+      createdByName,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, invRef.path);
+  }
+
+  return {
+    id: inviteId,
+    numericId,
+    communityId: cleanCid,
+    memberTypeDefault: cleanType,
+    createdByUid: uid,
+    createdByName,
+    active: true,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function deactivateCommunityInviteFs(
+  communityId: string,
+  inviteId: string,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanInvId = clamp(inviteId, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanInvId)) {
+    throw new Error('Invalid invitation reference.');
+  }
+  const invRef = doc(db, 'communities', cleanCid, 'invites', cleanInvId);
+  try {
+    await updateDoc(invRef, {
+      active: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, invRef.path);
+  }
+}
+
+export async function updateCommunityInfoFs(
+  uid: string,
+  communityId: string,
+  input: {
+    name: string;
+    description: string;
+    photoUrl: string;
+    joinMode: CommunityJoinMode;
+  },
+): Promise<Release2Community> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanName = clamp(input.name, 120);
+  const cleanDesc = clamp(input.description, 1500);
+  const cleanPhotoUrl = clamp(input.photoUrl || '', 200000);
+  const cleanJoinMode: CommunityJoinMode = input.joinMode === 'invite_only' ? 'invite_only' : 'request';
+  if (!isValidSafeDocId(cleanCid)) {
+    throw new Error('Invalid community identifier.');
+  }
+  if (!cleanName) {
+    throw new Error('Enter a community name.');
+  }
+
+  const commRef = doc(db, 'communities', cleanCid);
+  const discRef = doc(db, 'communityDiscoveries', cleanCid);
+  const commSnap = await getDoc(commRef).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, commRef.path),
+  );
+  if (!commSnap.exists()) {
+    throw new Error('Community could not be found.');
+  }
+  const comm = mapRelease2CommunityDoc(commSnap.data() as Record<string, unknown>, commSnap.id);
+
+  const searchTerms = buildCommunitySearchTerms({
+    name: cleanName,
+    country: comm.country,
+    region: comm.region,
+    district: comm.district,
+    village: comm.village,
+  });
+
+  const batch = writeBatch(db);
+  batch.update(commRef, {
+    name: cleanName,
+    description: cleanDesc,
+    photoUrl: cleanPhotoUrl,
+    joinMode: cleanJoinMode,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(discRef, {
+    name: cleanName,
+    region: comm.region,
+    district: comm.district,
+    village: comm.village,
+    status: comm.status,
+    searchTerms,
+    photoUrl: cleanPhotoUrl,
+    joinMode: cleanJoinMode,
+    creatorUid: deleteField(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, commRef.path);
+  }
+
+  void refreshPublicProfileProjectionBestEffortFs(cleanCid);
+  void recordActivityEventFs(
+    uid,
+    'COMMUNITY_INFO_UPDATED',
+    `Updated community information for "${cleanName}"`,
+    'community',
+  ).catch(() => undefined);
+
+  return {
+    ...comm,
+    name: cleanName,
+    description: cleanDesc,
+    photoUrl: cleanPhotoUrl,
+    joinMode: cleanJoinMode,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function stewardCreateAnnouncementFs(
+  uid: string,
+  communityId: string,
+  input: {
+    title: string;
+    text: string;
+    pinned?: boolean;
+  },
+): Promise<{ noticeId: string }> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanTitle = clamp(input.title, 140);
+  const cleanText = clamp(input.text, 4000);
+  if (!isValidSafeDocId(cleanCid) || !cleanTitle || !cleanText) {
+    throw new Error('Enter both a heading and message for this announcement.');
+  }
+
+  const memSnap = await getDoc(doc(db, 'communities', cleanCid, 'memberships', uid)).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `communities/${cleanCid}/memberships/${uid}`),
+  );
+  if (!memSnap.exists()) {
+    throw new Error('Only community administrators can post announcements.');
+  }
+  const mem = mapCommunityMembershipDoc(memSnap.data() as Record<string, unknown>, memSnap.id);
+
+  const noticeId = generateSafeId('not');
+  const noticeRef = doc(db, 'communities', cleanCid, 'notices', noticeId);
+  const isPinned = input.pinned === true;
+
+  try {
+    await setDoc(noticeRef, {
+      id: noticeId,
+      numericId: toNumericId(noticeId),
+      communityId: cleanCid,
+      authorUid: uid,
+      authorName: clamp(mem.personDisplayName, 120) || 'Admin',
+      authorMemberType: mem.memberType,
+      category: 'announcement' as CommunityNoticeCategory,
+      eventDate: '',
+      eventLocation: '',
+      title: cleanTitle,
+      text: cleanText,
+      pinned: isPinned,
+      pinnedAtIso: isPinned ? new Date().toISOString() : '',
+      status: 'published' as CommunityNoticeStatus,
+      moderationState: 'approved' as CommunityNoticeModerationState,
+      moderatedByStewardUids: [] as string[],
+      moderationActionId: '',
+      moderationNote: '',
+      rulesClause: '',
+      reportCount: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, noticeRef.path);
+  }
+  return { noticeId };
+}
+
+export async function stewardUpdateAnnouncementFs(
+  communityId: string,
+  noticeId: string,
+  input: {
+    title: string;
+    text: string;
+    pinned?: boolean;
+    eventDate?: string;
+    eventLocation?: string;
+  },
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanNid = clamp(noticeId, 128);
+  const cleanTitle = clamp(input.title, 140);
+  const cleanText = clamp(input.text, 4000);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanNid) || !cleanTitle || !cleanText) {
+    throw new Error('Enter both a heading and message.');
+  }
+  const noticeRef = doc(db, 'communities', cleanCid, 'notices', cleanNid);
+  const payload: Record<string, unknown> = {
+    title: cleanTitle,
+    text: cleanText,
+    eventDate: clamp(input.eventDate || '', 80),
+    eventLocation: clamp(input.eventLocation || '', 140),
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof input.pinned === 'boolean') {
+    payload.pinned = input.pinned;
+    payload.pinnedAtIso = input.pinned ? new Date().toISOString() : '';
+  }
+  try {
+    await updateDoc(noticeRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, noticeRef.path);
+  }
+}
+
+export async function stewardTogglePinAnnouncementFs(
+  communityId: string,
+  noticeId: string,
+  pinned: boolean,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanNid = clamp(noticeId, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanNid)) {
+    throw new Error('Invalid announcement reference.');
+  }
+  const noticeRef = doc(db, 'communities', cleanCid, 'notices', cleanNid);
+  try {
+    await updateDoc(noticeRef, {
+      pinned,
+      pinnedAtIso: pinned ? new Date().toISOString() : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, noticeRef.path);
+  }
+}
+
+export async function stewardRemoveNoticeDirectFs(
+  uid: string,
+  communityId: string,
+  noticeId: string,
+  reasonNote: string,
+  rulesClause?: string,
+): Promise<{ actionId: string }> {
+  const cleanReason = clamp(reasonNote || '', 400) || 'Removed by community administrator';
+  const cleanClause = clamp(rulesClause || '', 200) || 'Community notice board guidelines';
+  return stewardModerateNoticeFs(uid, communityId, noticeId, {
+    decision: 'removed',
+    rulesClause: cleanClause.length >= 3 ? cleanClause : 'Community guidelines',
+    reasonNote: cleanReason.length >= 3 ? cleanReason : 'Removed by administrator',
+  });
+}
+
+export async function createCommunityResourceFs(
+  uid: string,
+  communityId: string,
+  input: {
+    resourceKind: CommunityResourceKind;
+    title: string;
+    description: string;
+    documentUrl?: string;
+    contactName?: string;
+    contactDetails?: string;
+    contactUid?: string;
+    askType?: CommunityResourceAskType;
+    trustLabel: CommunityTrustLabel;
+    involvesLandOrLeaders: boolean;
+  },
+): Promise<CommunityResource> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanTitle = clamp(input.title, 160);
+  const cleanDesc = clamp(input.description, 2500);
+  if (!isValidSafeDocId(cleanCid) || !cleanTitle || !cleanDesc) {
+    throw new Error('Enter a title and description for this resource.');
+  }
+
+  const memSnap = await getDoc(doc(db, 'communities', cleanCid, 'memberships', uid)).catch(() => null);
+  const createdByName =
+    memSnap && memSnap.exists()
+      ? clamp((memSnap.data() as { personDisplayName?: string }).personDisplayName || 'Admin', 120) || 'Admin'
+      : 'Admin';
+
+  const resourceId = generateSafeId('res');
+  const numericId = toNumericId(resourceId);
+  const resRef = doc(db, 'communities', cleanCid, 'resources', resourceId);
+  const involvesLandOrLeaders = input.involvesLandOrLeaders === true;
+  const status: CommunityResourceStatus = involvesLandOrLeaders ? 'waiting_approval' : 'published';
+  const kind = normalizeResourceKind(input.resourceKind);
+  const askType = kind === 'opportunity' ? normalizeResourceAskType(input.askType) : '';
+  const trustLabel = normalizeTrustLabel(input.trustLabel);
+  const nowIso = new Date().toISOString();
+
+  const payload = {
+    id: resourceId,
+    numericId,
+    communityId: cleanCid,
+    resourceKind: kind,
+    title: cleanTitle,
+    description: cleanDesc,
+    documentUrl: kind === 'document' ? clamp(input.documentUrl || '', 500) : '',
+    contactName: kind === 'contact' ? clamp(input.contactName || '', 120) : '',
+    contactDetails: kind === 'contact' ? clamp(input.contactDetails || '', 300) : '',
+    contactUid: kind === 'contact' ? clamp(input.contactUid || '', 128) : '',
+    askType,
+    trustLabel,
+    involvesLandOrLeaders,
+    status,
+    reviewNote: '',
+    createdByUid: uid,
+    createdByName,
+    approvedByUid: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(resRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, resRef.path);
+  }
+  const createdResource: CommunityResource = {
+    ...payload,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  if (kind === 'opportunity' && status === 'published') {
+    await syncPublicOpportunityProjectionFs(uid, cleanCid, createdResource).catch(() => undefined);
+  }
+  return createdResource;
+}
+
+export async function updateCommunityResourceFs(
+  communityId: string,
+  resourceId: string,
+  input: {
+    resourceKind: CommunityResourceKind;
+    title: string;
+    description: string;
+    documentUrl?: string;
+    contactName?: string;
+    contactDetails?: string;
+    contactUid?: string;
+    askType?: CommunityResourceAskType;
+    trustLabel: CommunityTrustLabel;
+    involvesLandOrLeaders: boolean;
+  },
+): Promise<void> {
+  const actorUid = requireVerifiedCurrentUser().uid;
+  const cleanCid = clamp(communityId, 128);
+  const cleanRid = clamp(resourceId, 128);
+  const cleanTitle = clamp(input.title, 160);
+  const cleanDesc = clamp(input.description, 2500);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanRid) || !cleanTitle || !cleanDesc) {
+    throw new Error('Enter a title and description for this resource.');
+  }
+  const resRef = doc(db, 'communities', cleanCid, 'resources', cleanRid);
+  const snap = await getDoc(resRef).catch((err) => handleFirestoreError(err, OperationType.GET, resRef.path));
+  if (!snap.exists()) {
+    throw new Error('This resource could not be found.');
+  }
+  const existing = mapCommunityResourceDoc(snap.data() as Record<string, unknown>, snap.id);
+  const kind = normalizeResourceKind(input.resourceKind);
+  const involvesLandOrLeaders = input.involvesLandOrLeaders === true;
+  const nextStatus: CommunityResourceStatus = involvesLandOrLeaders ? 'waiting_approval' : 'published';
+  const nextAskType = kind === 'opportunity' ? normalizeResourceAskType(input.askType) : '';
+  const nextTrustLabel = normalizeTrustLabel(input.trustLabel);
+  try {
+    await updateDoc(resRef, {
+      resourceKind: kind,
+      title: cleanTitle,
+      description: cleanDesc,
+      documentUrl: kind === 'document' ? clamp(input.documentUrl || '', 500) : '',
+      contactName: kind === 'contact' ? clamp(input.contactName || '', 120) : '',
+      contactDetails: kind === 'contact' ? clamp(input.contactDetails || '', 300) : '',
+      contactUid: kind === 'contact' ? clamp(input.contactUid || '', 128) : '',
+      askType: nextAskType,
+      trustLabel: nextTrustLabel,
+      involvesLandOrLeaders,
+      status: nextStatus,
+      approvedByUid: involvesLandOrLeaders ? '' : existing.approvedByUid,
+      reviewNote: involvesLandOrLeaders ? '' : existing.reviewNote,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, resRef.path);
+  }
+  if (kind === 'opportunity' && nextStatus === 'published') {
+    await syncPublicOpportunityProjectionFs(actorUid, cleanCid, {
+      ...existing,
+      resourceKind: kind,
+      title: cleanTitle,
+      description: cleanDesc,
+      askType: nextAskType,
+      trustLabel: nextTrustLabel,
+      status: nextStatus,
+    }).catch(() => undefined);
+  } else {
+    await removePublicOpportunityProjectionFs(cleanCid, cleanRid).catch(() => undefined);
+  }
+}
+
+export async function approveCommunityResourceFs(
+  uid: string,
+  communityId: string,
+  resourceId: string,
+  reviewNote?: string,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanRid = clamp(resourceId, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanRid)) {
+    throw new Error('Invalid resource reference.');
+  }
+  const resRef = doc(db, 'communities', cleanCid, 'resources', cleanRid);
+  try {
+    await updateDoc(resRef, {
+      status: 'published',
+      approvedByUid: uid,
+      reviewNote: clamp(reviewNote || '', 400),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, resRef.path);
+  }
+  const snap = await getDoc(resRef).catch(() => null);
+  if (snap && snap.exists()) {
+    const updated = mapCommunityResourceDoc(snap.data() as Record<string, unknown>, snap.id);
+    if (updated.resourceKind === 'opportunity') {
+      await syncPublicOpportunityProjectionFs(uid, cleanCid, updated).catch(() => undefined);
+    }
+  }
+}
+
+export async function sendBackCommunityResourceFs(
+  communityId: string,
+  resourceId: string,
+  reviewNote: string,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanRid = clamp(resourceId, 128);
+  const cleanNote = clamp(reviewNote || '', 400);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanRid)) {
+    throw new Error('Invalid resource reference.');
+  }
+  if (cleanNote.length < 3) {
+    throw new Error('Add a short note explaining what needs to change.');
+  }
+  const resRef = doc(db, 'communities', cleanCid, 'resources', cleanRid);
+  try {
+    await updateDoc(resRef, {
+      status: 'returned',
+      approvedByUid: '',
+      reviewNote: cleanNote,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, resRef.path);
+  }
+  await removePublicOpportunityProjectionFs(cleanCid, cleanRid).catch(() => undefined);
+}
+
+export async function removeCommunityResourceFs(
+  communityId: string,
+  resourceId: string,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanRid = clamp(resourceId, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanRid)) {
+    throw new Error('Invalid resource reference.');
+  }
+  const resRef = doc(db, 'communities', cleanCid, 'resources', cleanRid);
+  try {
+    await deleteDoc(resRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, resRef.path);
+  }
+  await removePublicOpportunityProjectionFs(cleanCid, cleanRid).catch(() => undefined);
+}
+
+export async function proposeNewLeaderFs(
+  uid: string,
+  communityId: string,
+  input: {
+    targetUid: string;
+    targetName: string;
+    role: 'steward' | 'elder_advisor' | 'field_agent';
+    roleTitle?: string;
+    stewardGroup?: CommunityStewardGroup;
+  },
+): Promise<{ actionId: string }> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanTargetUid = clamp(input.targetUid, 128);
+  const cleanTargetName = clamp(input.targetName, 120) || 'Member';
+  const cleanRoleTitle = clamp(input.roleTitle || '', 60);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanTargetUid)) {
+    throw new Error('Select a confirmed community member.');
+  }
+
+  const stewSnap = await getDoc(doc(db, 'communities', cleanCid, 'stewards', cleanTargetUid)).catch(
+    () => null,
+  );
+  if (stewSnap && stewSnap.exists()) {
+    const existing = mapCommunityStewardDoc(stewSnap.data() as Record<string, unknown>, stewSnap.id);
+    if (existing.status === 'active') {
+      throw new Error(`${cleanTargetName} already has a leader role here.`);
+    }
+    throw new Error(`${cleanTargetName} already has a previous leader record for this community.`);
+  }
+
+  const cleanRole: 'steward' | 'elder_advisor' | 'field_agent' =
+    input.role === 'field_agent'
+      ? 'field_agent'
+      : input.role === 'elder_advisor'
+        ? 'elder_advisor'
+        : 'steward';
+  const cleanGroup = normalizeStewardGroup(input.stewardGroup);
+  const roleLabel =
+    cleanRoleTitle ||
+    (cleanRole === 'elder_advisor'
+      ? 'Elder advisor'
+      : cleanRole === 'field_agent'
+        ? 'Field helper'
+        : 'Community admin');
+
+  const actionId = generateSafeId('sact');
+  const actRef = doc(db, 'communities', cleanCid, 'stewardActions', actionId);
+
+  try {
+    await setDoc(actRef, {
+      id: actionId,
+      numericId: toNumericId(actionId),
+      communityId: cleanCid,
+      actionType: 'appoint_steward' as CommunityStewardActionType,
+      initiatorStewardUid: uid,
+      approverStewardUids: [uid],
+      targetCollection: 'stewards',
+      targetId: cleanTargetUid,
+      summary: clamp(`Proposed ${cleanTargetName} as ${roleLabel}`, 500),
+      rulesClause: 'New leader requires second approval',
+      status: 'proposed' as CommunityStewardActionStatus,
+      rejectedByUid: '',
+      proposedData: {
+        role: cleanRole,
+        roleTitle: cleanRoleTitle,
+        stewardGroup: cleanGroup,
+        targetName: cleanTargetName,
+      },
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, actRef.path);
+  }
+  return { actionId };
+}
+
+export async function approveProposedLeaderFs(
+  uid: string,
+  communityId: string,
+  actionId: string,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanAid = clamp(actionId, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanAid)) {
+    throw new Error('Invalid proposal reference.');
+  }
+
+  const commRef = doc(db, 'communities', cleanCid);
+  const actRef = doc(db, 'communities', cleanCid, 'stewardActions', cleanAid);
+  const myStewRef = doc(db, 'communities', cleanCid, 'stewards', uid);
+
+  const [commSnap, actSnap, myStewSnap] = await Promise.all([
+    getDoc(commRef).catch((err) => handleFirestoreError(err, OperationType.GET, commRef.path)),
+    getDoc(actRef).catch((err) => handleFirestoreError(err, OperationType.GET, actRef.path)),
+    getDoc(myStewRef).catch(() => null),
+  ]);
+
+  if (!commSnap.exists() || !actSnap.exists()) {
+    throw new Error('This leader proposal could not be found.');
+  }
+  const comm = mapRelease2CommunityDoc(commSnap.data() as Record<string, unknown>, commSnap.id);
+  const action = mapStewardActionDoc(actSnap.data() as Record<string, unknown>, actSnap.id);
+
+  if (action.actionType !== 'appoint_steward') {
+    throw new Error('This item is not a leader proposal.');
+  }
+  if (action.status === 'executed') return;
+  if (action.status === 'rejected') {
+    throw new Error('This leader proposal was already declined.');
+  }
+
+  const isStew =
+    Boolean(myStewSnap && myStewSnap.exists()) &&
+    (myStewSnap?.data() as { status?: string; role?: string }).status === 'active' &&
+    (myStewSnap?.data() as { role?: string }).role !== 'field_agent';
+  const isNominee = action.targetId === uid;
+  const isPlaceApprover = await isCurrentUserPlaceApproverFs(uid);
+
+  if (action.status === 'proposed' && action.approverStewardUids.includes(uid)) {
+    throw new Error('A second person needs to approve this new leader.');
+  }
+  if (!isStew && !(comm.stewardCount === 1 && (isNominee || isPlaceApprover))) {
+    throw new Error('You do not have permission to approve this leader proposal.');
+  }
+
+  const targetMemSnap = await getDoc(doc(db, 'communities', cleanCid, 'memberships', action.targetId)).catch(
+    () => null,
+  );
+  const targetName =
+    (targetMemSnap && targetMemSnap.exists()
+      ? (targetMemSnap.data() as { personDisplayName?: string }).personDisplayName
+      : '') ||
+    action.proposedData?.targetName ||
+    'Leader';
+  const cleanRole: 'steward' | 'elder_advisor' | 'field_agent' =
+    action.proposedData?.role === 'field_agent'
+      ? 'field_agent'
+      : action.proposedData?.role === 'elder_advisor'
+        ? 'elder_advisor'
+        : 'steward';
+  const cleanRoleTitle = clamp(action.proposedData?.roleTitle || '', 60);
+  const cleanGroup = normalizeStewardGroup(action.proposedData?.stewardGroup);
+  const nextApprovers = action.approverStewardUids.includes(uid)
+    ? action.approverStewardUids
+    : [...action.approverStewardUids, uid];
+
+  // If a non-steward Place Approver approves when stewardCount === 1, mark action 'approved'
+  // so the community admin or nominee can finalize (or if nominee/steward, execute right away).
+  if (!isStew && !isNominee && isPlaceApprover && action.status === 'proposed') {
+    try {
+      await updateDoc(actRef, {
+        approverStewardUids: nextApprovers,
+        status: 'approved',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, actRef.path);
+    }
+    return;
+  }
+
+  const targetStewRef = doc(db, 'communities', cleanCid, 'stewards', action.targetId);
+  const coAppr = nextApprovers.find((u) => u !== uid) || '';
+
+  const batch = writeBatch(db);
+  if (action.status === 'proposed') {
+    batch.update(actRef, {
+      approverStewardUids: nextApprovers,
+      status: 'executed',
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.update(actRef, {
+      status: 'executed',
+      updatedAt: serverTimestamp(),
+    });
+  }
+  batch.set(targetStewRef, {
+    id: action.targetId,
+    numericId: toNumericId(`${cleanCid}_stew_${action.targetId}`),
+    communityId: cleanCid,
+    personUid: action.targetId,
+    personDisplayName: clamp(targetName, 120) || 'Leader',
+    role: cleanRole,
+    roleTitle: cleanRoleTitle,
+    stewardGroup: cleanGroup,
+    showNameOnProfile: false,
+    status: 'active',
+    appointedByUid: uid,
+    coApprovedByUid: coAppr,
+    stewardActionId: cleanAid,
+    appointedAtIso: new Date().toISOString(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  if (isStew && cleanRole !== 'field_agent') {
+    batch.update(commRef, {
+      stewardCount: comm.stewardCount + 1,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, targetStewRef.path);
+  }
+
+  // If the nominee just activated themselves on a 1-steward community, increment stewardCount now that they are active
+  if (!isStew && isNominee && cleanRole !== 'field_agent') {
+    await updateDoc(commRef, {
+      stewardCount: comm.stewardCount + 1,
+      updatedAt: serverTimestamp(),
+    }).catch(() => undefined);
+  }
+
+  void recordStewardAppointedMetricFs();
+}
+
+export async function declineProposedLeaderFs(
+  uid: string,
+  communityId: string,
+  actionId: string,
+): Promise<void> {
+  return rejectStewardActionFs(uid, communityId, actionId);
+}
+
+export async function editLeaderRoleFs(
+  communityId: string,
+  stewardUid: string,
+  input: {
+    role: CommunityStewardRole;
+    roleTitle: string;
+    stewardGroup?: CommunityStewardGroup;
+  },
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanStewUid = clamp(stewardUid, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanStewUid)) {
+    throw new Error('Invalid leader reference.');
+  }
+  const stewRef = doc(db, 'communities', cleanCid, 'stewards', cleanStewUid);
+  try {
+    await updateDoc(stewRef, {
+      role: normalizeStewardRole(input.role),
+      roleTitle: clamp(input.roleTitle || '', 60),
+      stewardGroup: normalizeStewardGroup(input.stewardGroup),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, stewRef.path);
+  }
+}
+
+export async function removeLeaderDirectFs(
+  uid: string,
+  communityId: string,
+  stewardUid: string,
+  reason?: string,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanStewUid = clamp(stewardUid, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanStewUid)) {
+    throw new Error('Invalid leader reference.');
+  }
+  if (cleanStewUid === uid) {
+    return stepDownAsStewardFs(uid, cleanCid, reason);
+  }
+
+  const commRef = doc(db, 'communities', cleanCid);
+  const stewRef = doc(db, 'communities', cleanCid, 'stewards', cleanStewUid);
+  const [commSnap, stewSnap] = await Promise.all([
+    getDoc(commRef).catch((err) => handleFirestoreError(err, OperationType.GET, commRef.path)),
+    getDoc(stewRef).catch((err) => handleFirestoreError(err, OperationType.GET, stewRef.path)),
+  ]);
+  if (!commSnap.exists() || !stewSnap.exists()) {
+    throw new Error('Leader record could not be found.');
+  }
+  const comm = mapRelease2CommunityDoc(commSnap.data() as Record<string, unknown>, commSnap.id);
+  const targetStew = mapCommunityStewardDoc(stewSnap.data() as Record<string, unknown>, stewSnap.id);
+  if (targetStew.status !== 'active') {
+    throw new Error('This person is no longer an active leader.');
+  }
+  if (targetStew.role !== 'field_agent' && comm.stewardCount < 2) {
+    throw new Error('A community needs at least one active administrator.');
+  }
+
+  const actionId = generateSafeId('sact');
+  const actRef = doc(db, 'communities', cleanCid, 'stewardActions', actionId);
+  const cleanReason = clamp(reason || '', 200);
+
+  const batch = writeBatch(db);
+  batch.set(actRef, {
+    id: actionId,
+    numericId: toNumericId(actionId),
+    communityId: cleanCid,
+    actionType: 'remove_steward' as CommunityStewardActionType,
+    initiatorStewardUid: uid,
+    approverStewardUids: [uid],
+    targetCollection: 'stewards',
+    targetId: cleanStewUid,
+    summary: clamp(
+      `Removed ${targetStew.personDisplayName} from leadership${cleanReason ? ` (${cleanReason})` : ''}`,
+      500,
+    ),
+    rulesClause: 'Community leadership update',
+    status: 'executed' as CommunityStewardActionStatus,
+    rejectedByUid: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(stewRef, {
+    status: 'removed',
+    stewardActionId: actionId,
+    updatedAt: serverTimestamp(),
+  });
+  if (targetStew.role !== 'field_agent') {
+    batch.update(commRef, {
+      stewardCount: comm.stewardCount - 1,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, stewRef.path);
+  }
+  void refreshPublicProfileProjectionBestEffortFs(cleanCid);
+}
+
+export async function createCommunityPollFs(
+  uid: string,
+  communityId: string,
+  input: {
+    question: string;
+    description?: string;
+    closesNote?: string;
+    options: string[];
+  },
+): Promise<CommunityPoll> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanQuestion = clamp(input.question, 240);
+  const cleanDesc = clamp(input.description || '', 600);
+  const cleanClosesNote = clamp(input.closesNote || '', 120);
+  const cleanOptions: CommunityPollOption[] = input.options
+    .map((o) => clamp(o, 120))
+    .filter(Boolean)
+    .slice(0, 6)
+    .map((label, idx) => ({
+      id: `opt_${idx + 1}`,
+      label,
+      votes: 0,
+    }));
+
+  if (!isValidSafeDocId(cleanCid)) {
+    throw new Error('Invalid community identifier.');
+  }
+  if (cleanQuestion.length < 3) {
+    throw new Error('Enter a clear question for this poll.');
+  }
+  if (cleanOptions.length < 2) {
+    throw new Error('Add at least two options for members to choose from.');
+  }
+
+  const memSnap = await getDoc(doc(db, 'communities', cleanCid, 'memberships', uid)).catch(() => null);
+  const createdByName =
+    memSnap && memSnap.exists()
+      ? clamp((memSnap.data() as { personDisplayName?: string }).personDisplayName || 'Admin', 120) || 'Admin'
+      : 'Admin';
+
+  const pollId = generateSafeId('poll');
+  const numericId = toNumericId(pollId);
+  const pollRef = doc(db, 'communities', cleanCid, 'polls', pollId);
+  const nowIso = new Date().toISOString();
+
+  const payload = {
+    id: pollId,
+    numericId,
+    communityId: cleanCid,
+    question: cleanQuestion,
+    description: cleanDesc,
+    closesNote: cleanClosesNote,
+    status: 'open' as CommunityPollStatus,
+    options: cleanOptions,
+    totalVotes: 0,
+    createdByUid: uid,
+    createdByName,
+    closedByUid: '',
+    closedAtIso: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(pollRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, pollRef.path);
+  }
+
+  return {
+    ...payload,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function castCommunityPollVoteFs(
+  uid: string,
+  communityId: string,
+  pollId: string,
+  optionId: string,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanPid = clamp(pollId, 128);
+  const cleanOptId = clamp(optionId, 64);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanPid) || !cleanOptId) {
+    throw new Error('Invalid poll choice.');
+  }
+
+  const pollRef = doc(db, 'communities', cleanCid, 'polls', cleanPid);
+  const voteRef = doc(db, 'communities', cleanCid, 'polls', cleanPid, 'votes', uid);
+
+  const [pollSnap, voteSnap] = await Promise.all([
+    getDoc(pollRef).catch((err) => handleFirestoreError(err, OperationType.GET, pollRef.path)),
+    getDoc(voteRef).catch(() => null),
+  ]);
+  if (!pollSnap.exists()) {
+    throw new Error('This poll could not be found.');
+  }
+  if (voteSnap && voteSnap.exists()) {
+    throw new Error('You have already voted in this poll.');
+  }
+  const poll = mapCommunityPollDoc(pollSnap.data() as Record<string, unknown>, pollSnap.id);
+  if (poll.status !== 'open') {
+    throw new Error('This poll is closed.');
+  }
+  if (!poll.options.some((o) => o.id === cleanOptId)) {
+    throw new Error('Select a valid option.');
+  }
+
+  const nextOptions = poll.options.map((o) =>
+    o.id === cleanOptId ? { id: o.id, label: o.label, votes: o.votes + 1 } : o,
+  );
+  const batch = writeBatch(db);
+  batch.set(voteRef, {
+    id: uid,
+    numericId: toNumericId(`${cleanCid}_${cleanPid}_${uid}`),
+    communityId: cleanCid,
+    pollId: cleanPid,
+    voterUid: uid,
+    optionId: cleanOptId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(pollRef, {
+    options: nextOptions,
+    totalVotes: poll.totalVotes + 1,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, voteRef.path);
+  }
+}
+
+export async function closeCommunityPollFs(
+  uid: string,
+  communityId: string,
+  pollId: string,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(communityId, 128);
+  const cleanPid = clamp(pollId, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanPid)) {
+    throw new Error('Invalid poll reference.');
+  }
+  const pollRef = doc(db, 'communities', cleanCid, 'polls', cleanPid);
+  try {
+    await updateDoc(pollRef, {
+      status: 'closed',
+      closedByUid: uid,
+      closedAtIso: new Date().toISOString(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, pollRef.path);
+  }
+}
+
+// ============================================================================
+// Discover: Public Places, Place Facts, Public Opportunities, Enquiries,
+// Opt-In Discoverable People & Non-Relative Connections
+// ============================================================================
+
+export const INITIAL_PLACE_APPROVER_EMAIL = 'samsonossai4life@gmail.com';
+
+const VALID_PLACE_FACT_CATEGORIES: PlaceFactCategory[] = [
+  'overview',
+  'population',
+  'history',
+  'services',
+  'needs',
+  'land_resources',
+  'leadership',
+  'stories',
+  'did_you_know',
+];
+
+function normalizeDiscoverPlaceKey(name: string, country: string): string {
+  return `${name.trim().toLowerCase()}::${country.trim().toLowerCase()}`;
+}
+
+export function parsePlaceTargetFromLabel(
+  rawLabel: string,
+  fallbackCountry = '',
+): PlaceTarget | null {
+  const parts = rawLabel
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+  if (parts.length === 1) {
+    return {
+      name: parts[0],
+      country: fallbackCountry.trim() || undefined,
+    };
+  }
+  if (parts.length === 2) {
+    return {
+      name: parts[0],
+      country: parts[1] || fallbackCountry.trim() || undefined,
+    };
+  }
+  if (parts.length === 3) {
+    return {
+      name: parts[0],
+      region: parts[1],
+      country: parts[2] || fallbackCountry.trim() || undefined,
+    };
+  }
+  return {
+    name: parts[0],
+    district: parts[1],
+    region: parts[2],
+    country: parts[parts.length - 1] || fallbackCountry.trim() || undefined,
+  };
+}
+
+function mapPublicPlaceDoc(raw: Record<string, unknown>, id: string): PublicPlaceRecord {
+  const altNames = Array.isArray(raw.alternateNames)
+    ? raw.alternateNames
+        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        .slice(0, 6)
+        .map((x) => clamp(x.trim(), 120))
+    : [];
+  const rawPhoto = typeof raw.photoUrl === 'string' ? raw.photoUrl.trim().slice(0, 500) : '';
+  const photoUrl = rawPhoto.startsWith('https://') ? rawPhoto : '';
+  const rawApprover = typeof raw.approverEmail === 'string' ? raw.approverEmail.trim().toLowerCase() : '';
+  return {
+    id,
+    name: clamp(String(raw.name || ''), 120),
+    district: clamp(String(raw.district || ''), 120),
+    region: clamp(String(raw.region || ''), 120),
+    country: clamp(String(raw.country || ''), 100),
+    summary: clamp(String(raw.summary || ''), 1200),
+    photoUrl,
+    alternateNames: altNames,
+    approverEmail: rawApprover || INITIAL_PLACE_APPROVER_EMAIL,
+    communityId: clamp(String(raw.communityId || ''), 128),
+    spotlightEligible: raw.spotlightEligible === true,
+    approvedByUid: clamp(String(raw.approvedByUid || ''), 128),
+    createdAt: tsToIso(raw.createdAt),
+    updatedAt: tsToIso(raw.updatedAt),
+  };
+}
+
+function mapPlaceFactDoc(raw: Record<string, unknown>, id: string): PlaceFactRecord {
+  const cat = String(raw.category || 'overview') as PlaceFactCategory;
+  const status = String(raw.status || 'pending') as PlaceFactStatus;
+  const conf = String(raw.confidence || 'medium') as PlaceFactConfidence;
+  return {
+    id,
+    placeId: clamp(String(raw.placeId || ''), 128),
+    category: VALID_PLACE_FACT_CATEGORIES.includes(cat) ? cat : 'overview',
+    title: clamp(String(raw.title || ''), 120),
+    summary: clamp(String(raw.summary || ''), 1000),
+    source: clamp(String(raw.source || ''), 200),
+    licence: clamp(String(raw.licence || ''), 120),
+    retrievedAt: clamp(String(raw.retrievedAt || ''), 40),
+    confidence: ['high', 'medium', 'low'].includes(conf) ? conf : 'medium',
+    trustLabel: normalizeTrustLabel(raw.trustLabel),
+    verifiedByUid: clamp(String(raw.verifiedByUid || ''), 128),
+    verifiedByName: clamp(String(raw.verifiedByName || ''), 120),
+    correctionOfFactId: clamp(String(raw.correctionOfFactId || ''), 128),
+    status: ['pending', 'approved', 'rejected'].includes(status) ? status : 'pending',
+    submittedByUid: clamp(String(raw.submittedByUid || ''), 128),
+    approvedByUid: clamp(String(raw.approvedByUid || ''), 128),
+    createdAt: tsToIso(raw.createdAt),
+    updatedAt: tsToIso(raw.updatedAt),
+  };
+}
+
+function mapPublicOpportunityDoc(raw: Record<string, unknown>, id: string): PublicOpportunityRecord {
+  const ask = normalizeResourceAskType(raw.askType);
+  return {
+    id,
+    communityId: clamp(String(raw.communityId || ''), 128),
+    communityName: clamp(String(raw.communityName || ''), 140),
+    resourceId: clamp(String(raw.resourceId || ''), 128),
+    placeName: clamp(String(raw.placeName || ''), 120),
+    district: clamp(String(raw.district || ''), 120),
+    region: clamp(String(raw.region || ''), 120),
+    country: clamp(String(raw.country || ''), 100),
+    title: clamp(String(raw.title || ''), 160),
+    description: clamp(String(raw.description || ''), 2500),
+    askType: ask || 'needs_support',
+    trustLabel: normalizeTrustLabel(raw.trustLabel),
+    contactName: clamp(String(raw.contactName || ''), 120),
+    contactDetails: clamp(String(raw.contactDetails || ''), 300),
+    status: raw.status === 'archived' ? 'archived' : 'published',
+    approvedByUid: clamp(String(raw.approvedByUid || ''), 128),
+    createdAt: tsToIso(raw.createdAt),
+    updatedAt: tsToIso(raw.updatedAt),
+  };
+}
+
+function mapOpportunityEnquiryDoc(raw: Record<string, unknown>, id: string): OpportunityEnquiryRecord {
+  const persona = String(raw.persona || 'member') as OpportunityEnquiryPersona;
+  const status = String(raw.status || 'sent') as OpportunityEnquiryStatus;
+  return {
+    id,
+    communityId: clamp(String(raw.communityId || ''), 128),
+    opportunityId: clamp(String(raw.opportunityId || ''), 128),
+    opportunityTitle: clamp(String(raw.opportunityTitle || ''), 160),
+    senderUid: clamp(String(raw.senderUid || ''), 128),
+    senderName: clamp(String(raw.senderName || ''), 120),
+    persona: ['member', 'diaspora', 'partner'].includes(persona) ? persona : 'member',
+    note: clamp(String(raw.note || ''), 1000),
+    status: ['sent', 'reviewed', 'closed'].includes(status) ? status : 'sent',
+    createdAt: tsToIso(raw.createdAt),
+    updatedAt: tsToIso(raw.updatedAt),
+  };
+}
+
+function mapDiscoverablePersonDoc(raw: Record<string, unknown>, id: string): DiscoverablePersonRecord {
+  const toStrList = (v: unknown, max: number, itemMax: number): string[] =>
+    Array.isArray(v)
+      ? v
+          .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+          .slice(0, max)
+          .map((x) => clamp(x.trim(), itemMax))
+      : [];
+  return {
+    uid: id,
+    displayName: clamp(String(raw.displayName || ''), 120),
+    avatarUrl: typeof raw.avatarUrl === 'string' ? raw.avatarUrl.slice(0, 160000) : '',
+    placeNames: toStrList(raw.placeNames, 10, 120),
+    placeKeys: toStrList(raw.placeKeys, 10, 200),
+    communityIds: toStrList(raw.communityIds, 10, 128),
+    communityNames: toStrList(raw.communityNames, 10, 140),
+    enabled: raw.enabled === true,
+    updatedAt: tsToIso(raw.updatedAt),
+  };
+}
+
+function mapConnectionRequestDoc(raw: Record<string, unknown>, id: string): ConnectionRequestRecord {
+  const status = String(raw.status || 'pending') as ConnectionRequestStatus;
+  return {
+    id,
+    fromUid: clamp(String(raw.fromUid || ''), 128),
+    fromName: clamp(String(raw.fromName || ''), 120),
+    toUid: clamp(String(raw.toUid || ''), 128),
+    toName: clamp(String(raw.toName || ''), 120),
+    reason: clamp(String(raw.reason || ''), 160),
+    message: typeof raw.message === 'string' ? clamp(raw.message, 280) : '',
+    status: ['pending', 'accepted', 'declined', 'cancelled'].includes(status) ? status : 'pending',
+    createdAt: tsToIso(raw.createdAt),
+    updatedAt: tsToIso(raw.updatedAt),
+  };
+}
+
+function mapPersonConnectionDoc(raw: Record<string, unknown>, id: string): PersonConnectionRecord {
+  const uidA = clamp(String(raw.uidA || ''), 128);
+  const uidB = clamp(String(raw.uidB || ''), 128);
+  return {
+    id,
+    memberUids: [uidA, uidB],
+    uidA,
+    nameA: clamp(String(raw.nameA || ''), 120),
+    uidB,
+    nameB: clamp(String(raw.nameB || ''), 120),
+    requestId: clamp(String(raw.requestId || ''), 128),
+    reason: clamp(String(raw.reason || ''), 160),
+    createdAt: tsToIso(raw.createdAt),
+  };
+}
+
+async function syncPublicOpportunityProjectionFs(
+  approverUid: string,
+  communityId: string,
+  resource: CommunityResource,
+): Promise<void> {
+  if (resource.resourceKind !== 'opportunity' || resource.status !== 'published') return;
+  const cleanCid = clamp(communityId, 128);
+  const cleanRid = clamp(resource.id, 128);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanRid)) return;
+  const commSnap = await getDoc(doc(db, 'communities', cleanCid)).catch(() => null);
+  if (!commSnap || !commSnap.exists()) return;
+  const comm = mapRelease2CommunityDoc(commSnap.data() as Record<string, unknown>, commSnap.id);
+  const oppId = `${cleanCid}__${cleanRid}`.slice(0, 128);
+  if (!isValidSafeDocId(oppId)) return;
+  const oppRef = doc(db, 'publicOpportunities', oppId);
+  const existingSnap = await getDoc(oppRef).catch(() => null);
+  const placeName = clamp(comm.village || comm.district || comm.region || comm.name, 120);
+  const askType = normalizeResourceAskType(resource.askType) || 'needs_support';
+  const payload = {
+    id: oppId,
+    communityId: cleanCid,
+    communityName: clamp(comm.name, 140),
+    resourceId: cleanRid,
+    placeName,
+    district: clamp(comm.district || '', 120),
+    region: clamp(comm.region || '', 120),
+    country: clamp(comm.country || 'Unknown', 100),
+    title: clamp(resource.title, 160),
+    description: clamp(resource.description, 2500),
+    askType,
+    trustLabel: normalizeTrustLabel(resource.trustLabel),
+    contactName: clamp(resource.contactName || '', 120),
+    contactDetails: clamp(resource.contactDetails || '', 300),
+    status: 'published' as const,
+    approvedByUid: approverUid,
+    updatedAt: serverTimestamp(),
+  };
+  if (existingSnap && existingSnap.exists()) {
+    await updateDoc(oppRef, {
+      communityName: payload.communityName,
+      placeName: payload.placeName,
+      district: payload.district,
+      region: payload.region,
+      country: payload.country,
+      title: payload.title,
+      description: payload.description,
+      askType: payload.askType,
+      trustLabel: payload.trustLabel,
+      contactName: payload.contactName,
+      contactDetails: payload.contactDetails,
+      status: payload.status,
+      approvedByUid: payload.approvedByUid,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await setDoc(oppRef, {
+      ...payload,
+      createdAt: serverTimestamp(),
+    });
+  }
+}
+
+async function removePublicOpportunityProjectionFs(
+  communityId: string,
+  resourceId: string,
+): Promise<void> {
+  const oppId = `${clamp(communityId, 128)}__${clamp(resourceId, 128)}`.slice(0, 128);
+  if (!isValidSafeDocId(oppId)) return;
+  await deleteDoc(doc(db, 'publicOpportunities', oppId)).catch(() => undefined);
+}
+
+export async function listPublicPlacesFs(): Promise<PublicPlaceRecord[]> {
+  requireVerifiedCurrentUser();
+  try {
+    const snap = await getDocs(query(collection(db, 'places'), limit(100)));
+    return snap.docs.map((d) => mapPublicPlaceDoc(d.data() as Record<string, unknown>, d.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'places');
+    return [];
+  }
+}
+
+export async function listPlaceFactsFs(placeId: string): Promise<PlaceFactRecord[]> {
+  requireVerifiedCurrentUser();
+  const cleanPid = clamp(placeId, 128);
+  if (!isValidSafeDocId(cleanPid)) return [];
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'places', cleanPid, 'facts'),
+        where('status', '==', 'approved'),
+        limit(100),
+      ),
+    );
+    return snap.docs.map((d) => mapPlaceFactDoc(d.data() as Record<string, unknown>, d.id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `places/${cleanPid}/facts`);
+    return [];
+  }
+}
+
+function buildDeterministicPlaceStubId(target: PlaceTarget): string {
+  const parts = [target.name, target.region, target.country]
+    .map((p) =>
+      (p || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, ''),
+    )
+    .filter(Boolean);
+  const slug = parts.join('_').slice(0, 96) || generateSafeId('plc');
+  return `plc_${slug}`.slice(0, 120);
+}
+
+export async function ensurePlaceRecordForSubmissionFs(
+  target: PlaceTarget,
+): Promise<string> {
+  requireVerifiedCurrentUser();
+  if (target.placeId && isValidSafeDocId(target.placeId)) {
+    const existingById = await getDoc(doc(db, 'places', target.placeId)).catch(() => null);
+    if (existingById && existingById.exists()) return target.placeId;
+  }
+
+  const cleanName = clamp(target.name || '', 120);
+  const cleanCountry = clamp(target.country || 'Unknown', 100) || 'Unknown';
+  const cleanDistrict = clamp(target.district || '', 120);
+  const cleanRegion = clamp(target.region || '', 120);
+  if (!cleanName) {
+    throw new Error('Place name is required.');
+  }
+
+  const existingPlaces = await listPublicPlacesFs().catch(() => [] as PublicPlaceRecord[]);
+  const nameLower = cleanName.toLowerCase();
+  const countryLower = (target.country || '').trim().toLowerCase();
+  const matched =
+    existingPlaces.find(
+      (p) =>
+        p.name.trim().toLowerCase() === nameLower &&
+        (!countryLower || p.country.trim().toLowerCase() === countryLower),
+    ) ||
+    existingPlaces.find((p) =>
+      p.alternateNames.some((alt) => alt.trim().toLowerCase() === nameLower),
+    );
+  if (matched) return matched.id;
+
+  const stubId = buildDeterministicPlaceStubId({
+    name: cleanName,
+    region: cleanRegion || undefined,
+    country: cleanCountry,
+  });
+  const placeRef = doc(db, 'places', stubId);
+  const existingStub = await getDoc(placeRef).catch(() => null);
+  if (existingStub && existingStub.exists()) return stubId;
+
+  const payload = {
+    id: stubId,
+    name: cleanName,
+    district: cleanDistrict,
+    region: cleanRegion,
+    country: cleanCountry,
+    summary: '',
+    photoUrl: '',
+    alternateNames: [] as string[],
+    approverEmail: INITIAL_PLACE_APPROVER_EMAIL,
+    communityId: '',
+    spotlightEligible: false,
+    approvedByUid: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(placeRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, placeRef.path);
+  }
+  return stubId;
+}
+
+export async function submitPlaceFactFs(
+  uid: string,
+  placeId: string,
+  input: {
+    category: PlaceFactCategory;
+    title?: string;
+    summary: string;
+    source?: string;
+    licence?: string;
+    retrievedAt?: string;
+    confidence?: PlaceFactConfidence;
+    trustLabel?: Exclude<CommunityTrustLabel, 'community_verified'> | CommunityTrustLabel;
+    correctionOfFactId?: string;
+  },
+): Promise<PlaceFactRecord> {
+  requireVerifiedCurrentUser();
+  const cleanPid = clamp(placeId, 128);
+  const cleanSummary = clamp(input.summary, 1000);
+  if (!isValidSafeDocId(cleanPid) || !cleanSummary) {
+    throw new Error('Enter a short fact or correction.');
+  }
+  const factId = generateSafeId('fact');
+  const factRef = doc(db, 'places', cleanPid, 'facts', factId);
+  const nowIso = new Date().toISOString();
+  // Pending member submissions can never self-award "community_verified" (enforced by backend rules).
+  const requestedTrust = normalizeTrustLabel(input.trustLabel || 'estimated');
+  const safeTrust: CommunityTrustLabel =
+    requestedTrust === 'community_verified' ? 'estimated' : requestedTrust;
+  const conf: PlaceFactConfidence =
+    input.confidence === 'high' || input.confidence === 'low' ? input.confidence : 'medium';
+  const payload = {
+    id: factId,
+    placeId: cleanPid,
+    category: VALID_PLACE_FACT_CATEGORIES.includes(input.category) ? input.category : 'overview',
+    title: clamp(input.title || '', 120),
+    summary: cleanSummary,
+    source: clamp(input.source || '', 200),
+    licence: clamp(input.licence || '', 120),
+    retrievedAt: clamp(input.retrievedAt || nowIso.slice(0, 10), 40),
+    confidence: conf,
+    trustLabel: safeTrust,
+    verifiedByUid: '',
+    verifiedByName: '',
+    correctionOfFactId: clamp(input.correctionOfFactId || '', 128),
+    status: 'pending' as const,
+    submittedByUid: uid,
+    approvedByUid: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(factRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, factRef.path);
+  }
+  return {
+    ...payload,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function reviewPlaceFactFs(
+  uid: string,
+  verifierName: string,
+  placeId: string,
+  factId: string,
+  input: {
+    decision: 'approve' | 'reject';
+    awardCommunityVerified?: boolean;
+    trustLabel?: CommunityTrustLabel;
+  },
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanPid = clamp(placeId, 128);
+  const cleanFid = clamp(factId, 128);
+  if (!isValidSafeDocId(cleanPid) || !isValidSafeDocId(cleanFid)) {
+    throw new Error('Invalid place fact reference.');
+  }
+  const factRef = doc(db, 'places', cleanPid, 'facts', cleanFid);
+  const isApprove = input.decision === 'approve';
+  const nextTrust: CommunityTrustLabel =
+    isApprove && input.awardCommunityVerified
+      ? 'community_verified'
+      : input.trustLabel && input.trustLabel !== 'community_verified'
+        ? input.trustLabel
+        : 'open_data';
+  const cleanVerifierName = clamp(verifierName || auth.currentUser?.displayName || 'Place Approver', 120);
+  try {
+    await updateDoc(factRef, {
+      status: isApprove ? 'approved' : 'rejected',
+      trustLabel: isApprove ? nextTrust : 'estimated',
+      verifiedByUid: isApprove && nextTrust === 'community_verified' ? uid : '',
+      verifiedByName: isApprove && nextTrust === 'community_verified' ? cleanVerifierName : '',
+      approvedByUid: isApprove ? uid : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, factRef.path);
+  }
+}
+
+export async function connectUserFromHereFs(
+  uid: string,
+  target: PlaceTarget,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanName = clamp(target.name || '', 120);
+  const cleanCountry = clamp(target.country || 'Unknown', 100);
+  if (!cleanName) {
+    throw new Error('Place name is required.');
+  }
+  await addPlaceConnectionFs(uid, {
+    name: cleanName,
+    country: cleanCountry,
+    stateRegion: target.region ? clamp(target.region, 120) : undefined,
+    districtLga: target.district ? clamp(target.district, 120) : undefined,
+    villageLocality: cleanName,
+    placeType: 'geographic_place',
+    connectionType: 'origin',
+    isCurrent: false,
+    visibility: 'private',
+  });
+}
+
+export async function getPlacePageDataFs(
+  uid: string,
+  target: PlaceTarget,
+): Promise<PlacePageData> {
+  requireVerifiedCurrentUser();
+  const [
+    publicPlaces,
+    communities,
+    myMemberships,
+    userPlaces,
+    publicOpps,
+    discoverableSnap,
+    isPlatformAdmin,
+  ] = await Promise.all([
+    listPublicPlacesFs().catch(() => [] as PublicPlaceRecord[]),
+    searchCommunityDiscoveriesFs().catch(() => [] as CommunityDiscovery[]),
+    listMyCommunityMembershipsFs(uid).catch(() => [] as CommunityMembershipSummary[]),
+    getUserPlacesFs(uid).catch(() => [] as PlaceWithConnection[]),
+    listPublicOpportunitiesFs().catch(() => [] as PublicOpportunityRecord[]),
+    getDocs(query(collection(db, 'discoverablePeople'), where('enabled', '==', true), limit(100))).catch(
+      () => null,
+    ),
+    isCurrentUserPlatformAdminFs(auth.currentUser),
+  ]);
+
+  const targetNameNorm = (target.name || '').trim().toLowerCase();
+  const targetCountryNorm = (target.country || '').trim().toLowerCase();
+
+  // Resolve matching public place document (by explicit placeId, or by normalized name + country/name)
+  let matchedPlace: PublicPlaceRecord | null = null;
+  if (target.placeId) {
+    matchedPlace = publicPlaces.find((p) => p.id === target.placeId) || null;
+  }
+  if (!matchedPlace && targetNameNorm) {
+    matchedPlace =
+      publicPlaces.find(
+        (p) =>
+          p.name.trim().toLowerCase() === targetNameNorm &&
+          (!targetCountryNorm || p.country.trim().toLowerCase() === targetCountryNorm),
+      ) ||
+      publicPlaces.find((p) =>
+        p.alternateNames.some((alt) => alt.trim().toLowerCase() === targetNameNorm),
+      ) ||
+      null;
+  }
+
+  const displayName = matchedPlace?.name || target.name.trim();
+  const district = matchedPlace?.district || (target.district || '').trim();
+  const region = matchedPlace?.region || (target.region || '').trim();
+  const country = matchedPlace?.country || (target.country || '').trim();
+  const nameLower = displayName.toLowerCase();
+  const countryLower = country.toLowerCase();
+
+  // Resolve ONE linked community
+  const preferredCid = matchedPlace?.communityId || target.communityId || '';
+  let matchedCommunity: CommunityDiscovery | null = null;
+  if (preferredCid) {
+    matchedCommunity = communities.find((c) => c.communityId === preferredCid) || null;
+  }
+  if (!matchedCommunity && nameLower) {
+    matchedCommunity =
+      communities.find((c) => {
+        const cNames = [c.village, c.district, c.name]
+          .map((x) => (x || '').trim().toLowerCase())
+          .filter(Boolean);
+        const nameHit = cNames.some((cn) => cn === nameLower || cn.includes(nameLower));
+        const countryHit = !countryLower || (c.country || '').trim().toLowerCase() === countryLower;
+        return nameHit && countryHit;
+      }) || null;
+  }
+
+  const membershipMatch = matchedCommunity
+    ? myMemberships.find((m) => m.communityId === matchedCommunity!.communityId) || null
+    : null;
+  const membershipStatus = membershipMatch?.membership.status ?? null;
+  const isLinkedCommunitySteward = Boolean(
+    membershipMatch &&
+      membershipMatch.membership.status === 'confirmed' &&
+      membershipMatch.isSteward,
+  );
+
+  // Per-place approver check (data-driven from place.approverEmail + single-source platform admin)
+  const myEmail = (auth.currentUser?.email || '').trim().toLowerCase();
+  const isPlaceApprover = Boolean(
+    isPlatformAdmin ||
+      (matchedPlace?.approverEmail &&
+        myEmail &&
+        matchedPlace.approverEmail.trim().toLowerCase() === myEmail),
+  );
+
+  // Load facts if public place doc exists
+  let approvedFacts: PlaceFactRecord[] = [];
+  let myPendingFacts: PlaceFactRecord[] = [];
+  let pendingReviewFacts: PlaceFactRecord[] = [];
+  if (matchedPlace) {
+    const [approvedRes, myOwnSnap, reviewSnap] = await Promise.all([
+      listPlaceFactsFs(matchedPlace.id).catch(() => [] as PlaceFactRecord[]),
+      getDocs(
+        query(
+          collection(db, 'places', matchedPlace.id, 'facts'),
+          where('submittedByUid', '==', uid),
+          limit(50),
+        ),
+      ).catch(() => null),
+      isPlaceApprover || isLinkedCommunitySteward
+        ? getDocs(
+            query(
+              collection(db, 'places', matchedPlace.id, 'facts'),
+              where('status', '==', 'pending'),
+              limit(50),
+            ),
+          ).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    approvedFacts = approvedRes;
+    if (myOwnSnap) {
+      myPendingFacts = myOwnSnap.docs
+        .map((d) => mapPlaceFactDoc(d.data() as Record<string, unknown>, d.id))
+        .filter((f) => f.status === 'pending');
+    }
+    if (reviewSnap) {
+      pendingReviewFacts = reviewSnap.docs
+        .map((d) => mapPlaceFactDoc(d.data() as Record<string, unknown>, d.id))
+        .filter((f) => {
+          const isSens = f.category === 'land_resources' || f.category === 'leadership';
+          return isSens ? isPlaceApprover : isPlaceApprover || isLinkedCommunitySteward;
+        });
+    }
+  }
+
+  // Filter published opportunities belonging to this place or its linked community
+  const opportunities = publicOpps.filter((opp) => {
+    if (matchedCommunity && opp.communityId === matchedCommunity.communityId) return true;
+    const oppPlace = opp.placeName.trim().toLowerCase();
+    const oppCountry = opp.country.trim().toLowerCase();
+    return Boolean(
+      nameLower &&
+        oppPlace === nameLower &&
+        (!countryLower || !oppCountry || oppCountry === countryLower),
+    );
+  });
+
+  // Opt-in discoverable people connected to this place
+  const allDiscoverable: DiscoverablePersonRecord[] = discoverableSnap
+    ? discoverableSnap.docs.map((d) =>
+        mapDiscoverablePersonDoc(d.data() as Record<string, unknown>, d.id),
+      )
+    : [];
+  const placeKey = countryLower ? normalizeDiscoverPlaceKey(displayName, country) : '';
+  const peopleFromHere = allDiscoverable.filter((person) => {
+    if (!person.enabled) return false;
+    if (placeKey && person.placeKeys.some((k) => k.toLowerCase() === placeKey)) return true;
+    if (nameLower && person.placeNames.some((n) => n.trim().toLowerCase() === nameLower)) return true;
+    if (matchedCommunity && person.communityIds.includes(matchedCommunity.communityId)) return true;
+    return false;
+  });
+
+  // Check if the current user is already connected to this place
+  const userPlaceConnection =
+    userPlaces.find((up) => {
+      const candidates = [up.name, up.villageLocality, up.townCity]
+        .map((x) => (x || '').trim().toLowerCase())
+        .filter(Boolean);
+      const nameHit = Boolean(nameLower && candidates.includes(nameLower));
+      const countryHit =
+        !countryLower || !up.country || up.country.trim().toLowerCase() === countryLower;
+      return nameHit && countryHit;
+    }) || null;
+
+  return {
+    place: matchedPlace,
+    displayName,
+    district,
+    region,
+    country,
+    approvedFacts,
+    myPendingFacts,
+    pendingReviewFacts,
+    community: matchedCommunity,
+    membershipStatus,
+    peopleFromHere,
+    opportunities,
+    isUserFromHere: Boolean(userPlaceConnection),
+    userPlaceConnection,
+    isPlaceApprover,
+    isLinkedCommunitySteward,
+    minGroupSize: DEFAULT_COMMUNITY_MIN_GROUP_SIZE,
+  };
+}
+
+export async function listPublicOpportunitiesFs(): Promise<PublicOpportunityRecord[]> {
+  requireVerifiedCurrentUser();
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'publicOpportunities'),
+        where('status', '==', 'published'),
+        limit(100),
+      ),
+    );
+    return snap.docs
+      .map((d) => mapPublicOpportunityDoc(d.data() as Record<string, unknown>, d.id))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'publicOpportunities');
+    return [];
+  }
+}
+
+export async function submitOpportunityEnquiryFs(
+  uid: string,
+  input: {
+    communityId: string;
+    opportunityId: string;
+    opportunityTitle: string;
+    persona: OpportunityEnquiryPersona;
+    note?: string;
+  },
+): Promise<OpportunityEnquiryRecord> {
+  requireVerifiedCurrentUser();
+  const cleanCid = clamp(input.communityId, 128);
+  const cleanOppId = clamp(input.opportunityId, 128);
+  const cleanTitle = clamp(input.opportunityTitle, 160);
+  if (!isValidSafeDocId(cleanCid) || !isValidSafeDocId(cleanOppId) || !cleanTitle) {
+    throw new Error('Invalid opportunity details.');
+  }
+  const userSnap = await getDoc(doc(db, 'users', uid)).catch(() => null);
+  const userRaw = userSnap && userSnap.exists() ? (userSnap.data() as Record<string, unknown>) : null;
+  const senderName =
+    clamp(
+      String(
+        userRaw?.displayName ||
+          [userRaw?.firstName, userRaw?.lastName].filter(Boolean).join(' ') ||
+          auth.currentUser?.displayName ||
+          'GeoSmart Member',
+      ),
+      120,
+    ) || 'GeoSmart Member';
+
+  const enquiryId = generateSafeId('enq');
+  const enqRef = doc(db, 'communities', cleanCid, 'opportunityEnquiries', enquiryId);
+  const nowIso = new Date().toISOString();
+  const payload = {
+    id: enquiryId,
+    communityId: cleanCid,
+    opportunityId: cleanOppId,
+    opportunityTitle: cleanTitle,
+    senderUid: uid,
+    senderName,
+    persona: input.persona,
+    note: clamp(input.note || '', 1000),
+    status: 'sent' as const,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(enqRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, enqRef.path);
+  }
+  return {
+    ...payload,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function getSuggestMeToPeopleFs(uid: string): Promise<boolean> {
+  requireVerifiedCurrentUser();
+  const userSnap = await getDoc(doc(db, 'users', uid)).catch(() => null);
+  if (!userSnap || !userSnap.exists()) return false;
+  return (userSnap.data() as Record<string, unknown>).suggestMeToPeople === true;
+}
+
+export async function syncMyDiscoverablePersonFs(uid: string, enabledOverride?: boolean): Promise<void> {
+  requireVerifiedCurrentUser();
+  const userRef = doc(db, 'users', uid);
+  const userSnap = await getDoc(userRef).catch(() => null);
+  if (!userSnap || !userSnap.exists()) return;
+  const raw = userSnap.data() as Record<string, unknown>;
+  const enabled = typeof enabledOverride === 'boolean' ? enabledOverride : raw.suggestMeToPeople === true;
+  const indexRef = doc(db, 'discoverablePeople', uid);
+
+  if (!enabled) {
+    await deleteDoc(indexRef).catch(() => undefined);
+    return;
+  }
+
+  const [places, memberships] = await Promise.all([
+    getUserPlacesFs(uid).catch(() => [] as PlaceWithConnection[]),
+    listMyCommunityMembershipsFs(uid).catch(() => [] as CommunityMembershipSummary[]),
+  ]);
+
+  const placeNames: string[] = [];
+  const placeKeys: string[] = [];
+  const seenKeys = new Set<string>();
+  for (const p of places) {
+    const name = clamp(p.villageLocality || p.townCity || p.name, 120);
+    const key = clamp(normalizeDiscoverPlaceKey(name, p.country), 200);
+    if (!name || !key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    placeNames.push(name);
+    placeKeys.push(key);
+    if (placeNames.length >= 10) break;
+  }
+
+  const communityIds: string[] = [];
+  const communityNames: string[] = [];
+  for (const m of memberships) {
+    if (m.membership.status !== 'confirmed') continue;
+    const cid = clamp(m.communityId, 128);
+    const cname = clamp(m.community?.name || m.discovery.name, 140);
+    if (!cid || !cname) continue;
+    communityIds.push(cid);
+    communityNames.push(cname);
+    if (communityIds.length >= 10) break;
+  }
+
+  const displayName =
+    clamp(
+      String(
+        raw.displayName ||
+          [raw.firstName, raw.lastName].filter(Boolean).join(' ') ||
+          auth.currentUser?.displayName ||
+          'GeoSmart Member',
+      ),
+      120,
+    ) || 'GeoSmart Member';
+
+  const avatarUrl = typeof raw.avatarUrl === 'string' ? raw.avatarUrl.slice(0, 160000) : '';
+
+  const payload = {
+    uid,
+    displayName,
+    avatarUrl,
+    placeNames,
+    placeKeys,
+    communityIds,
+    communityNames,
+    enabled: true,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(indexRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, indexRef.path);
+  }
+}
+
+export async function setSuggestMeToPeopleFs(uid: string, enabled: boolean): Promise<void> {
+  requireVerifiedCurrentUser();
+  const userRef = doc(db, 'users', uid);
+  try {
+    await updateDoc(userRef, {
+      suggestMeToPeople: enabled === true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userRef.path);
+  }
+  await syncMyDiscoverablePersonFs(uid, enabled === true);
+}
+
+export async function listMyConnectionLabelsFs(
+  uid: string,
+): Promise<Record<string, ConnectionLabelType>> {
+  requireVerifiedCurrentUser();
+  if (!isValidSafeDocId(uid)) return {};
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'users', uid, 'connectionLabels'), limit(200)),
+    );
+    const out: Record<string, ConnectionLabelType> = {};
+    for (const d of snap.docs) {
+      const raw = d.data() as Record<string, unknown>;
+      const lbl = raw.label;
+      if (lbl === 'friend' || lbl === 'colleague' || lbl === 'neighbour' || lbl === 'other') {
+        out[d.id] = lbl;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export async function getMyConnectionLabelFs(
+  uid: string,
+  otherUid: string,
+): Promise<ConnectionLabelType | null> {
+  requireVerifiedCurrentUser();
+  if (!isValidSafeDocId(uid) || !isValidSafeDocId(otherUid)) return null;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'connectionLabels', otherUid));
+    if (!snap.exists()) return null;
+    const lbl = (snap.data() as Record<string, unknown>).label;
+    return lbl === 'friend' || lbl === 'colleague' || lbl === 'neighbour' || lbl === 'other'
+      ? lbl
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setMyConnectionLabelFs(
+  uid: string,
+  otherUid: string,
+  label: ConnectionLabelType | null,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanOther = clamp(otherUid, 128);
+  if (!isValidSafeDocId(uid) || !isValidSafeDocId(cleanOther) || cleanOther === uid) return;
+  const ref = doc(db, 'users', uid, 'connectionLabels', cleanOther);
+  if (!label) {
+    try {
+      await deleteDoc(ref);
+    } catch {
+      // ignore missing doc
+    }
+    return;
+  }
+  try {
+    await setDoc(ref, {
+      ownerUid: uid,
+      otherUid: cleanOther,
+      label,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, ref.path);
+  }
+}
+
+export async function listMyConnectionsFs(uid: string): Promise<PersonConnectionRecord[]> {
+  requireVerifiedCurrentUser();
+  try {
+    const [snap, myFamily] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'connections'),
+          where('memberUids', 'array-contains', uid),
+          limit(100),
+        ),
+      ),
+      getUserFamilyFs(uid).catch(() => [] as FamilyMemberWithPerson[]),
+    ]);
+    const familyUids = new Set<string>(
+      myFamily
+        .map((m) => m.linkedUid)
+        .filter((id): id is string => typeof id === 'string' && Boolean(id)),
+    );
+    return snap.docs
+      .map((d) => mapPersonConnectionDoc(d.data() as Record<string, unknown>, d.id))
+      .filter((conn) => {
+        const otherUid = conn.uidA === uid ? conn.uidB : conn.uidA;
+        return !familyUids.has(otherUid);
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'connections');
+    return [];
+  }
+}
+
+export async function listEnrichedConnectionsFs(uid: string): Promise<EnrichedConnectionItem[]> {
+  requireVerifiedCurrentUser();
+  const [conns, labelsMap] = await Promise.all([
+    listMyConnectionsFs(uid),
+    listMyConnectionLabelsFs(uid),
+  ]);
+  if (conns.length === 0) return [];
+
+  const enriched = await Promise.all(
+    conns.map(async (connection): Promise<EnrichedConnectionItem> => {
+      const otherUid = connection.uidA === uid ? connection.uidB : connection.uidA;
+      const otherName = connection.uidA === uid ? connection.nameB : connection.nameA;
+      let avatarUrl = '';
+      let placeName = '';
+
+      if (isValidSafeDocId(otherUid)) {
+        const [headSnap, discSnap] = await Promise.all([
+          getDoc(doc(db, 'profileSections', otherUid)).catch(() => null),
+          getDoc(doc(db, 'discoverablePeople', otherUid)).catch(() => null),
+        ]);
+        if (headSnap && headSnap.exists()) {
+          const hd = headSnap.data() as Record<string, unknown>;
+          if (typeof hd.avatarUrl === 'string') avatarUrl = hd.avatarUrl;
+          if (typeof hd.placeOfOriginName === 'string') placeName = hd.placeOfOriginName;
+        }
+        if ((!avatarUrl || !placeName) && discSnap && discSnap.exists()) {
+          const dd = discSnap.data() as Record<string, unknown>;
+          if (!avatarUrl && typeof dd.avatarUrl === 'string') avatarUrl = dd.avatarUrl;
+          if (!placeName && Array.isArray(dd.placeNames) && typeof dd.placeNames[0] === 'string') {
+            placeName = dd.placeNames[0];
+          }
+        }
+      }
+
+      return {
+        connection,
+        otherUid,
+        otherName,
+        avatarUrl,
+        placeName,
+        label: labelsMap[otherUid] ?? null,
+      };
+    }),
+  );
+
+  return enriched;
+}
+
+export async function listMyConnectionRequestsFs(uid: string): Promise<{
+  incoming: ConnectionRequestRecord[];
+  outgoing: ConnectionRequestRecord[];
+}> {
+  requireVerifiedCurrentUser();
+  try {
+    const [inSnap, outSnap, ignoredSnap] = await Promise.all([
+      getDocs(
+        query(collection(db, 'connectionRequests'), where('toUid', '==', uid), limit(100)),
+      ),
+      getDocs(
+        query(collection(db, 'connectionRequests'), where('fromUid', '==', uid), limit(100)),
+      ),
+      getDocs(
+        query(collection(db, 'users', uid, 'ignoredConnectionRequests'), limit(200)),
+      ).catch(() => null),
+    ]);
+    const ignoredIds = new Set<string>(ignoredSnap ? ignoredSnap.docs.map((d) => d.id) : []);
+
+    return {
+      incoming: inSnap.docs
+        .map((d) => mapConnectionRequestDoc(d.data() as Record<string, unknown>, d.id))
+        .filter((r) => !ignoredIds.has(r.id) && r.status !== 'declined')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      outgoing: outSnap.docs
+        .map((d) => mapConnectionRequestDoc(d.data() as Record<string, unknown>, d.id))
+        // Senders are never told if a recipient silently ignored or declined a request
+        .map((r) => (r.status === 'declined' ? { ...r, status: 'pending' as const } : r))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'connectionRequests');
+    return { incoming: [], outgoing: [] };
+  }
+}
+
+export async function listPeopleYouMayKnowFs(uid: string): Promise<PeopleSuggestionItem[]> {
+  requireVerifiedCurrentUser();
+  const [
+    myPlaces,
+    myMemberships,
+    myFamily,
+    myBlocked,
+    myConnections,
+    myRequests,
+    dismissedSnap,
+    candidatesSnap,
+  ] = await Promise.all([
+    getUserPlacesFs(uid).catch(() => [] as PlaceWithConnection[]),
+    listMyCommunityMembershipsFs(uid).catch(() => [] as CommunityMembershipSummary[]),
+    getUserFamilyFs(uid).catch(() => [] as FamilyMemberWithPerson[]),
+    listBlockedRelativesFs(uid).catch(() => [] as BlockedRelativeRecord[]),
+    listMyConnectionsFs(uid).catch(() => [] as PersonConnectionRecord[]),
+    listMyConnectionRequestsFs(uid).catch(() => ({
+      incoming: [] as ConnectionRequestRecord[],
+      outgoing: [] as ConnectionRequestRecord[],
+    })),
+    getDocs(query(collection(db, 'users', uid, 'dismissedSuggestions'), limit(200))).catch(() => null),
+    getDocs(
+      query(collection(db, 'discoverablePeople'), where('enabled', '==', true), limit(100)),
+    ).catch(() => null),
+  ]);
+
+  if (!candidatesSnap) return [];
+
+  const excluded = new Set<string>([uid]);
+  for (const fm of myFamily) {
+    if (fm.linkedUid) excluded.add(fm.linkedUid);
+  }
+  for (const b of myBlocked) {
+    if (b.blockedUid) excluded.add(b.blockedUid);
+  }
+  for (const c of myConnections) {
+    excluded.add(c.uidA);
+    excluded.add(c.uidB);
+  }
+  for (const r of [...myRequests.incoming, ...myRequests.outgoing]) {
+    if (r.status === 'pending' || r.status === 'accepted') {
+      excluded.add(r.fromUid);
+      excluded.add(r.toUid);
+    }
+  }
+  if (dismissedSnap) {
+    for (const d of dismissedSnap.docs) excluded.add(d.id);
+  }
+
+  const myPlaceKeyToName = new Map<string, string>();
+  for (const p of myPlaces) {
+    const pname = (p.villageLocality || p.townCity || p.name).trim();
+    const key = normalizeDiscoverPlaceKey(pname, p.country);
+    if (pname && key) myPlaceKeyToName.set(key, pname);
+  }
+
+  const myCommIdToName = new Map<string, string>();
+  for (const m of myMemberships) {
+    if (m.membership.status === 'confirmed') {
+      myCommIdToName.set(m.communityId, m.community?.name || m.discovery.name);
+    }
+  }
+
+  const suggestions: PeopleSuggestionItem[] = [];
+  for (const docSnap of candidatesSnap.docs) {
+    const cand = mapDiscoverablePersonDoc(docSnap.data() as Record<string, unknown>, docSnap.id);
+    if (!cand.enabled || excluded.has(cand.uid)) continue;
+
+    // Only match on shared places or shared active communities (never phone contacts)
+    let matchedReason = '';
+    let sharedType: 'place' | 'community' | 'mutual' = 'place';
+
+    for (let i = 0; i < cand.placeKeys.length; i += 1) {
+      const sharedPlaceName = myPlaceKeyToName.get(cand.placeKeys[i]);
+      if (sharedPlaceName) {
+        matchedReason = `Also connected to ${sharedPlaceName}`;
+        sharedType = 'place';
+        break;
+      }
+    }
+
+    if (!matchedReason) {
+      for (let i = 0; i < cand.communityIds.length; i += 1) {
+        const sharedCommName = myCommIdToName.get(cand.communityIds[i]);
+        if (sharedCommName) {
+          matchedReason = `Also in ${sharedCommName}`;
+          sharedType = 'community';
+          break;
+        }
+      }
+    }
+
+    if (!matchedReason) continue;
+
+    suggestions.push({
+      uid: cand.uid,
+      displayName: cand.displayName,
+      avatarUrl: cand.avatarUrl,
+      reason: matchedReason,
+      sharedType,
+    });
+  }
+
+  return suggestions.slice(0, 20);
+}
+
+export async function dismissPersonSuggestionFs(uid: string, targetUid: string): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanTarget = clamp(targetUid, 128);
+  if (!isValidSafeDocId(cleanTarget) || cleanTarget === uid) return;
+  const ref = doc(db, 'users', uid, 'dismissedSuggestions', cleanTarget);
+  try {
+    await setDoc(ref, {
+      id: cleanTarget,
+      ownerUid: uid,
+      targetUid: cleanTarget,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, ref.path);
+  }
+}
+
+export async function sendConnectionRequestFs(
+  uid: string,
+  targetUid: string,
+  targetName: string,
+  reason: string,
+  options?: {
+    message?: string;
+    label?: ConnectionLabelType | null;
+  },
+): Promise<ConnectionRequestRecord> {
+  requireVerifiedCurrentUser();
+  const cleanTarget = clamp(targetUid, 128);
+  const cleanTargetName = clamp(targetName, 120) || 'GeoSmart Member';
+  const cleanReason = clamp(reason, 160) || 'Suggested on Discover';
+  const cleanMessage = clamp(options?.message || '', 280);
+  if (!isValidSafeDocId(cleanTarget) || cleanTarget === uid) {
+    throw new Error('Invalid person selected.');
+  }
+  const userSnap = await getDoc(doc(db, 'users', uid)).catch(() => null);
+  const userRaw = userSnap && userSnap.exists() ? (userSnap.data() as Record<string, unknown>) : null;
+  const fromName =
+    clamp(
+      String(
+        userRaw?.displayName ||
+          [userRaw?.firstName, userRaw?.lastName].filter(Boolean).join(' ') ||
+          auth.currentUser?.displayName ||
+          'GeoSmart Member',
+      ),
+      120,
+    ) || 'GeoSmart Member';
+
+  const requestId = `${uid}__${cleanTarget}`;
+  const reqRef = doc(db, 'connectionRequests', requestId);
+  const existingSnap = await getDoc(reqRef).catch(() => null);
+  const nowIso = new Date().toISOString();
+
+  if (
+    existingSnap &&
+    existingSnap.exists() &&
+    (existingSnap.data() as Record<string, unknown>).status === 'cancelled'
+  ) {
+    try {
+      await updateDoc(reqRef, {
+        reason: cleanReason,
+        message: cleanMessage,
+        status: 'pending',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, reqRef.path);
+    }
+  } else {
+    const payload = cleanMessage
+      ? {
+          id: requestId,
+          fromUid: uid,
+          fromName,
+          toUid: cleanTarget,
+          toName: cleanTargetName,
+          reason: cleanReason,
+          message: cleanMessage,
+          status: 'pending' as const,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }
+      : {
+          id: requestId,
+          fromUid: uid,
+          fromName,
+          toUid: cleanTarget,
+          toName: cleanTargetName,
+          reason: cleanReason,
+          status: 'pending' as const,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+    try {
+      await setDoc(reqRef, payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, reqRef.path);
+    }
+  }
+
+  // Save optional private "How do you know them?" label strictly in owner's private subcollection
+  if (options?.label) {
+    await setMyConnectionLabelFs(uid, cleanTarget, options.label).catch(() => undefined);
+  }
+
+  return {
+    id: requestId,
+    fromUid: uid,
+    fromName,
+    toUid: cleanTarget,
+    toName: cleanTargetName,
+    reason: cleanReason,
+    message: cleanMessage,
+    status: 'pending',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function ignoreConnectionRequestFs(
+  uid: string,
+  requestId: string,
+  fromUid: string,
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanReqId = clamp(requestId, 128);
+  const cleanFromUid = clamp(fromUid, 128);
+  if (!isValidSafeDocId(uid) || !isValidSafeDocId(cleanReqId) || !isValidSafeDocId(cleanFromUid)) {
+    throw new Error('Invalid connection request.');
+  }
+  const ref = doc(db, 'users', uid, 'ignoredConnectionRequests', cleanReqId);
+  try {
+    await setDoc(ref, {
+      ownerUid: uid,
+      requestId: cleanReqId,
+      fromUid: cleanFromUid,
+      ignoredAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, ref.path);
+  }
+}
+
+export async function respondToConnectionRequestFs(
+  uid: string,
+  requestId: string,
+  decision: 'accept' | 'decline',
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanReqId = clamp(requestId, 128);
+  if (!isValidSafeDocId(cleanReqId)) {
+    throw new Error('Invalid connection request.');
+  }
+  const reqRef = doc(db, 'connectionRequests', cleanReqId);
+  const snap = await getDoc(reqRef).catch((err) => handleFirestoreError(err, OperationType.GET, reqRef.path));
+  if (!snap.exists()) {
+    throw new Error('This connection request no longer exists.');
+  }
+  const req = mapConnectionRequestDoc(snap.data() as Record<string, unknown>, snap.id);
+  if (req.toUid !== uid || req.status !== 'pending') {
+    throw new Error('You cannot respond to this connection request.');
+  }
+
+  if (decision === 'decline') {
+    // Silent ignore: record privately for recipient without updating shared request so sender is never told
+    await ignoreConnectionRequestFs(uid, cleanReqId, req.fromUid);
+    return;
+  }
+
+  const isFromFirst = req.fromUid < req.toUid;
+  const uidA = isFromFirst ? req.fromUid : req.toUid;
+  const nameA = isFromFirst ? req.fromName : req.toName;
+  const uidB = isFromFirst ? req.toUid : req.fromUid;
+  const nameB = isFromFirst ? req.toName : req.fromName;
+  const pairId = `${uidA}__${uidB}`;
+  const connRef = doc(db, 'connections', pairId);
+
+  const batch = writeBatch(db);
+  batch.update(reqRef, {
+    status: 'accepted',
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(connRef, {
+    id: pairId,
+    memberUids: [uidA, uidB],
+    uidA,
+    nameA,
+    uidB,
+    nameB,
+    requestId: cleanReqId,
+    reason: req.reason,
+    createdAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, connRef.path);
+  }
+
+  // Clear any prior silent-ignore marker if recipient later accepted from profile
+  await deleteDoc(doc(db, 'users', uid, 'ignoredConnectionRequests', cleanReqId)).catch(() => undefined);
+}
+
+export async function cancelConnectionRequestFs(uid: string, requestId: string): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanReqId = clamp(requestId, 128);
+  if (!isValidSafeDocId(cleanReqId)) return;
+  const reqRef = doc(db, 'connectionRequests', cleanReqId);
+  try {
+    await updateDoc(reqRef, {
+      status: 'cancelled',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, reqRef.path);
+  }
+}
+
+export async function removeConnectionFs(uid: string, pairId: string): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanPairId = clamp(pairId, 128);
+  if (!isValidSafeDocId(cleanPairId)) return;
+  const connRef = doc(db, 'connections', cleanPairId);
+  try {
+    await deleteDoc(connRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, connRef.path);
+  }
+}
+
+export async function moveSuggestedPersonToFamilyFs(
+  uid: string,
+  input: {
+    targetUid: string;
+    displayName: string;
+    relationshipType: RelationshipType;
+    placeName?: string;
+    placeCountry?: string;
+  },
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  const cleanTarget = clamp(input.targetUid, 128);
+  if (!isValidSafeDocId(cleanTarget) || cleanTarget === uid) {
+    throw new Error('Invalid person selected.');
+  }
+  const parts = input.displayName.trim().split(/\s+/).filter(Boolean);
+  const firstName = clamp(parts[0] || 'Family', 80);
+  const lastName = clamp(parts.slice(1).join(' ') || 'Member', 80);
+
+  await addFamilyMemberFs(uid, {
+    firstName,
+    lastName,
+    relationshipType: input.relationshipType,
+    isLiving: true,
+    notes: 'Confirmed as relative from GeoSmart suggestions.',
+    originPlace: input.placeName
+      ? { name: input.placeName, country: input.placeCountry || '' }
+      : undefined,
+  });
+
+  // Remove from suggestions and any non-relative connection / pending request
+  await dismissPersonSuggestionFs(uid, cleanTarget).catch(() => undefined);
+
+  const pairId = uid < cleanTarget ? `${uid}__${cleanTarget}` : `${cleanTarget}__${uid}`;
+  await removeConnectionFs(uid, pairId).catch(() => undefined);
+
+  const outReqId = `${uid}__${cleanTarget}`;
+  await cancelConnectionRequestFs(uid, outReqId).catch(() => undefined);
+
+  const inReqId = `${cleanTarget}__${uid}`;
+  await ignoreConnectionRequestFs(uid, inReqId, cleanTarget).catch(() => undefined);
+
+  await setMyConnectionLabelFs(uid, cleanTarget, null).catch(() => undefined);
+}
+
+// ============================================================================
+// Profile Sections & Per-Section Backend Audience Enforcement
+// ============================================================================
+
+const VALID_PROFILE_SECTION_KEYS: ProfileSectionKey[] = [
+  'about',
+  'places',
+  'family',
+  'connections',
+  'communities',
+  'traits',
+  'highlights',
+];
+
+const VALID_PROFILE_AUDIENCES: ProfileAudienceLevel[] = [
+  'everyone',
+  'family_and_connections',
+  'family',
+  'only_me',
+];
+
+function sanitizeProfileAudience(
+  raw: unknown,
+  fallback: ProfileAudienceLevel = 'family',
+): ProfileAudienceLevel {
+  return typeof raw === 'string' &&
+    VALID_PROFILE_AUDIENCES.includes(raw as ProfileAudienceLevel)
+    ? (raw as ProfileAudienceLevel)
+    : fallback;
+}
+
+function sanitizeProfileVerification(raw: unknown): ProfileVerificationStatus {
+  if (raw === 'verified' || raw === 'pending' || raw === 'unverified') return raw;
+  return 'unverified';
+}
+
+function mapProfileSectionHeaderDoc(
+  data: Record<string, unknown>,
+  uid: string,
+): ProfileSectionHeader {
+  return {
+    uid: typeof data.uid === 'string' && data.uid ? data.uid : uid,
+    displayName: typeof data.displayName === 'string' ? data.displayName : 'GeoSmart Member',
+    tagline: typeof data.tagline === 'string' ? data.tagline : '',
+    avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : '',
+    avatarStyle: normalizeAvatarStyle(data.avatarStyle as Partial<AvatarStyle> | null),
+    verificationStatus: sanitizeProfileVerification(data.verificationStatus),
+    placeOfOriginName: typeof data.placeOfOriginName === 'string' ? data.placeOfOriginName : '',
+    placeOfOriginCountry:
+      typeof data.placeOfOriginCountry === 'string' ? data.placeOfOriginCountry : '',
+    discoverable: Boolean(data.discoverable),
+    allowedFamilyUids: Array.isArray(data.allowedFamilyUids)
+      ? data.allowedFamilyUids.filter((x): x is string => typeof x === 'string' && Boolean(x)).slice(0, 100)
+      : [],
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+function mapProfileSectionDoc(
+  data: Record<string, unknown>,
+  ownerUid: string,
+  sectionKey: ProfileSectionKey,
+): ProfileSectionRecord {
+  const defaultAud: ProfileAudienceLevel = sectionKey === 'connections' ? 'only_me' : 'family';
+  return {
+    sectionKey,
+    ownerUid: typeof data.ownerUid === 'string' && data.ownerUid ? data.ownerUid : ownerUid,
+    audience: sanitizeProfileAudience(data.audience, defaultAud),
+    bio: typeof data.bio === 'string' ? data.bio : '',
+    languages: Array.isArray(data.languages)
+      ? data.languages.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())).slice(0, 12)
+      : [],
+    originPlace: typeof data.originPlace === 'string' ? data.originPlace : '',
+    originCountry: typeof data.originCountry === 'string' ? data.originCountry : '',
+    currentCity: typeof data.currentCity === 'string' ? data.currentCity : '',
+    work: typeof data.work === 'string' ? data.work : '',
+    school: typeof data.school === 'string' ? data.school : '',
+    items: Array.isArray(data.items)
+      ? data.items.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())).slice(0, 30)
+      : [],
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+export async function getMyProfileSectionsFs(uid: string): Promise<{
+  header: ProfileSectionHeader | null;
+  sections: Partial<Record<ProfileSectionKey, ProfileSectionRecord>>;
+}> {
+  requireVerifiedCurrentUser();
+  if (!isValidSafeDocId(uid)) return { header: null, sections: {} };
+
+  const [headSnap, secsSnap] = await Promise.all([
+    getDoc(doc(db, 'profileSections', uid)).catch(() => null),
+    getDocs(collection(db, 'profileSections', uid, 'sections')).catch(() => null),
+  ]);
+
+  const header =
+    headSnap && headSnap.exists()
+      ? mapProfileSectionHeaderDoc(headSnap.data() as Record<string, unknown>, uid)
+      : null;
+
+  const sections: Partial<Record<ProfileSectionKey, ProfileSectionRecord>> = {};
+  if (secsSnap) {
+    for (const d of secsSnap.docs) {
+      const k = d.id as ProfileSectionKey;
+      if (VALID_PROFILE_SECTION_KEYS.includes(k)) {
+        sections[k] = mapProfileSectionDoc(d.data() as Record<string, unknown>, uid, k);
+      }
+    }
+  }
+  return { header, sections };
+}
+
+export async function saveProfileSectionHeaderFs(
+  uid: string,
+  input: {
+    displayName: string;
+    tagline?: string;
+    avatarUrl?: string;
+    avatarStyle?: Partial<AvatarStyle> | null;
+    verificationStatus?: ProfileVerificationStatus;
+    placeOfOriginName?: string;
+    placeOfOriginCountry?: string;
+    discoverable: boolean;
+    allowedFamilyUids?: string[];
+  },
+): Promise<void> {
+  requireVerifiedCurrentUser();
+  if (!isValidSafeDocId(uid)) return;
+  const cleanName = clamp(input.displayName || 'GeoSmart Member', 120) || 'GeoSmart Member';
+  const cleanAvatar =
+    input.avatarUrl &&
+    (input.avatarUrl.startsWith('https://') || input.avatarUrl.startsWith('data:image/'))
+      ? input.avatarUrl.slice(0, 750000)
+      : '';
+  const safeFamilyUids = Array.from(
+    new Set(
+      (input.allowedFamilyUids || [])
+        .map((id) => clamp(id, 128))
+        .filter((id) => isValidSafeDocId(id) && id !== uid),
+    ),
+  ).slice(0, 100);
+
+  const headRef = doc(db, 'profileSections', uid);
+  const payload = {
+    uid,
+    displayName: cleanName,
+    tagline: clamp(input.tagline || '', 160),
+    avatarUrl: cleanAvatar,
+    avatarStyle: normalizeAvatarStyle(input.avatarStyle),
+    verificationStatus: sanitizeProfileVerification(input.verificationStatus),
+    placeOfOriginName: clamp(input.placeOfOriginName || '', 120),
+    placeOfOriginCountry: clamp(input.placeOfOriginCountry || '', 100),
+    discoverable: Boolean(input.discoverable),
+    allowedFamilyUids: safeFamilyUids,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(headRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, headRef.path);
+  }
+}
+
+export async function saveProfileSectionFs(
+  uid: string,
+  sectionKey: ProfileSectionKey,
+  input: {
+    audience: ProfileAudienceLevel;
+    bio?: string;
+    languages?: string[];
+    originPlace?: string;
+    originCountry?: string;
+    currentCity?: string;
+    work?: string;
+    school?: string;
+    items?: string[];
+  },
+): Promise<ProfileSectionRecord> {
+  requireVerifiedCurrentUser();
+  if (!isValidSafeDocId(uid) || !VALID_PROFILE_SECTION_KEYS.includes(sectionKey)) {
+    throw new Error('Invalid profile section.');
+  }
+  const cleanAudience = sanitizeProfileAudience(
+    input.audience,
+    sectionKey === 'connections' ? 'only_me' : 'family',
+  );
+  const cleanLanguages = (input.languages || [])
+    .map((l) => clamp(l, 40))
+    .filter(Boolean)
+    .slice(0, 12);
+  const cleanItems = (input.items || [])
+    .map((item) => clamp(item, 240))
+    .filter(Boolean)
+    .slice(0, 30);
+
+  const secRef = doc(db, 'profileSections', uid, 'sections', sectionKey);
+  const nowIso = new Date().toISOString();
+  const payload = {
+    sectionKey,
+    ownerUid: uid,
+    audience: cleanAudience,
+    bio: clamp(input.bio || '', 1000),
+    languages: cleanLanguages,
+    originPlace: clamp(input.originPlace || '', 160),
+    originCountry: clamp(input.originCountry || '', 100),
+    currentCity: clamp(input.currentCity || '', 120),
+    work: clamp(input.work || '', 160),
+    school: clamp(input.school || '', 160),
+    items: cleanItems,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(secRef, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, secRef.path);
+  }
+
+  return {
+    ...payload,
+    updatedAt: nowIso,
+  };
+}
+
+export async function getOtherPersonProfileFs(
+  viewerUid: string,
+  targetUid: string,
+  fallback?: {
+    displayName?: string;
+    avatarUrl?: string;
+    placeName?: string;
+    suggestionReasons?: string[];
+  },
+): Promise<OtherPersonProfileData> {
+  requireVerifiedCurrentUser();
+  const cleanTarget = clamp(targetUid, 128);
+  if (!isValidSafeDocId(cleanTarget)) {
+    return {
+      uid: cleanTarget,
+      header: null,
+      sections: {},
+      relationStatus: 'none',
+      connectionRecord: null,
+      pendingRequest: null,
+      commonItems: [],
+      suggestionReasons: fallback?.suggestionReasons || [],
+      privateLabel: null,
+    };
+  }
+
+  const pairId = viewerUid < cleanTarget ? `${viewerUid}__${cleanTarget}` : `${cleanTarget}__${viewerUid}`;
+
+  // Fetch header, relationship state, viewer context, and EACH section individually.
+  // Firestore backend rules enforce per-section visibility: any section the viewer
+  // is not allowed to see returns permission-denied and is cleanly omitted (never rendered).
+  const [
+    headSnap,
+    discSnap,
+    connSnap,
+    myReqs,
+    myFamily,
+    myPlaces,
+    myComms,
+    myConns,
+    myUserSnap,
+    privateLabel,
+    ...sectionSnaps
+  ] = await Promise.all([
+    getDoc(doc(db, 'profileSections', cleanTarget)).catch(() => null),
+    getDoc(doc(db, 'discoverablePeople', cleanTarget)).catch(() => null),
+    getDoc(doc(db, 'connections', pairId)).catch(() => null),
+    listMyConnectionRequestsFs(viewerUid).catch(() => ({
+      incoming: [] as ConnectionRequestRecord[],
+      outgoing: [] as ConnectionRequestRecord[],
+    })),
+    getUserFamilyFs(viewerUid).catch(() => [] as FamilyMemberWithPerson[]),
+    getUserPlacesFs(viewerUid).catch(() => [] as PlaceWithConnection[]),
+    getUserCommunitiesFs(viewerUid).catch(() => [] as CommunityWithConnection[]),
+    listMyConnectionsFs(viewerUid).catch(() => [] as PersonConnectionRecord[]),
+    getDoc(doc(db, 'users', viewerUid)).catch(() => null),
+    getMyConnectionLabelFs(viewerUid, cleanTarget).catch(() => null),
+    ...VALID_PROFILE_SECTION_KEYS.map((key) =>
+      getDoc(doc(db, 'profileSections', cleanTarget, 'sections', key)).catch(() => null),
+    ),
+  ]);
+
+  let header: ProfileSectionHeader | null =
+    headSnap && headSnap.exists()
+      ? mapProfileSectionHeaderDoc(headSnap.data() as Record<string, unknown>, cleanTarget)
+      : null;
+
+  if (!header && discSnap && discSnap.exists()) {
+    const dd = discSnap.data() as Record<string, unknown>;
+    const placeNames = Array.isArray(dd.placeNames)
+      ? dd.placeNames.filter((x): x is string => typeof x === 'string' && Boolean(x))
+      : [];
+    header = {
+      uid: cleanTarget,
+      displayName:
+        (typeof dd.displayName === 'string' && dd.displayName) ||
+        fallback?.displayName ||
+        'GeoSmart Member',
+      tagline: '',
+      avatarUrl: (typeof dd.avatarUrl === 'string' ? dd.avatarUrl : '') || fallback?.avatarUrl || '',
+      avatarStyle: normalizeAvatarStyle(null),
+      verificationStatus: 'unverified',
+      placeOfOriginName: placeNames[0] || fallback?.placeName || '',
+      placeOfOriginCountry: '',
+      discoverable: Boolean(dd.enabled),
+      allowedFamilyUids: [],
+      updatedAt: tsToIso(dd.updatedAt),
+    };
+  } else if (!header && fallback?.displayName) {
+    header = {
+      uid: cleanTarget,
+      displayName: fallback.displayName,
+      tagline: '',
+      avatarUrl: fallback.avatarUrl || '',
+      avatarStyle: normalizeAvatarStyle(null),
+      verificationStatus: 'unverified',
+      placeOfOriginName: fallback.placeName || '',
+      placeOfOriginCountry: '',
+      discoverable: false,
+      allowedFamilyUids: [],
+      updatedAt: '',
+    };
+  }
+
+  const sections: Partial<Record<ProfileSectionKey, ProfileSectionRecord>> = {};
+  VALID_PROFILE_SECTION_KEYS.forEach((key, idx) => {
+    const snap = sectionSnaps[idx];
+    if (snap && snap.exists()) {
+      sections[key] = mapProfileSectionDoc(
+        snap.data() as Record<string, unknown>,
+        cleanTarget,
+        key,
+      );
+    }
+  });
+
+  const connectionRecord =
+    connSnap && connSnap.exists()
+      ? mapPersonConnectionDoc(connSnap.data() as Record<string, unknown>, connSnap.id)
+      : null;
+  const pendingOutgoing =
+    myReqs.outgoing.find((r) => r.toUid === cleanTarget && r.status === 'pending') || null;
+  const pendingIncoming =
+    myReqs.incoming.find((r) => r.fromUid === cleanTarget && r.status === 'pending') || null;
+  const isFamily = Boolean(
+    header?.allowedFamilyUids.includes(viewerUid) ||
+      myFamily.some((m) => m.linkedUid === cleanTarget),
+  );
+
+  const relationStatus: OtherPersonProfileData['relationStatus'] = isFamily
+    ? 'family'
+    : connectionRecord
+      ? 'connected'
+      : pendingOutgoing
+        ? 'requested_outgoing'
+        : pendingIncoming
+          ? 'requested_incoming'
+          : 'none';
+
+  // Compute "In common with you" ONLY from visible data the viewer was allowed to read
+  const commonItems: string[] = [];
+  const seenCommon = new Set<string>();
+  const addCommon = (label: string) => {
+    const clean = label.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seenCommon.has(key)) return;
+    seenCommon.add(key);
+    commonItems.push(clean);
+  };
+
+  // Shared place of origin
+  const viewerPlaceNames = new Set(
+    myPlaces.map((p) => (p.name || '').trim().toLowerCase()).filter(Boolean),
+  );
+  const targetOrigin =
+    (sections.places?.originPlace || header?.placeOfOriginName || '').trim();
+  if (targetOrigin && viewerPlaceNames.has(targetOrigin.toLowerCase())) {
+    addCommon(`Also from ${targetOrigin}`);
+  }
+
+  // Shared communities (from visible communities section or discoverable record)
+  const viewerCommNames = new Map(
+    myComms.map((c) => [c.name.trim().toLowerCase(), c.name.trim()]),
+  );
+  const targetCommNames = [
+    ...(sections.communities?.items || []),
+    ...(discSnap && discSnap.exists() && Array.isArray((discSnap.data() as Record<string, unknown>).communityNames)
+      ? ((discSnap.data() as Record<string, unknown>).communityNames as string[])
+      : []),
+  ];
+  for (const cn of targetCommNames) {
+    const hit = viewerCommNames.get(cn.trim().toLowerCase());
+    if (hit) addCommon(hit);
+  }
+
+  // Shared traits (ONLY when viewer is allowed to read target's traits section)
+  if (sections.traits && sections.traits.items.length > 0 && myUserSnap && myUserSnap.exists()) {
+    const myRawTraits = (myUserSnap.data() as Record<string, unknown>).traits;
+    const myTraitNames = new Set(
+      normalizeUserTraitsList(myRawTraits).map((tr) => tr.name.trim().toLowerCase()),
+    );
+    for (const tr of sections.traits.items) {
+      if (myTraitNames.has(tr.trim().toLowerCase())) {
+        addCommon(tr);
+      }
+    }
+  }
+
+  // Mutual connections count (if target shared their connections section)
+  if (sections.connections && sections.connections.items.length > 0 && myConns.length > 0) {
+    const myConnNames = new Set(
+      myConns.map((c) => (c.uidA === viewerUid ? c.nameB : c.nameA).trim().toLowerCase()),
+    );
+    const mutuals = sections.connections.items.filter((name) =>
+      myConnNames.has(name.trim().toLowerCase()),
+    );
+    if (mutuals.length === 1) {
+      addCommon(`Connected to ${mutuals[0]}`);
+    } else if (mutuals.length > 1) {
+      addCommon(`${mutuals[0]} and ${mutuals.length - 1} ${mutuals.length - 1 === 1 ? 'other' : 'others'}`);
+    }
+  }
+
+  return {
+    uid: cleanTarget,
+    header,
+    sections,
+    relationStatus,
+    connectionRecord,
+    pendingRequest: pendingOutgoing || pendingIncoming,
+    privateLabel,
+    commonItems: commonItems.slice(0, 6),
+    suggestionReasons: fallback?.suggestionReasons || [],
+  };
+}
+
+
+
 
 
 

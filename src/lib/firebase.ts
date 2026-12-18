@@ -85,74 +85,62 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-function anonymizeFirestorePath(path: string | null | undefined): string {
-  if (!path || typeof path !== 'string') return 'account record';
-  const segments = path.split('/').filter(Boolean);
-  if (segments.length === 0) return 'account record';
-  return segments
-    .map((seg, idx) => {
-      if (idx % 2 === 1) {
-        const prev = segments[idx - 1];
-        if (prev === 'users' || prev === 'sharedProfiles' || prev === 'admins') return '{uid}';
-        return '{id}';
-      }
-      return seg;
-    })
-    .join('/');
-}
-
-function scrubPiiFromDiagnostic(text: string): string {
-  return text
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '{email}')
-    .replace(/\b[A-Za-z0-9_-]{24,}\b/g, '{id}')
-    .trim();
-}
-
 export function formatFirestoreUiError(error: unknown, fallback: string): string {
+  const safeFallback =
+    fallback && fallback.trim()
+      ? fallback.trim()
+      : 'Something went wrong. Check your connection and try again.';
+
+  if (error) {
+    console.error('GeoSmart action error:', error);
+  }
+
   const raw = error instanceof Error ? error.message : String(error || '');
-  if (!raw) return fallback;
+  if (!raw) return safeFallback;
+
+  let extractedMessage = raw;
+  let emailVerifiedFlag: boolean | undefined;
+
   try {
     const parsed = JSON.parse(raw) as {
       error?: unknown;
-      operationType?: unknown;
-      path?: unknown;
-      authInfo?: { email?: unknown; emailVerified?: unknown; userId?: unknown };
+      authInfo?: { emailVerified?: unknown };
     };
     if (parsed && typeof parsed.error === 'string') {
-      const lower = parsed.error.toLowerCase();
-      if (lower.includes('permission') || lower.includes('insufficient')) {
-        const op = typeof parsed.operationType === 'string' ? parsed.operationType : 'update';
-        const safePath = anonymizeFirestorePath(typeof parsed.path === 'string' ? parsed.path : null);
-        const callerIdx = parsed.error.lastIndexOf('[caller=');
-        const rawDiag =
-          callerIdx >= 0 && parsed.error.trimEnd().endsWith(']')
-            ? parsed.error.trimEnd().slice(callerIdx + 1, -1)
-            : '';
-        const diagSuffix = rawDiag ? ` [${scrubPiiFromDiagnostic(rawDiag)}]` : '';
-        const verifiedFlag =
-          parsed.authInfo && typeof parsed.authInfo.emailVerified === 'boolean'
-            ? parsed.authInfo.emailVerified
-            : undefined;
-        const emailText =
-          parsed.authInfo && typeof parsed.authInfo.email === 'string' && parsed.authInfo.email
-            ? ` (${parsed.authInfo.email})`
-            : '';
-        const verifyHint =
-          verifiedFlag === false
-            ? `Your signed-in email${emailText} is not marked as verified yet — verify your email and try again.`
-            : `Your signed-in account${emailText} is verified, so this request was blocked by a Firestore security rule.`;
-        return `Permission was denied for ${op} on ${safePath}. ${verifyHint}${diagSuffix}`;
-      }
-      return parsed.error;
+      extractedMessage = parsed.error;
+    }
+    if (parsed?.authInfo && typeof parsed.authInfo.emailVerified === 'boolean') {
+      emailVerifiedFlag = parsed.authInfo.emailVerified;
     }
   } catch {
-    // Not a structured FirestoreErrorInfo JSON string
+    // Not structured JSON error info
   }
-  const lower = raw.toLowerCase();
+
+  const lower = extractedMessage.toLowerCase();
+
   if (lower.includes('permission') || lower.includes('insufficient')) {
-    return 'Permission was denied for this update by a Firestore security rule. Refresh the page and try again.';
+    if (emailVerifiedFlag === false) {
+      return 'Please verify your email address first, then try again.';
+    }
+    return "You don't have permission to make that change right now. Refresh the page and try again.";
   }
-  return raw || fallback;
+
+  if (
+    lower.includes('offline') ||
+    lower.includes('unavailable') ||
+    lower.includes('network') ||
+    lower.includes('failed to fetch') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out')
+  ) {
+    return 'Check your internet connection and try again.';
+  }
+
+  if (lower.includes('unauthenticated') || lower.includes('sign in')) {
+    return 'Please sign in again to continue.';
+  }
+
+  return safeFallback;
 }
 
 async function testConnection() {

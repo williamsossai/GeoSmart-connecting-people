@@ -1,40 +1,286 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronRight, MapPin, X } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
-import { User, Users, Compass, MapPin, ArrowRight, Shield, ShieldCheck } from 'lucide-react';
 import { UserAvatar } from './UserAvatar.tsx';
-import { useTranslation } from '../i18n/LanguageContext.tsx';
 import {
+  getAccessibleWallBranchesFs,
+  getCommunityWorkspaceFs,
+  getUserPlacesFs,
+  listBranchWallPostsFs,
   listIncomingChildHandoversFs,
   listMyClaimedChildProfilesFs,
+  listMyCommunityMembershipsFs,
+  searchCommunityDiscoveriesFs,
 } from '../lib/firestore-repo.ts';
-import type { ChildHandoverSummary, ChildProfileRecord } from '../types.ts';
+import {
+  doesPrimaryHomePlaceMatchCommunity,
+  resolvePrimaryHomePlace,
+} from '../lib/community-search.ts';
+import type { FamilySubView, WorkspaceSection } from '../lib/workspace-routes.ts';
+import type { WorkspaceTab } from './CommunityWorkspace.tsx';
+import type {
+  AccessibleWallBranch,
+  ChildHandoverSummary,
+  ChildProfileRecord,
+  CommunityDiscovery,
+  CommunityMembershipSummary,
+  PlaceTarget,
+  PlaceWithConnection,
+} from '../types.ts';
 
 interface HomeOverviewProps {
-  onNavigate: (tab: 'profile' | 'family' | 'community' | 'place', familyView?: 'overview' | 'invitations') => void;
+  onNavigate: (tab: WorkspaceSection, familyView?: FamilySubView) => void;
+  onOpenPlace?: (target: PlaceTarget) => void;
+  onOpenCommunityWorkspace?: (communityId: string, tab?: WorkspaceTab) => void;
+  onJoinCommunity?: (community: CommunityDiscovery) => void;
   onOpenHandoverReview?: (profile: ChildProfileRecord) => void;
 }
 
-export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate, onOpenHandoverReview }) => {
+interface HomeFeedItem {
+  id: string;
+  sourceKind: 'family' | 'community';
+  sourceLabel: string;
+  communityId?: string;
+  authorName: string;
+  title?: string;
+  body: string;
+  createdAtIso: string;
+  createdAtMs: number;
+}
+
+interface NextStepPrompt {
+  title: string;
+  body: string;
+  ctaLabel: string;
+  onAction: () => void;
+}
+
+function getTimeGreeting(firstName: string): string {
+  const hour = new Date().getHours();
+  const base = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  return firstName ? `${base}, ${firstName}` : base;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0].charAt(0)}${parts[1].charAt(0)}`.toUpperCase();
+  }
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return 'GS';
+}
+
+function formatRelativeTime(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms) || ms <= 0) return 'Recently';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  const diffDays = Math.floor(diffSec / 86400);
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Date(ms).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function formatPlaceHeadline(place: PlaceWithConnection): string {
+  const main = (place.name || place.villageLocality || place.townCity || '').trim();
+  const secondary = (
+    (place.districtLga && place.districtLga !== main ? place.districtLga : '') ||
+    (place.stateRegion && place.stateRegion !== main ? place.stateRegion : '') ||
+    place.country ||
+    ''
+  ).trim();
+  return [main, secondary].filter(Boolean).join(', ');
+}
+
+function formatDiscoveryLocation(community: CommunityDiscovery): string {
+  return (
+    community.village?.trim() ||
+    community.district?.trim() ||
+    community.region?.trim() ||
+    community.country?.trim() ||
+    ''
+  );
+}
+
+export const HomeOverview: React.FC<HomeOverviewProps> = ({
+  onNavigate,
+  onOpenPlace,
+  onOpenCommunityWorkspace,
+  onJoinCommunity,
+  onOpenHandoverReview,
+}) => {
   const { currentUser, emailVerificationRequired, userOverview } = useAuth();
-  const { t } = useTranslation();
+
+  const [places, setPlaces] = useState<PlaceWithConnection[]>([]);
+  const [placesLoaded, setPlacesLoaded] = useState(false);
+
   const [pendingHandovers, setPendingHandovers] = useState<ChildHandoverSummary[]>([]);
   const [unreviewedProfiles, setUnreviewedProfiles] = useState<ChildProfileRecord[]>([]);
 
+  const [accessibleBranches, setAccessibleBranches] = useState<AccessibleWallBranch[]>([]);
+  const [myMemberships, setMyMemberships] = useState<CommunityMembershipSummary[]>([]);
+  const [discoveries, setDiscoveries] = useState<CommunityDiscovery[]>([]);
+  const [feedItems, setFeedItems] = useState<HomeFeedItem[]>([]);
+  const [feedLoaded, setFeedLoaded] = useState(false);
+
+  const [composeModalOpen, setComposeModalOpen] = useState(false);
+
+  const uid = currentUser?.uid || '';
+
   useEffect(() => {
-    if (!currentUser?.uid || emailVerificationRequired) return;
+    if (!composeModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setComposeModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [composeModalOpen]);
+
+  useEffect(() => {
+    if (!uid || emailVerificationRequired) {
+      setPlacesLoaded(true);
+      setFeedLoaded(true);
+      return;
+    }
+
     let cancelled = false;
-    Promise.all([
-      listIncomingChildHandoversFs(currentUser.uid).catch(() => [] as ChildHandoverSummary[]),
-      listMyClaimedChildProfilesFs(currentUser.uid).catch(() => [] as ChildProfileRecord[]),
-    ]).then(([handovers, claimed]) => {
-      if (cancelled) return;
-      setPendingHandovers(handovers);
-      setUnreviewedProfiles(claimed.filter((p) => !p.reviewCompletedAt));
-    });
+
+    const loadHomeData = async () => {
+      try {
+        const [
+          loadedPlaces,
+          handovers,
+          claimedProfiles,
+          branches,
+          memberships,
+          allDiscoveries,
+        ] = await Promise.all([
+          getUserPlacesFs(uid).catch(() => [] as PlaceWithConnection[]),
+          listIncomingChildHandoversFs(uid).catch(() => [] as ChildHandoverSummary[]),
+          listMyClaimedChildProfilesFs(uid).catch(() => [] as ChildProfileRecord[]),
+          getAccessibleWallBranchesFs(uid).catch(() => [] as AccessibleWallBranch[]),
+          listMyCommunityMembershipsFs(uid).catch(() => [] as CommunityMembershipSummary[]),
+          searchCommunityDiscoveriesFs().catch(() => [] as CommunityDiscovery[]),
+        ]);
+
+        if (cancelled) return;
+
+        setPlaces(loadedPlaces);
+        setPlacesLoaded(true);
+        setPendingHandovers(handovers);
+        setUnreviewedProfiles(claimedProfiles.filter((p) => !p.reviewCompletedAt));
+        setAccessibleBranches(branches);
+        setMyMemberships(memberships);
+        setDiscoveries(allDiscoveries);
+
+        // Load real family wall updates (deduplicated across branches)
+        const branchPostsList = await Promise.all(
+          branches.slice(0, 8).map((b) =>
+            listBranchWallPostsFs(uid, b.branchKey).catch(() => []),
+          ),
+        );
+
+        // Load real notices from active confirmed communities
+        const activeConfirmed = memberships.filter(
+          (m) => m.membership.status === 'confirmed' && m.community?.status === 'active',
+        );
+        const workspaces = await Promise.all(
+          activeConfirmed.slice(0, 6).map((m) =>
+            getCommunityWorkspaceFs(uid, m.communityId).catch(() => null),
+          ),
+        );
+
+        if (cancelled) return;
+
+        const itemsByKey = new Map<string, HomeFeedItem>();
+
+        for (const postList of branchPostsList) {
+          for (const post of postList) {
+            const key = `family:${post.id}`;
+            if (itemsByKey.has(key)) continue;
+            const createdAtIso = post.createdAt || post.updatedAt || '';
+            const createdAtMs = Date.parse(createdAtIso) || 0;
+            const body =
+              post.body?.trim() ||
+              (post.mediaType === 'photo'
+                ? 'Shared a family photo.'
+                : post.mediaType === 'audio'
+                  ? 'Shared a family voice note.'
+                  : '');
+            if (!body) continue;
+            itemsByKey.set(key, {
+              id: key,
+              sourceKind: 'family',
+              sourceLabel: 'Family',
+              authorName: post.authorName || 'Family member',
+              body,
+              createdAtIso,
+              createdAtMs,
+            });
+          }
+        }
+
+        for (const ws of workspaces) {
+          if (!ws) continue;
+          const commName = ws.community.name || 'Community';
+          for (const notice of ws.notices) {
+            if (notice.status !== 'published' || notice.moderationState === 'removed') continue;
+            const key = `community:${ws.community.id}:${notice.id}`;
+            const createdAtIso = notice.createdAt || notice.updatedAt || '';
+            const createdAtMs = Date.parse(createdAtIso) || 0;
+            const body = notice.text?.trim() || notice.title?.trim() || '';
+            if (!body) continue;
+            itemsByKey.set(key, {
+              id: key,
+              sourceKind: 'community',
+              sourceLabel: commName,
+              communityId: ws.community.id,
+              authorName: notice.authorName || commName,
+              title: notice.title?.trim() || undefined,
+              body,
+              createdAtIso,
+              createdAtMs,
+            });
+          }
+        }
+
+        const merged = Array.from(itemsByKey.values())
+          .sort((a, b) => b.createdAtMs - a.createdAtMs)
+          .slice(0, 10);
+
+        setFeedItems(merged);
+        setFeedLoaded(true);
+      } catch {
+        if (!cancelled) {
+          setPlacesLoaded(true);
+          setFeedLoaded(true);
+        }
+      }
+    };
+
+    void loadHomeData();
+
+    const handleRefresh = () => {
+      void loadHomeData();
+    };
+    window.addEventListener('geosmart:community-privacy-changed', handleRefresh);
     return () => {
       cancelled = true;
+      window.removeEventListener('geosmart:community-privacy-changed', handleRefresh);
     };
-  }, [currentUser?.uid, emailVerificationRequired, userOverview?.stats.familyCount]);
+  }, [
+    uid,
+    emailVerificationRequired,
+    userOverview?.stats.familyCount,
+    userOverview?.stats.placesCount,
+    userOverview?.stats.communitiesCount,
+  ]);
 
   const stats = userOverview?.stats || {
     countriesCount: 0,
@@ -43,208 +289,435 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({ onNavigate, onOpenHa
     familyCount: 0,
   };
 
-  const displayName = userOverview?.person?.firstName
-    ? `${userOverview.person.firstName} ${userOverview.person.lastName || ''}`.trim()
-    : userOverview?.user?.displayName || 'Friend';
+  const firstName = useMemo(() => {
+    const personFirst = userOverview?.person?.firstName?.trim();
+    if (personFirst) return personFirst;
+    const displayFirst = userOverview?.user?.displayName?.trim().split(/\s+/)[0];
+    return displayFirst || '';
+  }, [userOverview?.person?.firstName, userOverview?.user?.displayName]);
+
+  const fullName = useMemo(() => {
+    if (userOverview?.person?.firstName) {
+      return `${userOverview.person.firstName} ${userOverview.person.lastName || ''}`.trim();
+    }
+    return userOverview?.user?.displayName || '';
+  }, [userOverview?.person?.firstName, userOverview?.person?.lastName, userOverview?.user?.displayName]);
+
+  const primaryPlace = useMemo(
+    () => resolvePrimaryHomePlace(places, userOverview?.user?.primaryHomePlaceId || null),
+    [places, userOverview?.user?.primaryHomePlaceId],
+  );
+
+  const activeConfirmedCommunities = useMemo(
+    () =>
+      myMemberships.filter(
+        (m) => m.membership.status === 'confirmed' && m.community?.status === 'active',
+      ),
+    [myMemberships],
+  );
+
+  const exploreCommunities = useMemo(() => {
+    const joinedOrPendingIds = new Set(myMemberships.map((m) => m.communityId));
+    const available = discoveries.filter((d) => !joinedOrPendingIds.has(d.communityId));
+    if (available.length === 0) return [];
+
+    const ranked = [...available].sort((a, b) => {
+      const aMatch = primaryPlace
+        ? doesPrimaryHomePlaceMatchCommunity(primaryPlace, a).matches
+        : false;
+      const bMatch = primaryPlace
+        ? doesPrimaryHomePlaceMatchCommunity(primaryPlace, b).matches
+        : false;
+      if (aMatch !== bMatch) return aMatch ? -1 : 1;
+      if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+
+    return ranked.slice(0, 2);
+  }, [discoveries, myMemberships, primaryPlace]);
+
+  const nextStep: NextStepPrompt | null = useMemo(() => {
+    if (unreviewedProfiles.length > 0 && onOpenHandoverReview) {
+      return {
+        title: 'Review your childhood record',
+        body: 'Inspect every field and decide who can keep viewing it.',
+        ctaLabel: 'Review record',
+        onAction: () => onOpenHandoverReview(unreviewedProfiles[0]),
+      };
+    }
+    if (pendingHandovers.length > 0) {
+      return {
+        title: 'Claim your childhood record',
+        body: `${pendingHandovers[0].guardianName} prepared custody handover for you.`,
+        ctaLabel: 'Review handover',
+        onAction: () => onNavigate('family', 'invitations'),
+      };
+    }
+    if (!placesLoaded) {
+      return null;
+    }
+    if (!primaryPlace) {
+      return {
+        title: 'Add your place of origin',
+        body: 'Find relatives and neighbours from your home town.',
+        ctaLabel: 'Add place',
+        onAction: () => onNavigate('place'),
+      };
+    }
+    if (stats.familyCount === 0) {
+      return {
+        title: 'Add your first family member',
+        body: 'Start building your family tree with a parent, sibling or child.',
+        ctaLabel: 'Add family member',
+        onAction: () => onNavigate('family'),
+      };
+    }
+    if (stats.communitiesCount === 0) {
+      return {
+        title: 'Join a community',
+        body: 'Connect with people from your home town or heritage group.',
+        ctaLabel: 'Find a community',
+        onAction: () => onNavigate('discover'),
+      };
+    }
+    if (!userOverview?.profile?.bio?.trim()) {
+      return {
+        title: 'Tell your family about yourself',
+        body: 'Add a short introduction so relatives and connections recognise you.',
+        ctaLabel: 'Edit profile',
+        onAction: () => onNavigate('profile'),
+      };
+    }
+    return null;
+  }, [
+    unreviewedProfiles,
+    pendingHandovers,
+    placesLoaded,
+    primaryPlace,
+    stats.familyCount,
+    stats.communitiesCount,
+    userOverview?.profile?.bio,
+    onOpenHandoverReview,
+    onNavigate,
+  ]);
+
+  const handleComposePress = () => {
+    if (activeConfirmedCommunities.length > 0 && onOpenCommunityWorkspace) {
+      setComposeModalOpen(true);
+      return;
+    }
+    if (accessibleBranches.length > 0) {
+      onNavigate('family', 'wall');
+      return;
+    }
+    setComposeModalOpen(true);
+  };
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-10 space-y-5 sm:space-y-8">
-      {/* Header section */}
-      <div className="space-y-2 sm:space-y-3">
-        <div className="flex items-center gap-3.5 sm:gap-4">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 pt-3 pb-4 sm:px-6 sm:pt-5">
+      {/* 1. Greeting */}
+      <h1 className="mt-1 text-[22px] font-bold leading-tight text-gs-text">
+        {getTimeGreeting(firstName)}
+      </h1>
+
+      {/* 2. Next step card (one at a time, hidden when nothing left) */}
+      {nextStep && (
+        <section
+          aria-label="Next step"
+          className="flex flex-col gap-1.5 rounded-2xl bg-gs-green p-4 text-white"
+        >
+          <span className="text-[12px] font-bold uppercase tracking-[0.06em] text-gs-on-green-label">
+            Next step
+          </span>
+          <h2 className="text-[18px] font-bold leading-snug text-white">
+            {nextStep.title}
+          </h2>
+          <p className="text-[14px] leading-[1.4] text-gs-on-green-body">
+            {nextStep.body}
+          </p>
           <button
             type="button"
-            onClick={() => onNavigate('profile')}
-            aria-label={t('home.profileCta')}
-            className="rounded-full shrink-0 transition hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#05224C] focus-visible:ring-offset-2"
+            onClick={nextStep.onAction}
+            className="mt-1.5 inline-flex min-h-11 items-center justify-center self-start rounded-[22px] bg-gs-surface px-5 text-[15px] font-bold text-gs-green transition hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            <UserAvatar
-              firstName={userOverview?.person?.firstName}
-              lastName={userOverview?.person?.lastName}
-              displayName={displayName}
-              avatarUrl={userOverview?.profile?.avatarUrl}
-              avatarStyle={userOverview?.profile?.avatarStyle}
-              size="lg"
-            />
+            {nextStep.ctaLabel}
           </button>
-          <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-[#05224C]">
-            {t('home.welcome', { name: displayName })}
-          </h1>
-        </div>
-        <p className="text-sm sm:text-base text-slate-600 max-w-2xl leading-relaxed">
-          {t('home.subtitle')}
-        </p>
+        </section>
+      )}
 
-        {/* Quiet inline summary */}
-        <p className="pt-0.5 text-xs font-medium text-slate-600 tabular-nums">
-          <span className="font-bold text-[#05224C]">{stats.countriesCount}</span>{' '}
-          {stats.countriesCount === 1 ? 'country' : 'countries'}
-          <span className="mx-1.5 text-slate-300">·</span>
-          <span className="font-bold text-[#05224C]">{stats.placesCount}</span>{' '}
-          {stats.placesCount === 1 ? 'place' : 'places'}
-          <span className="mx-1.5 text-slate-300">·</span>
-          <span className="font-bold text-[#05224C]">{stats.communitiesCount}</span>{' '}
-          {stats.communitiesCount === 1 ? 'community' : 'communities'}
-          <span className="mx-1.5 text-slate-300">·</span>
-          <span className="font-bold text-[#05224C]">{stats.familyCount}</span>{' '}
-          {stats.familyCount === 1 ? 'family connection' : 'family connections'}
-        </p>
-      </div>
+      {/* 3. Your place card (hidden if no place of origin is set) */}
+      {primaryPlace && (
+        <button
+          type="button"
+          onClick={() => {
+            if (onOpenPlace) {
+              onOpenPlace({
+                name: primaryPlace.villageLocality || primaryPlace.townCity || primaryPlace.name,
+                district: primaryPlace.districtLga || undefined,
+                region: primaryPlace.stateRegion || undefined,
+                country: primaryPlace.country || undefined,
+              });
+            } else {
+              onNavigate('place');
+            }
+          }}
+          className="flex min-h-11 w-full items-center gap-3 rounded-2xl border border-gs-border bg-gs-surface p-3.5 text-left transition hover:bg-gs-field/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
+            <MapPin className="h-[22px] w-[22px]" strokeWidth={1.8} aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[12px] text-gs-muted">Your place</span>
+            <span className="block truncate text-[16px] font-bold text-gs-text">
+              {formatPlaceHeadline(primaryPlace)}
+            </span>
+          </span>
+          <ChevronRight className="h-5 w-5 shrink-0 text-gs-muted" strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      )}
 
-      {/* 18+ Childhood Record Handover / Review Banner */}
-      {(unreviewedProfiles.length > 0 || pendingHandovers.length > 0) && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 sm:p-5">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#05224C] text-white">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-[#05224C]">
-                {unreviewedProfiles.length > 0
-                  ? 'Review your handed-over childhood heritage record'
-                  : 'Your childhood heritage profile is ready at 18'}
-              </h2>
-              <p className="mt-0.5 text-xs text-emerald-950">
-                {unreviewedProfiles.length > 0
-                  ? 'Inspect every field, decide who (if anyone) can keep viewing it, or delete it completely.'
-                  : `${pendingHandovers[0].guardianName} prepared custody handover for ${pendingHandovers[0].childFirstName}. Open Invitations to claim and review everything.`}
-              </p>
+      {/* 4. Compose bar */}
+      <button
+        type="button"
+        onClick={handleComposePress}
+        className="flex min-h-[52px] w-full items-center gap-2.5 rounded-[26px] border border-gs-border bg-gs-surface px-2.5 py-1.5 text-left transition hover:bg-gs-field/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+      >
+        <UserAvatar
+          firstName={userOverview?.person?.firstName}
+          lastName={userOverview?.person?.lastName}
+          displayName={fullName}
+          avatarUrl={userOverview?.profile?.avatarUrl}
+          avatarStyle={userOverview?.profile?.avatarStyle}
+          size="md"
+          fallbackClassName="bg-gs-green text-white"
+          className="!h-9 !w-9 text-[12px]"
+          showFrame={false}
+          showFlair={false}
+        />
+        <span className="min-w-0 flex-1 truncate text-[14px] text-gs-muted">
+          Share an update with your family or community
+        </span>
+      </button>
+
+      {/* 5. Activity feed (family and community updates from real data) */}
+      {!feedLoaded ? (
+        <div
+          aria-label="Loading updates"
+          className="flex flex-col gap-3 rounded-2xl border border-gs-border bg-gs-surface p-4"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="h-9 w-9 rounded-full bg-gs-field animate-pulse" />
+            <div className="space-y-1.5 flex-1">
+              <div className="h-3.5 w-32 rounded bg-gs-field animate-pulse" />
+              <div className="h-3 w-24 rounded bg-gs-field animate-pulse" />
             </div>
           </div>
+          <div className="h-3.5 w-full rounded bg-gs-field animate-pulse" />
+          <div className="h-3.5 w-3/4 rounded bg-gs-field animate-pulse" />
+        </div>
+      ) : feedItems.length > 0 ? (
+        <div className="flex flex-col gap-3">
+          {feedItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                if (item.sourceKind === 'family') {
+                  onNavigate('family', 'wall');
+                } else if (item.communityId && onOpenCommunityWorkspace) {
+                  onOpenCommunityWorkspace(item.communityId, 'notices');
+                } else {
+                  onNavigate('community');
+                }
+              }}
+              className="w-full rounded-2xl border border-gs-border bg-gs-surface p-3.5 text-left transition hover:bg-gs-field/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-[12px] font-bold text-gs-green">
+                  {getInitials(item.authorName)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[15px] font-bold text-gs-text">
+                    {item.authorName}
+                  </div>
+                  <div className="truncate text-[12px] text-gs-muted">
+                    {item.sourceLabel} · {formatRelativeTime(item.createdAtIso)}
+                  </div>
+                </div>
+              </div>
+              {item.title && item.title !== item.body && (
+                <div className="mt-2 text-[14px] font-bold text-gs-text break-words">
+                  {item.title}
+                </div>
+              )}
+              <p className="mt-1.5 line-clamp-4 text-[14px] leading-[1.45] text-gs-text break-words">
+                {item.body}
+              </p>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="flex flex-col items-start gap-3 rounded-2xl border border-gs-border bg-gs-surface p-4">
+          <p className="text-[14px] leading-[1.45] text-gs-muted">
+            Updates from your family and communities will appear here
+          </p>
           <button
             type="button"
-            onClick={() => {
-              if (unreviewedProfiles.length > 0 && onOpenHandoverReview) {
-                onOpenHandoverReview(unreviewedProfiles[0]);
-              } else {
-                onNavigate('family', 'invitations');
-              }
-            }}
-            className="min-h-11 shrink-0 rounded-xl bg-[#05224C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#07306b]"
+            onClick={() => onNavigate('discover')}
+            className={`inline-flex min-h-11 items-center justify-center rounded-[22px] px-5 text-[15px] font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green ${
+              nextStep
+                ? 'border-[1.5px] border-gs-green bg-gs-surface text-gs-green hover:bg-gs-green-tint'
+                : 'bg-gs-green text-white hover:opacity-95'
+            }`}
           >
-            {unreviewedProfiles.length > 0 ? 'Review Everything' : 'Claim & Review'}
+            Discover
           </button>
         </div>
       )}
 
-      {/* Four Primary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-5">
-        {/* 1. My Profile */}
-        <button
-          onClick={() => onNavigate('profile')}
-          className="group text-left p-5 sm:p-7 rounded-2xl bg-white border border-slate-200/80 hover:border-[#05224C]/30 hover:shadow-md transition duration-200 relative overflow-hidden flex flex-col justify-between"
-        >
-          <div className="space-y-4">
-            <div className="w-12 h-12 rounded-xl bg-slate-100 text-[#05224C] flex items-center justify-center group-hover:bg-[#05224C] group-hover:text-white transition duration-200">
-              <User className="w-6 h-6" />
-            </div>
-            <div>
-              <h2 className="text-xl font-bold text-slate-900 group-hover:text-[#05224C] transition">
-                {t('home.profileTitle')}
-              </h2>
-              <p className="text-sm font-medium text-slate-500 mt-0.5">{t('home.profilePrompt')}</p>
-              <p className="text-xs text-slate-600 mt-2.5 leading-relaxed line-clamp-2">
-                {userOverview?.profile.bio || t('home.profileFallbackDesc')}
-              </p>
-            </div>
+      {/* 6. One row: "Communities to explore" with up to two real cards (hidden when empty) */}
+      {exploreCommunities.length > 0 && (
+        <section aria-label="Communities to explore" className="flex flex-col gap-2.5 pt-1">
+          <h2 className="text-[15px] font-bold text-gs-text">Communities to explore</h2>
+          <div className="gs-two-col-cards gap-2.5">
+            {exploreCommunities.map((community) => {
+              const location = formatDiscoveryLocation(community);
+              return (
+                <div
+                  key={community.communityId}
+                  className="flex min-w-0 flex-col justify-between rounded-2xl border border-gs-border bg-gs-surface p-3.5"
+                >
+                  <div className="min-w-0">
+                    <div className="line-clamp-2 break-words text-[15px] font-bold leading-snug text-gs-text">
+                      {community.name}
+                    </div>
+                    {location && (
+                      <div className="mt-0.5 truncate text-[13px] text-gs-muted">
+                        {location}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onJoinCommunity) {
+                        onJoinCommunity(community);
+                      } else {
+                        onNavigate('community');
+                      }
+                    }}
+                    className="mt-2.5 inline-flex min-h-11 w-full items-center justify-center rounded-[22px] border-[1.5px] border-gs-green bg-gs-surface px-4 text-[15px] font-bold text-gs-green transition hover:bg-gs-green-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                  >
+                    Join
+                  </button>
+                </div>
+              );
+            })}
           </div>
-          <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-[#05224C]">
-            <span>{t('home.profileCta')}</span>
-            <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition duration-200" />
-          </div>
-        </button>
+        </section>
+      )}
 
-        {/* 2. My Family */}
-        <button
-          onClick={() => onNavigate('family')}
-          className="group text-left p-6 sm:p-7 rounded-2xl bg-white border border-slate-200/80 hover:border-[#05224C]/30 hover:shadow-md transition duration-200 relative overflow-hidden flex flex-col justify-between"
+      {/* Compose destination chooser modal */}
+      {composeModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="home-compose-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setComposeModalOpen(false);
+          }}
         >
-          <div className="space-y-4">
-            <div className="w-12 h-12 rounded-xl bg-slate-100 text-[#05224C] flex items-center justify-center group-hover:bg-[#05224C] group-hover:text-white transition duration-200">
-              <Users className="w-6 h-6" />
-            </div>
-            <div>
-              <h2 className="text-xl font-bold text-slate-900 group-hover:text-[#05224C] transition">
-                {t('home.familyTitle')}
+          <div className="w-full max-w-sm rounded-2xl border border-gs-border bg-gs-surface p-5 shadow-lg">
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="home-compose-modal-title" className="text-[18px] font-bold text-gs-text">
+                Share an update
               </h2>
-              <p className="text-sm font-medium text-slate-500 mt-0.5">{t('home.familyPrompt')}</p>
-              <p className="text-xs text-slate-600 mt-2.5 leading-relaxed">
-                {stats.familyCount > 0
-                  ? t('home.familyCountDesc', { count: stats.familyCount })
-                  : t('home.familyEmptyDesc')}
-              </p>
+              <button
+                type="button"
+                onClick={() => setComposeModalOpen(false)}
+                aria-label="Close"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field hover:text-gs-text"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
             </div>
-          </div>
-          <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-[#05224C]">
-            <span>{t('home.familyCta')}</span>
-            <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition duration-200" />
-          </div>
-        </button>
 
-        {/* 3. My Community */}
-        <button
-          onClick={() => onNavigate('community')}
-          className="group text-left p-6 sm:p-7 rounded-2xl bg-white border border-slate-200/80 hover:border-[#05224C]/30 hover:shadow-md transition duration-200 relative overflow-hidden flex flex-col justify-between"
-        >
-          <div className="space-y-4">
-            <div className="w-12 h-12 rounded-xl bg-slate-100 text-[#05224C] flex items-center justify-center group-hover:bg-[#05224C] group-hover:text-white transition duration-200">
-              <Compass className="w-6 h-6" />
-            </div>
-            <div>
-              <h2 className="text-xl font-bold text-slate-900 group-hover:text-[#05224C] transition">
-                {t('home.communityTitle')}
-              </h2>
-              <p className="text-sm font-medium text-slate-500 mt-0.5">{t('home.communityPrompt')}</p>
-              <p className="text-xs text-slate-600 mt-2.5 leading-relaxed">
-                {stats.communitiesCount > 0
-                  ? t('home.communityCountDesc', { count: stats.communitiesCount })
-                  : t('home.communityEmptyDesc')}
-              </p>
-            </div>
+            {accessibleBranches.length === 0 && activeConfirmedCommunities.length === 0 ? (
+              <div className="mt-3 space-y-3">
+                <p className="text-[14px] leading-relaxed text-gs-muted">
+                  Updates can be shared once you have a family branch or belong to an active community.
+                </p>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setComposeModalOpen(false);
+                      onNavigate('family');
+                    }}
+                    className="min-h-11 w-full rounded-[22px] bg-gs-green px-4 text-[15px] font-bold text-white"
+                  >
+                    Go to Family
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setComposeModalOpen(false);
+                      onNavigate('discover');
+                    }}
+                    className="min-h-11 w-full rounded-[22px] border-[1.5px] border-gs-green bg-gs-surface px-4 text-[15px] font-bold text-gs-green"
+                  >
+                    Explore Discover
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-3 flex flex-col gap-2">
+                <p className="text-[14px] text-gs-muted">Choose where to post your update:</p>
+                {accessibleBranches.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setComposeModalOpen(false);
+                      onNavigate('family', 'wall');
+                    }}
+                    className="flex min-h-11 w-full items-center justify-between rounded-2xl border border-gs-border bg-gs-bg px-4 py-2.5 text-left hover:bg-gs-field"
+                  >
+                    <span>
+                      <span className="block text-[15px] font-bold text-gs-text">Family updates</span>
+                      <span className="block text-[12px] text-gs-muted">Share with a family branch</span>
+                    </span>
+                    <ChevronRight className="h-5 w-5 text-gs-muted" aria-hidden="true" />
+                  </button>
+                )}
+                {activeConfirmedCommunities.map((m) => (
+                  <button
+                    key={m.communityId}
+                    type="button"
+                    onClick={() => {
+                      setComposeModalOpen(false);
+                      if (onOpenCommunityWorkspace) {
+                        onOpenCommunityWorkspace(m.communityId, 'notices');
+                      } else {
+                        onNavigate('community');
+                      }
+                    }}
+                    className="flex min-h-11 w-full items-center justify-between rounded-2xl border border-gs-border bg-gs-bg px-4 py-2.5 text-left hover:bg-gs-field"
+                  >
+                    <span className="min-w-0 pr-2">
+                      <span className="block truncate text-[15px] font-bold text-gs-text">
+                        {m.community?.name || m.discovery.name}
+                      </span>
+                      <span className="block text-[12px] text-gs-muted">Post a community notice</span>
+                    </span>
+                    <ChevronRight className="h-5 w-5 shrink-0 text-gs-muted" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-          <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-[#05224C]">
-            <span>{t('home.communityCta')}</span>
-            <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition duration-200" />
-          </div>
-        </button>
-
-        {/* 4. My Place */}
-        <button
-          onClick={() => onNavigate('place')}
-          className="group text-left p-6 sm:p-7 rounded-2xl bg-white border border-slate-200/80 hover:border-[#05224C]/30 hover:shadow-md transition duration-200 relative overflow-hidden flex flex-col justify-between"
-        >
-          <div className="space-y-4">
-            <div className="w-12 h-12 rounded-xl bg-slate-100 text-[#05224C] flex items-center justify-center group-hover:bg-[#05224C] group-hover:text-white transition duration-200">
-              <MapPin className="w-6 h-6" />
-            </div>
-            <div>
-              <h2 className="text-xl font-bold text-slate-900 group-hover:text-[#05224C] transition">
-                {t('home.placeTitle')}
-              </h2>
-              <p className="text-sm font-medium text-slate-500 mt-0.5">
-                {t('home.placePrompt')}
-              </p>
-              <p className="text-xs text-slate-600 mt-2.5 leading-relaxed">
-                {stats.placesCount > 0
-                  ? t('home.placeCountDesc', { count: stats.placesCount })
-                  : t('home.placeEmptyDesc')}
-              </p>
-            </div>
-          </div>
-          <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-[#05224C]">
-            <span>{t('home.placeCta')}</span>
-            <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition duration-200" />
-          </div>
-        </button>
-      </div>
-
-      {/* Trust & Privacy Note */}
-      <div className="p-4 rounded-xl bg-slate-100/70 border border-slate-200/80 flex items-center space-x-3 text-xs text-slate-600">
-        <Shield className="w-4 h-4 text-emerald-700 flex-shrink-0" />
-        <span>
-          <strong>{t('home.privacyNoteTitle')}</strong> {t('home.privacyNoteBody')}
-        </span>
-      </div>
+        </div>
+      )}
     </div>
   );
 };

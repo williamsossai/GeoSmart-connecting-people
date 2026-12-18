@@ -82,7 +82,7 @@ export const ConnectivityBanner: React.FC = () => {
       <div
         role="status"
         aria-live="polite"
-        className="border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-amber-950"
+        className="border-b border-gs-border bg-gs-warning-bg px-4 py-2.5 text-gs-warning-fg"
       >
         <div className="mx-auto flex max-w-7xl items-start gap-2.5 text-xs sm:items-center sm:text-sm">
           <WifiOff className="mt-0.5 h-4 w-4 shrink-0 sm:mt-0" aria-hidden="true" />
@@ -105,15 +105,15 @@ export const ConnectivityBanner: React.FC = () => {
       <div
         role="status"
         aria-live="polite"
-        className="border-b border-sky-200 bg-sky-50 px-4 py-2 text-[#05224C]"
+        className="border-b border-gs-border bg-gs-green-tint px-4 py-2 text-gs-text"
       >
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 text-xs sm:text-sm">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 sm:flex-nowrap sm:gap-3 text-xs sm:text-sm">
           <div className="flex items-center gap-2 min-w-0">
             <RefreshCw
-              className={`h-4 w-4 shrink-0 text-sky-700 ${syncState.syncing ? 'animate-spin' : ''}`}
+              className={`h-4 w-4 shrink-0 text-gs-green ${syncState.syncing ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
-            <span className="font-medium truncate tabular-nums">
+            <span className="font-medium break-words tabular-nums">
               {syncState.syncing
                 ? t('connectivity.syncing', { count: syncState.pendingCount })
                 : t('connectivity.pendingOnline', { count: syncState.pendingCount })}
@@ -123,7 +123,7 @@ export const ConnectivityBanner: React.FC = () => {
             <button
               type="button"
               onClick={() => void runSync()}
-              className="min-h-9 px-3 py-1 rounded-lg bg-[#05224C] hover:bg-[#07306b] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition"
+              className="min-h-11 px-4 py-2 rounded-full bg-gs-green text-gs-surface text-xs font-semibold whitespace-nowrap shrink-0 transition hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
             >
               {t('connectivity.syncNow')}
             </button>
@@ -138,10 +138,10 @@ export const ConnectivityBanner: React.FC = () => {
       <div
         role="status"
         aria-live="polite"
-        className="border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-emerald-900"
+        className="border-b border-gs-border bg-gs-success-bg px-4 py-2 text-gs-success-fg"
       >
         <div className="mx-auto flex max-w-7xl items-center gap-2 text-xs sm:text-sm">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-gs-success-fg" aria-hidden="true" />
           <span className="font-medium">{t('connectivity.syncedNotice')}</span>
         </div>
       </div>
