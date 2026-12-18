@@ -1028,7 +1028,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                         {activeSharedBranch.branchLabel}
                       </h2>
                       <p className="text-[12px] text-gs-muted">
-                        Owner: {activeSharedBranch.ownerName} · {formatPermissionLabel(activeSharedBranch.myPermission)}
+                        Owner: {activeSharedBranch.ownerName}{activeSharedBranch.ownerRelationshipLabel ? ` · ${activeSharedBranch.ownerRelationshipLabel}` : ''} · {formatPermissionLabel(activeSharedBranch.myPermission)}
                       </p>
                     </div>
                     {(activeSharedBranch.myPermission === 'add' || activeSharedBranch.myPermission === 'edit') && (
@@ -1061,7 +1061,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                                 {bm.firstName} {bm.lastName}
                               </p>
                               <p className="text-[13px] text-gs-muted capitalize truncate">
-                                {getDisplayRelationshipLabel({ relationshipType: bm.relationshipType, gender: bm.gender })}
+                                {bm.viewerRelationshipLabel || getDisplayRelationshipLabel({ relationshipType: bm.relationshipType, gender: bm.gender })}
                                 {' · '}
                                 {bm.isLiving ? 'Living' : 'In Memory'}
                               </p>
@@ -1322,7 +1322,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                                       {bm.firstName} {bm.lastName}
                                     </p>
                                     <p className="text-[12px] text-gs-muted capitalize truncate">
-                                      {getDisplayRelationshipLabel({
+                                      {bm.viewerRelationshipLabel || getDisplayRelationshipLabel({
                                         relationshipType: bm.relationshipType,
                                         gender: bm.gender,
                                       })}{' '}
