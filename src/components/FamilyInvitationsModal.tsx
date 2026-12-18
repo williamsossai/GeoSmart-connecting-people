@@ -173,10 +173,10 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
 
   const effectiveMembers = existingMembers && existingMembers.length > 0 ? existingMembers : familyMembers;
   const branchOptions = useMemo(() => buildBranchOptions(effectiveMembers), [effectiveMembers]);
-  const unlinkedLivingMembers = useMemo(
+  const shareableLivingMembers = useMemo(
     () =>
       effectiveMembers.filter(
-        (m) => m.isLiving && !m.hasAccount && !m.isMinorChild && !m.childProfileId && !isUnder18Ymd(m.birthDate),
+        (m) => m.isLiving && !m.isMinorChild && !m.childProfileId && !isUnder18Ymd(m.birthDate),
       ),
     [effectiveMembers],
   );
@@ -497,7 +497,10 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
     setCreateInviteError(null);
     try {
       const branch = branchOptions.find((b) => b.branchId === createBranchId) || branchOptions[0];
-      const member = unlinkedLivingMembers.find((m) => m.personId === createMemberPersonId);
+      const member = shareableLivingMembers.find((m) => m.personId === createMemberPersonId);
+      if (member?.linkedUid && createShareMode !== 'email') {
+        throw new Error('This relative already has a GeoSmart account. Choose Email only and use the email address on that account.');
+      }
       const data = await createFamilyInvitationFs(currentUser.uid, {
         personId: member ? member.personId : undefined,
         relationshipType: member ? member.relationshipType : 'relative',
@@ -875,13 +878,21 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                       </label>
                       <select
                         value={createMemberPersonId}
-                        onChange={(e) => setCreateMemberPersonId(Number(e.target.value))}
+                        onChange={(e) => {
+                          const nextId = Number(e.target.value);
+                          setCreateMemberPersonId(nextId);
+                          const selected = shareableLivingMembers.find((m) => m.personId === nextId);
+                          if (selected?.linkedUid) {
+                            setCreateShareMode('email');
+                            setCreateInviteeEmail(selected.userEmail || '');
+                          }
+                        }}
                         className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       >
                         <option value={0}>General branch invitation (any relative)</option>
-                        {unlinkedLivingMembers.map((m) => (
+                        {shareableLivingMembers.map((m) => (
                           <option key={m.personId} value={m.personId}>
-                            {m.firstName} {m.lastName} ({getDisplayRelationshipLabel(m)})
+                            {m.firstName} {m.lastName} ({getDisplayRelationshipLabel(m)}){m.linkedUid ? ' · GeoSmart account' : ''}
                           </option>
                         ))}
                       </select>
