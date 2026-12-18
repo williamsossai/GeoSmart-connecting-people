@@ -240,6 +240,7 @@ import {
   getRelationshipGenerationDelta,
   getGenerationTitle,
   resolveKinshipForChain,
+  resolveSharedBranchPerspective,
   validateFamilyRecordConstraints,
 } from './family-relationships.ts';
 import {
@@ -5922,6 +5923,9 @@ export async function getBranchesSharedWithMeFs(uid: string): Promise<SharedBran
   }
 
   const summaries: SharedBranchSummary[] = [];
+  const myFamilyMembers = await listOwnerSubcollection<FamilyMemberDoc>(uid, 'familyMembers').catch(
+    () => [] as FamilyMemberDoc[],
+  );
   for (const perm of permDocs) {
     const branchKey = `${perm.ownerUid}__${perm.branchId}`;
     try {
@@ -5966,6 +5970,23 @@ export async function getBranchesSharedWithMeFs(uid: string): Promise<SharedBran
           updatedAt: tsToIso(m.updatedAt),
         }));
 
+      const ownerFamilyRecord = myFamilyMembers.find((member) => member.linkedUid === perm.ownerUid);
+      const perspective = resolveSharedBranchPerspective(members, uid, ownerFamilyRecord?.gender);
+      const viewerMembers = perspective
+        ? members.map((member) => {
+            const viewerLabel = perspective.members.get(member.numericId);
+            return viewerLabel
+              ? {
+                  ...member,
+                  viewerRelationshipType: viewerLabel.relationshipType,
+                  viewerRelationshipLabel: viewerLabel.relationshipLabel,
+                  viewerGeneration: viewerLabel.generation,
+                  viewerIsExtended: viewerLabel.isExtended,
+                }
+              : member;
+          })
+        : members;
+
       summaries.push({
         branchKey,
         ownerUid: perm.ownerUid,
@@ -5976,7 +5997,8 @@ export async function getBranchesSharedWithMeFs(uid: string): Promise<SharedBran
         branchLabel: b.branchLabel || perm.branchLabel,
         myPermission: safePermissionLevel(perm.permissionLevel),
         permissionId: perm.id,
-        members,
+        ownerRelationshipLabel: perspective?.ownerRelationship.relationshipLabel || null,
+        members: viewerMembers,
         updatedAt: tsToIso(b.updatedAt),
       });
     } catch {
