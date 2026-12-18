@@ -235,10 +235,12 @@ import {
   filterMembersForBranch,
   formatAuditActionLabel,
 } from './branch-sharing.ts';
+import { isInvitationAcceptedBy } from './family-invitation-acceptance.ts';
 import {
   getRelationshipGenerationDelta,
   getGenerationTitle,
   resolveKinshipForChain,
+  resolveSharedBranchPerspective,
   validateFamilyRecordConstraints,
 } from './family-relationships.ts';
 import {
@@ -5278,6 +5280,11 @@ async function acceptInvitationDoc(uid: string, inviteDoc: FamilyInvitationDoc):
   if (inviteDoc.inviterUid === uid) {
     throw new Error('You cannot accept your own invitation.');
   }
+  // A retry after a successful Firestore commit must be treated as success.
+  // This prevents a second click/reload from reporting an already-completed
+  // branch invitation as a failure.
+  if (isInvitationAcceptedBy(inviteDoc, uid)) return;
+
   const { blockedUids } = await getBlockedLookupSetsFs(uid);
   if (blockedUids.has(inviteDoc.inviterUid)) {
     throw new Error('This invitation is no longer pending or has expired.');
@@ -5436,12 +5443,17 @@ async function acceptInvitationDoc(uid: string, inviteDoc: FamilyInvitationDoc):
 
   void recordInvitationAcceptedMetricFs(uid);
 
+  // Activity history is secondary to the permission transaction. Do not
+  // report acceptance as failed after the invitation and permission have
+  // already committed successfully.
   await recordActivityEventFs(
     uid,
     'FAMILY_INVITATION_ACCEPTED',
     `Accepted invitation from ${inviteDoc.inviterName} for "${branchLabel}" (${permissionLevel})`,
     'branch',
-  );
+  ).catch((error) => {
+    console.warn('Invitation accepted, but activity history could not be recorded.', error);
+  });
 }
 
 export async function claimDiscoveredPersonFs(uid: string, invitationNumericId: number): Promise<void> {
@@ -5460,7 +5472,13 @@ export async function claimDiscoveredPersonFs(uid: string, invitationNumericId: 
 export async function acceptFamilyInvitationByCodeFs(uid: string, inviteCode: string): Promise<void> {
   requireVerifiedCurrentUser();
   const match = await resolveInvitationByCode(uid, inviteCode);
-  if (!match || match.status !== 'pending' || tsToMs(match.expiresAt) <= Date.now()) {
+  if (!match) {
+    throw new Error('This invitation link or code is invalid, already used, or expired.');
+  }
+  // Idempotent success for the same recipient when the original batch committed
+  // but the client lost its acknowledgement or retried the request.
+  if (isInvitationAcceptedBy(match, uid)) return;
+  if (match.status !== 'pending' || tsToMs(match.expiresAt) <= Date.now()) {
     throw new Error('This invitation link or code is invalid, already used, or expired.');
   }
   await acceptInvitationDoc(uid, match);
@@ -5905,6 +5923,9 @@ export async function getBranchesSharedWithMeFs(uid: string): Promise<SharedBran
   }
 
   const summaries: SharedBranchSummary[] = [];
+  const myFamilyMembers = await listOwnerSubcollection<FamilyMemberDoc>(uid, 'familyMembers').catch(
+    () => [] as FamilyMemberDoc[],
+  );
   for (const perm of permDocs) {
     const branchKey = `${perm.ownerUid}__${perm.branchId}`;
     try {
@@ -5949,6 +5970,23 @@ export async function getBranchesSharedWithMeFs(uid: string): Promise<SharedBran
           updatedAt: tsToIso(m.updatedAt),
         }));
 
+      const ownerFamilyRecord = myFamilyMembers.find((member) => member.linkedUid === perm.ownerUid);
+      const perspective = resolveSharedBranchPerspective(members, uid, ownerFamilyRecord?.gender);
+      const viewerMembers = perspective
+        ? members.map((member) => {
+            const viewerLabel = perspective.members.get(member.numericId);
+            return viewerLabel
+              ? {
+                  ...member,
+                  viewerRelationshipType: viewerLabel.relationshipType,
+                  viewerRelationshipLabel: viewerLabel.relationshipLabel,
+                  viewerGeneration: viewerLabel.generation,
+                  viewerIsExtended: viewerLabel.isExtended,
+                }
+              : member;
+          })
+        : members;
+
       summaries.push({
         branchKey,
         ownerUid: perm.ownerUid,
@@ -5959,7 +5997,8 @@ export async function getBranchesSharedWithMeFs(uid: string): Promise<SharedBran
         branchLabel: b.branchLabel || perm.branchLabel,
         myPermission: safePermissionLevel(perm.permissionLevel),
         permissionId: perm.id,
-        members,
+        ownerRelationshipLabel: perspective?.ownerRelationship.relationshipLabel || null,
+        members: viewerMembers,
         updatedAt: tsToIso(b.updatedAt),
       });
     } catch {

@@ -283,17 +283,26 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
     setRedeemSuccess(null);
     try {
       await acceptFamilyInvitationByCodeFs(currentUser.uid, pendingCodePreview.inviteCode);
-      clearPendingInviteCode();
-      cleanInviteQueryParam();
-      setRedeemSuccess(
-        `Invitation accepted! You now have ${formatPermissionLabel(pendingCodePreview.permissionLevel)} access to "${pendingCodePreview.branchLabel || 'Whole Family Tree'}".`,
-      );
-      setPendingCodePreview(null);
-      await loadAllInvitationData();
-      await onSuccess?.();
     } catch (err: any) {
       console.error('Failed to accept invitation:', err);
       setPendingCodeError("We couldn't accept that invitation right now. Check your connection and try again.");
+      setPendingCodeBusy(false);
+      return;
+    }
+
+    // Acceptance has committed. A failed UI refresh must not turn a successful
+    // permission grant into a misleading acceptance error.
+    clearPendingInviteCode();
+    cleanInviteQueryParam();
+    setRedeemSuccess(
+      `Invitation accepted! You now have ${formatPermissionLabel(pendingCodePreview.permissionLevel)} access to "${pendingCodePreview.branchLabel || 'Whole Family Tree'}".`,
+    );
+    setPendingCodePreview(null);
+    try {
+      await loadAllInvitationData();
+      await onSuccess?.();
+    } catch (refreshError) {
+      console.warn('Invitation was accepted, but the invitation screen could not refresh.', refreshError);
     } finally {
       setPendingCodeBusy(false);
     }
