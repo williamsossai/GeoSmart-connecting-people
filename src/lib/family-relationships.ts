@@ -1005,3 +1005,141 @@ export function resolveFamilyCircle(
   };
 }
 
+
+
+export interface SharedBranchPerspectiveNode {
+  numericId: number;
+  linkedUid: string;
+  relationshipType: RelationshipType;
+  anchorPersonNumericId?: number;
+  anchorRelationshipType?: RelationshipType;
+  coAnchorPersonNumericId?: number;
+  gender?: string | null;
+}
+
+export interface SharedBranchPerspectiveLabel {
+  relationshipType: RelationshipType;
+  relationshipLabel: string;
+  generation: number;
+  isExtended: boolean;
+}
+
+export interface SharedBranchPerspective {
+  ownerRelationship: SharedBranchPerspectiveLabel;
+  members: Map<number, SharedBranchPerspectiveLabel>;
+}
+
+function inverseKinshipStep(type: RelationshipType): RelationshipType {
+  switch (type) {
+    case 'parent': return 'child';
+    case 'child': return 'parent';
+    case 'grandparent': return 'grandchild';
+    case 'grandchild': return 'grandparent';
+    case 'spouse': return 'spouse';
+    case 'sibling': return 'sibling';
+    case 'relative': return 'relative';
+    default: return 'other';
+  }
+}
+
+/**
+ * Re-roots an owner's shared family snapshot around the invited viewer.
+ *
+ * Shared branch snapshots store relationships from the owner's perspective.
+ * The owner is represented as virtual node 0; anchor links connect relatives
+ * to their recorded parent/anchor. Traversing those links in both directions
+ * lets the viewer see reciprocal and transitive kinship labels without
+ * rewriting the owner's source records.
+ */
+export function resolveSharedBranchPerspective(
+  nodes: SharedBranchPerspectiveNode[],
+  viewerUid: string,
+  ownerGender?: string | null,
+): SharedBranchPerspective | null {
+  const viewer = nodes.find((node) => node.linkedUid === viewerUid);
+  if (!viewer || !Number.isSafeInteger(viewer.numericId) || viewer.numericId <= 0) return null;
+
+  type Edge = { to: number; relationship: RelationshipType };
+  const adjacency = new Map<number, Edge[]>();
+  const byId = new Map<number, SharedBranchPerspectiveNode>();
+  for (const node of nodes) byId.set(node.numericId, node);
+
+  const addDirectedEdge = (from: number, to: number, relationship: RelationshipType) => {
+    const edges = adjacency.get(from) || [];
+    edges.push({ to, relationship });
+    adjacency.set(from, edges);
+    const reverseEdges = adjacency.get(to) || [];
+    reverseEdges.push({ to: from, relationship: inverseKinshipStep(relationship) });
+    adjacency.set(to, reverseEdges);
+  };
+
+  for (const node of nodes) {
+    const anchorId = node.anchorPersonNumericId || 0;
+    const hasAnchor = anchorId > 0 && anchorId !== node.numericId && byId.has(anchorId);
+    const edgeFrom = hasAnchor ? anchorId : 0;
+    const edgeRelationship = hasAnchor
+      ? (node.anchorRelationshipType || node.relationshipType)
+      : node.relationshipType;
+    addDirectedEdge(edgeFrom, node.numericId, edgeRelationship);
+
+    // A child can have a second recorded parent. Add that reciprocal edge so
+    // the other parent's descendants are also labelled from the viewer's root.
+    const coAnchorId = node.coAnchorPersonNumericId || 0;
+    if (
+      edgeRelationship === 'child' &&
+      coAnchorId > 0 &&
+      coAnchorId !== node.numericId &&
+      coAnchorId !== edgeFrom &&
+      byId.has(coAnchorId)
+    ) {
+      addDirectedEdge(coAnchorId, node.numericId, 'child');
+    }
+  }
+
+  const paths = new Map<number, RelationshipType[]>([[viewer.numericId, []]]);
+  const queue: number[] = [viewer.numericId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const edge of adjacency.get(current) || []) {
+      if (paths.has(edge.to)) continue;
+      paths.set(edge.to, [...(paths.get(current) || []), edge.relationship]);
+      queue.push(edge.to);
+    }
+  }
+
+  const ownerSteps = paths.get(0);
+  if (!ownerSteps) return null;
+  const ownerKinship = resolveKinshipForChain(ownerSteps, ownerGender);
+  const members = new Map<number, SharedBranchPerspectiveLabel>();
+
+  for (const node of nodes) {
+    const steps = paths.get(node.numericId);
+    if (!steps) continue;
+    if (node.numericId === viewer.numericId) {
+      members.set(node.numericId, {
+        relationshipType: 'other',
+        relationshipLabel: 'You',
+        generation: 0,
+        isExtended: false,
+      });
+      continue;
+    }
+    const kinship = resolveKinshipForChain(steps, node.gender);
+    members.set(node.numericId, {
+      relationshipType: kinship.canonicalRelationship,
+      relationshipLabel: kinship.displayLabel,
+      generation: kinship.generation,
+      isExtended: kinship.isExtended,
+    });
+  }
+
+  return {
+    ownerRelationship: {
+      relationshipType: ownerKinship.canonicalRelationship,
+      relationshipLabel: ownerKinship.displayLabel,
+      generation: ownerKinship.generation,
+      isExtended: ownerKinship.isExtended,
+    },
+    members,
+  };
+}
