@@ -1200,7 +1200,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                               uid: person.uid,
                               displayName: person.displayName,
                               avatarUrl: person.avatarUrl,
-                              placeName: person.primaryPlaceName,
                               suggestionReasons: person.reason ? [person.reason] : undefined,
                             })
                           }
@@ -1852,7 +1851,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                             uid: person.uid,
                             displayName: person.displayName,
                             avatarUrl: person.avatarUrl,
-                            placeName: person.primaryPlaceName,
                             suggestionReasons: person.reason ? [person.reason] : undefined,
                           })
                         }
