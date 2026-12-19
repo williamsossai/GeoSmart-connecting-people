@@ -1,5 +1,5 @@
 import React from 'react';
-import { Compass, GitFork, Home, Users } from 'lucide-react';
+import { Compass, GitFork, Home, Users, type LucideIcon } from 'lucide-react';
 import { GeoSmartBrandMark } from './GeoSmartBrandMark.tsx';
 import {
   getWorkspacePath,
@@ -16,7 +16,7 @@ interface WorkspaceNavigationProps {
   hidden?: boolean;
 }
 
-const TAB_ICONS: Record<PrimaryTabSection, React.ComponentType<{ className?: string; strokeWidth?: number }>> = {
+const TAB_ICONS: Record<PrimaryTabSection, LucideIcon> = {
   overview: Home,
   family: GitFork,
   community: Users,
