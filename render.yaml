@@ -1,10 +1,11 @@
 # Render Blueprint for GeoSmart.
-# This provisions the Node web service only. Connect an existing production
-# PostgreSQL database and Supabase Storage; no database or paid plan is created here.
+# This provisions the Node web service on Render's free compute plan.
+# Application data is intended to remain in Firebase/Firestore; media uses Supabase Storage.
 services:
   - type: web
     name: geosmart
     runtime: node
+    plan: free
     buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm run lint && pnpm run build
     startCommand: pnpm start
     healthCheckPath: /api/health
