@@ -9,6 +9,7 @@ export type RelationshipType =
   | 'sibling' 
   | 'grandparent' 
   | 'grandchild' 
+  | 'cousin' 
   | 'relative' 
   | 'other';
 
