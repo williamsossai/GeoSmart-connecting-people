@@ -14,7 +14,7 @@ import {
   Search,
   ChevronRight,
   X,
-  Pencil,
+  GitBranchPlus,
   Shield,
   Lock,
 } from 'lucide-react';
@@ -94,10 +94,12 @@ import {
   getBranchesSharedWithMeFs,
   getUserFamilyFs,
   getUserFamilyTreeFs,
+  leaveSharedBranchFs,
   listCloseFamilyChildProfilesFs,
   listGuardianChildProfilesFs,
   listIncomingKinSuggestionsFs,
   listMyClaimedChildProfilesFs,
+  removeMemberFromSharedBranchFs,
   removeRelationshipFs,
   updateMemberInSharedBranchFs,
 } from '../lib/firestore-repo.ts';
@@ -106,7 +108,6 @@ import {
   isAtLeast18Ymd,
   isUnder18Ymd,
 } from '../lib/age-utils.ts';
-import { describePermissionLevel, formatPermissionLabel } from '../lib/branch-sharing.ts';
 
 interface FamilyViewProps {
   activeSubView?: FamilySubView;
@@ -218,6 +219,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
   const [sbLastName, setSbLastName] = useState('');
   const [sbGender, setSbGender] = useState('unspecified');
   const [sbIsLiving, setSbIsLiving] = useState(true);
+  const [sbAnchorId, setSbAnchorId] = useState<number>(0);
   const [sbRelType, setSbRelType] = useState<RelationshipType>('relative');
   const [sbConfidence, setSbConfidence] = useState<RelationshipConfidence>('confirmed');
   const [sbOriginName, setSbOriginName] = useState('');
@@ -450,10 +452,31 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     setSelectedNode(matched);
   };
 
+  const resolveSharedMemberGraphId = (member: SharedBranchMemberRecord): number =>
+    member.sourceMemberNumericId > 0 ? member.sourceMemberNumericId : member.numericId;
+
+  const resolveDefaultAnchorForBranch = (branch: SharedBranchSummary): number => {
+    if (currentUser?.uid) {
+      const selfInBranch = branch.members.find(
+        (m) => m.linkedUid && m.linkedUid === currentUser.uid,
+      );
+      if (selfInBranch) return resolveSharedMemberGraphId(selfInBranch);
+    }
+    if (branch.viewerMemberNumericId && branch.viewerMemberNumericId > 0) {
+      const matched = branch.members.find(
+        (m) => resolveSharedMemberGraphId(m) === branch.viewerMemberNumericId,
+      );
+      if (matched) return resolveSharedMemberGraphId(matched);
+    }
+    return 0;
+  };
+
   const openSharedBranchModal = (
     mode: 'add' | 'edit',
     branch: SharedBranchSummary,
     member?: SharedBranchMemberRecord,
+    defaultAnchorId?: number,
+    defaultRelType?: RelationshipType,
   ) => {
     setSbError(null);
     if (mode === 'edit' && member) {
@@ -461,7 +484,8 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
       setSbLastName(member.lastName || '');
       setSbGender(member.gender || 'unspecified');
       setSbIsLiving(member.isLiving !== false);
-      setSbRelType(member.relationshipType || 'relative');
+      setSbAnchorId(member.anchorPersonNumericId || 0);
+      setSbRelType(member.anchorRelationshipType || member.relationshipType || 'relative');
       setSbConfidence(member.relationshipConfidence || 'confirmed');
       setSbOriginName(member.originPlaceName || '');
       setSbOriginCountry(member.originPlaceCountry || '');
@@ -471,7 +495,8 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
       setSbLastName('');
       setSbGender('unspecified');
       setSbIsLiving(true);
-      setSbRelType('relative');
+      setSbAnchorId(defaultAnchorId !== undefined ? defaultAnchorId : resolveDefaultAnchorForBranch(branch));
+      setSbRelType(defaultRelType || 'child');
       setSbConfidence('confirmed');
       setSbOriginName('');
       setSbOriginCountry('');
@@ -494,7 +519,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
           lastName: sbLastName.trim(),
           gender: sbGender,
           isLiving: sbIsLiving,
-          relationshipType: sbRelType,
+          relationshipType: sbAnchorId === 0 ? sbRelType : 'relative',
+          anchorPersonNumericId: sbAnchorId,
+          anchorRelationshipType: sbRelType,
           relationshipConfidence: sbConfidence,
           originPlaceName: !sbIsLiving ? sbOriginName.trim() : '',
           originPlaceCountry: !sbIsLiving ? sbOriginCountry.trim() : '',
@@ -509,7 +536,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
           firstName: sharedBranchModal.member.linkedUid ? undefined : sbFirstName.trim(),
           lastName: sharedBranchModal.member.linkedUid ? undefined : sbLastName.trim(),
           gender: sharedBranchModal.member.linkedUid ? undefined : sbGender,
-          relationshipType: sbRelType,
+          relationshipType: sbAnchorId === 0 ? sbRelType : sharedBranchModal.member.relationshipType || 'relative',
+          anchorPersonNumericId: sbAnchorId,
+          anchorRelationshipType: sbRelType,
           relationshipConfidence: sbConfidence,
           originPlaceName: !sharedBranchModal.member.isLiving ? sbOriginName.trim() : undefined,
           originPlaceCountry: !sharedBranchModal.member.isLiving ? sbOriginCountry.trim() : undefined,
@@ -753,6 +782,88 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     userOverview?.profile.avatarUrl,
   ]);
 
+  const filteredSharedBranches = useMemo(() => {
+    return sharedBranches
+      .map((branch) => {
+        const perspective = perspectiveSharedBranchMap.get(branch.branchKey);
+        const sortedMembers = [...branch.members].sort((a, b) => {
+          const infoA = perspective?.memberInfoById.get(a.id);
+          const infoB = perspective?.memberInfoById.get(b.id);
+          const genDiff = (infoB?.generation ?? 0) - (infoA?.generation ?? 0);
+          if (genDiff !== 0) return genDiff;
+          return `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`);
+        });
+
+        const matchedMembers = !trimmedExternalQuery
+          ? sortedMembers
+          : sortedMembers.filter((bm) => {
+              const info = perspective?.memberInfoById.get(bm.id);
+              const haystack = [
+                bm.firstName,
+                bm.lastName,
+                info?.displayLabel || '',
+                info?.contextLabel || '',
+                info?.ownerPerspectiveLabel || '',
+                bm.relationshipType || '',
+                bm.originPlaceName || '',
+                bm.originPlaceCountry || '',
+                branch.branchLabel,
+                branch.ownerName,
+              ]
+                .join(' ')
+                .toLowerCase();
+              return haystack.includes(trimmedExternalQuery);
+            });
+
+        const ownerAlreadyInOwnMembers = members.some(
+          (m) => m.linkedUid && m.linkedUid === branch.ownerUid,
+        );
+        const ownerNode =
+          perspective?.tree.nodes.find((n) => n.sharedBranchMeta?.isBranchOwnerNode) || null;
+        const includeOwnerNode =
+          !ownerAlreadyInOwnMembers &&
+          ownerNode &&
+          (!trimmedExternalQuery ||
+            [
+              ownerNode.firstName,
+              ownerNode.lastName,
+              ownerNode.displayRelationshipLabel || '',
+              branch.ownerName,
+              branch.branchLabel,
+            ]
+              .join(' ')
+              .toLowerCase()
+              .includes(trimmedExternalQuery));
+
+        return {
+          branch,
+          perspective,
+          members: matchedMembers,
+          ownerNode: includeOwnerNode ? ownerNode : null,
+        };
+      })
+      .filter((entry) => !trimmedExternalQuery || entry.members.length > 0 || Boolean(entry.ownerNode));
+  }, [sharedBranches, perspectiveSharedBranchMap, trimmedExternalQuery, members]);
+
+  const totalFilteredSharedCount = useMemo(
+    () =>
+      filteredSharedBranches.reduce(
+        (sum, entry) => sum + entry.members.length + (entry.ownerNode ? 1 : 0),
+        0,
+      ),
+    [filteredSharedBranches],
+  );
+
+  const totalFilteredPeopleCount = filteredMembers.length + totalFilteredSharedCount;
+
+  const contributableSharedBranches = useMemo(
+    () =>
+      sharedBranches.filter(
+        (b) => b.myPermission === 'add' || b.myPermission === 'edit',
+      ),
+    [sharedBranches],
+  );
+
   const baseFamilyTree = useMemo(() => {
     if (!treeData) return null;
     if (selectedBranchKey === 'own_only') return treeData;
@@ -971,6 +1082,53 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 openSharedBranchModal('edit', targetBranch, targetMember);
               }
             }}
+            onAddRelativeInSharedBranch={(branchKey, anchorMemberId, defaultRelType) => {
+              const targetBranch = sharedBranches.find((b) => b.branchKey === branchKey);
+              if (!targetBranch) return;
+              const anchorMember = anchorMemberId
+                ? targetBranch.members.find((m) => m.id === anchorMemberId)
+                : undefined;
+              const anchorGraphId = anchorMember
+                ? resolveSharedMemberGraphId(anchorMember)
+                : 0;
+              setSelectedNode(null);
+              setSelectedNodeEditMode(false);
+              openSharedBranchModal(
+                'add',
+                targetBranch,
+                undefined,
+                anchorGraphId,
+                defaultRelType || 'child',
+              );
+            }}
+            onRemoveSharedBranchMember={async (branchKey, permissionId, memberId, name) => {
+              if (!currentUser?.uid) return;
+              await removeMemberFromSharedBranchFs(currentUser.uid, {
+                branchKey,
+                permissionId,
+                memberId,
+              });
+              setSelectedNode(null);
+              setSelectedNodeEditMode(false);
+              await loadFamilyData();
+              setSuccessMsg(`Removed ${name} from the shared branch.`);
+              setTimeout(() => setSuccessMsg(null), 4000);
+            }}
+            onLeaveSharedBranch={async (branchKey, permissionId, branchLabel) => {
+              if (!currentUser?.uid) return;
+              await leaveSharedBranchFs(currentUser.uid, {
+                branchKey,
+                permissionId,
+              });
+              setSelectedNode(null);
+              setSelectedNodeEditMode(false);
+              if (selectedBranchKey === branchKey) {
+                setSelectedBranchKey('own');
+              }
+              await loadFamilyData();
+              setSuccessMsg(`Left "${branchLabel}".`);
+              setTimeout(() => setSuccessMsg(null), 4000);
+            }}
             onUpdated={async () => {
               const nextTree = await loadFamilyData();
               if (nextTree) {
@@ -1137,7 +1295,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                       {activeSharedBranch.branchLabel}
                     </h2>
                     <p className="text-[12px] text-gs-muted">
-                      Owner: {activeSharedBranch.ownerName} · {formatPermissionLabel(activeSharedBranch.myPermission)}
+                      Shared by {activeSharedBranch.ownerName}
                       {activeSharedBranchPerspective.perspectiveMode === 'viewer'
                         ? ' · Shown from your place in the family'
                         : ` · Shown relative to ${activeSharedBranch.ownerName}`}
@@ -1327,10 +1485,11 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
               {trimmedExternalQuery && (
                 <div className="flex items-center justify-between gap-2 rounded-2xl border border-gs-border bg-gs-surface px-4 py-2.5">
                   <p className="text-[13px] font-semibold text-gs-muted truncate">
-                    Showing {filteredMembers.length} {filteredMembers.length === 1 ? 'result' : 'results'} for &ldquo;{externalSearchQuery?.trim()}&rdquo;
+                    Showing {totalFilteredPeopleCount}{' '}
+                    {totalFilteredPeopleCount === 1 ? 'result' : 'results'} for &ldquo;{externalSearchQuery?.trim()}&rdquo;
                   </p>
                   <div className="flex items-center gap-3 shrink-0">
-                    {onSearchEverywhere && externalSearchQuery && filteredMembers.length === 0 && (
+                    {onSearchEverywhere && externalSearchQuery && totalFilteredPeopleCount === 0 && (
                       <button
                         type="button"
                         onClick={() => onSearchEverywhere(externalSearchQuery.trim())}
@@ -1358,7 +1517,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   <div className="w-7 h-7 rounded-full border-2 border-gs-green border-t-transparent animate-spin mx-auto" />
                   <p className="text-xs font-medium text-gs-muted">{t('family.loading')}</p>
                 </div>
-              ) : members.length === 0 ? (
+              ) : members.length === 0 && sharedBranches.length === 0 ? (
                 <div className="bg-gs-surface border border-gs-border rounded-2xl p-8 text-center space-y-3">
                   <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
                     <Users className="w-6 h-6" aria-hidden="true" />
@@ -1375,7 +1534,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                     <span>Add family member</span>
                   </button>
                 </div>
-              ) : filteredMembers.length === 0 ? (
+              ) : trimmedExternalQuery && totalFilteredPeopleCount === 0 ? (
                 <div className="bg-gs-surface border border-gs-border rounded-2xl p-6 text-center space-y-2">
                   <p className="text-[14px] font-semibold text-gs-text">No matching relatives found</p>
                   {onSearchEverywhere && externalSearchQuery && (
@@ -1390,177 +1549,211 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   )}
                 </div>
               ) : (
-                <div className="bg-gs-surface border border-gs-border rounded-2xl px-3.5 divide-y divide-gs-border">
-                  {filteredMembers.map((m) => {
-                    const firstNameVal = m.firstName || (m as any).relative?.firstName || 'Family';
-                    const lastNameVal = m.lastName || (m as any).relative?.lastName || 'Member';
-                    const fullNameVal = `${firstNameVal} ${lastNameVal}`.trim();
-                    const relLabel = getDisplayRelationshipLabel(m);
-                    const subLabel = [
-                      relLabel,
-                      m.relationshipConfidence === 'unconfirmed' ? 'Unconfirmed' : null,
-                      !m.isLiving ? 'In Memory' : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ');
-                    const originLabel = m.placeOfOrigin?.name?.trim() || m.placeOfOrigin?.country?.trim() || '';
+                <>
+                  {filteredMembers.length > 0 && (
+                    <div className="bg-gs-surface border border-gs-border rounded-2xl px-3.5 divide-y divide-gs-border">
+                      {filteredMembers.map((m) => {
+                        const firstNameVal = m.firstName || (m as any).relative?.firstName || 'Family';
+                        const lastNameVal = m.lastName || (m as any).relative?.lastName || 'Member';
+                        const fullNameVal = `${firstNameVal} ${lastNameVal}`.trim();
+                        const relLabel = getDisplayRelationshipLabel(m);
+                        const subLabel = [
+                          relLabel,
+                          m.relationshipConfidence === 'unconfirmed' ? 'Unconfirmed' : null,
+                          !m.isLiving ? 'In Memory' : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ');
+                        const originLabel = m.placeOfOrigin?.name?.trim() || m.placeOfOrigin?.country?.trim() || '';
 
-                    return (
-                      <div key={m.relationshipId} className="flex min-h-[60px] items-center gap-3 py-2">
-                        <button
-                          type="button"
-                          onClick={() => openMemberDetail(m.personId)}
-                          className="flex flex-1 min-w-0 items-center gap-3 text-left rounded-xl py-1 focus-visible:outline-2 focus-visible:outline-gs-green"
-                        >
-                          <UserAvatar
-                            firstName={firstNameVal}
-                            lastName={lastNameVal}
-                            avatarUrl={m.avatarUrl}
-                            avatarStyle={m.avatarStyle}
-                            size="md"
-                            fallbackClassName="bg-gs-green-tint text-gs-green font-bold"
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[16px] font-semibold text-gs-text leading-snug">
-                              {fullNameVal}
-                            </span>
-                            <span className="block truncate text-[13px] text-gs-muted">
-                              {subLabel}
-                            </span>
-                          </span>
-                        </button>
+                        return (
+                          <div key={m.relationshipId} className="flex min-h-[60px] items-center gap-3 py-2">
+                            <button
+                              type="button"
+                              onClick={() => openMemberDetail(m.personId)}
+                              className="flex flex-1 min-w-0 items-center gap-3 text-left rounded-xl py-1 focus-visible:outline-2 focus-visible:outline-gs-green"
+                            >
+                              <UserAvatar
+                                firstName={firstNameVal}
+                                lastName={lastNameVal}
+                                avatarUrl={m.avatarUrl}
+                                avatarStyle={m.avatarStyle}
+                                size="md"
+                                fallbackClassName="bg-gs-green-tint text-gs-green font-bold"
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[16px] font-semibold text-gs-text leading-snug">
+                                  {fullNameVal}
+                                </span>
+                                <span className="block truncate text-[13px] text-gs-muted">
+                                  {subLabel}
+                                </span>
+                              </span>
+                            </button>
 
-                        {originLabel && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (onOpenPlace) {
-                                onOpenPlace({
-                                  name: m.placeOfOrigin?.name || originLabel,
-                                  country: m.placeOfOrigin?.country || undefined,
-                                });
-                              } else {
-                                onNavigateToPlaces?.();
-                              }
-                            }}
-                            className="shrink-0 max-w-[140px] truncate rounded-2xl bg-gs-green-tint px-3 py-1.5 text-[13px] font-semibold text-gs-green hover:opacity-90 transition"
-                            title={
-                              [m.placeOfOrigin?.name, m.placeOfOrigin?.country].filter(Boolean).join(', ')
-                            }
-                          >
-                            {originLabel}
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Branches Shared With Me (only when present) */}
-              {sharedBranches.length > 0 && (
-                <section aria-label="Branches shared with me" className="bg-gs-surface rounded-2xl border border-gs-border p-4 space-y-3">
-                  <div className="flex items-center gap-2">
-                    <Shield className="w-4 h-4 text-gs-green shrink-0" />
-                    <h2 className="text-[15px] font-bold text-gs-text">
-                      Branches shared with you ({sharedBranches.length})
-                    </h2>
-                  </div>
-                  <div className="space-y-3">
-                    {sharedBranches.map((branch) => {
-                      const canAdd = branch.myPermission === 'add' || branch.myPermission === 'edit';
-                      const canEdit = branch.myPermission === 'edit';
-                      const perspective = perspectiveSharedBranchMap.get(branch.branchKey);
-                      return (
-                        <div key={branch.branchKey} className="rounded-xl border border-gs-border bg-gs-bg p-3.5 space-y-2.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <h3 className="text-sm font-bold text-gs-text truncate">{branch.branchLabel}</h3>
-                              <p className="text-xs text-gs-muted">
-                                Owner: {branch.ownerName} · {formatPermissionLabel(branch.myPermission)}
-                              </p>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {originLabel && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setSelectedBranchKey(branch.branchKey);
-                                  setSubView('tree');
+                                  if (onOpenPlace) {
+                                    onOpenPlace({
+                                      name: m.placeOfOrigin?.name || originLabel,
+                                      country: m.placeOfOrigin?.country || undefined,
+                                    });
+                                  } else {
+                                    onNavigateToPlaces?.();
+                                  }
                                 }}
-                                className="min-h-11 rounded-[22px] bg-gs-green px-3.5 text-xs font-bold text-white hover:opacity-95 transition"
+                                className="shrink-0 max-w-[140px] truncate rounded-2xl bg-gs-green-tint px-3 py-1.5 text-[13px] font-semibold text-gs-green hover:opacity-90 transition"
+                                title={
+                                  [m.placeOfOrigin?.name, m.placeOfOrigin?.country].filter(Boolean).join(', ')
+                                }
                               >
-                                View in tree
+                                {originLabel}
                               </button>
-                              {canAdd && (
-                                <button
-                                  type="button"
-                                  onClick={() => openSharedBranchModal('add', branch)}
-                                  className="min-h-11 rounded-[22px] border border-gs-border bg-gs-surface px-3.5 text-xs font-semibold text-gs-text hover:bg-gs-field"
-                                >
-                                  + Add relative
-                                </button>
-                              )}
-                            </div>
+                            )}
                           </div>
-                          {branch.members.length > 0 && (
-                            <div className="divide-y divide-gs-border rounded-xl border border-gs-border bg-gs-surface px-3">
-                              {branch.members.map((bm) => {
-                                const info = perspective?.memberInfoById.get(bm.id);
-                                const targetNode = perspective?.nodeByMemberId.get(bm.id) || null;
-                                const primaryLabel =
-                                  info?.displayLabel ||
-                                  `${getDisplayRelationshipLabel({
-                                    relationshipType: bm.relationshipType,
-                                    gender: bm.gender,
-                                  })} of ${branch.ownerName.split(/\s+/)[0] || branch.ownerName}`;
-                                const secondaryContext =
-                                  info &&
-                                  info.contextLabel &&
-                                  info.contextLabel.toLowerCase() !== primaryLabel.toLowerCase()
-                                    ? info.contextLabel
-                                    : '';
-                                return (
-                                  <div key={bm.id} className="flex min-h-[52px] items-center justify-between gap-2 py-2">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        if (targetNode) {
-                                          setSelectedNodeEditMode(false);
-                                          setSelectedNode(targetNode);
-                                        }
-                                      }}
-                                      className="min-w-0 flex-1 text-left py-1 rounded-lg hover:bg-gs-field/60 px-1 -mx-1 transition"
-                                    >
-                                      <p className="text-[14px] font-semibold text-gs-text truncate">
-                                        {bm.firstName} {bm.lastName}
-                                      </p>
-                                      <p className="text-[12px] text-gs-muted truncate">
-                                        <span className="font-medium text-gs-text">{primaryLabel}</span>
-                                        {secondaryContext ? ` · ${secondaryContext}` : ''}
-                                        {' · '}
-                                        {bm.isLiving ? 'Living' : 'In Memory'}
-                                      </p>
-                                    </button>
-                                    {canEdit && (
-                                      <button
-                                        type="button"
-                                        onClick={() => openSharedBranchModal('edit', branch, bm)}
-                                        className="min-h-10 rounded-[20px] border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-field inline-flex items-center gap-1 shrink-0"
-                                      >
-                                        <Pencil className="w-3 h-3" />
-                                        <span>Edit</span>
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })}
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Shared family branches rendered as clean people cards */}
+                  {filteredSharedBranches.map(({ branch, perspective, members: visibleBranchMembers, ownerNode }) => {
+                    if (visibleBranchMembers.length === 0 && !ownerNode) return null;
+                    return (
+                      <section
+                        key={branch.branchKey}
+                        aria-label={branch.branchLabel}
+                        className="space-y-2 pt-1"
+                      >
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <div className="min-w-0">
+                            <h2 className="text-[14px] font-bold text-gs-text truncate">
+                              {branch.branchLabel}
+                            </h2>
+                            <p className="text-[12px] text-gs-muted truncate">
+                              Shared by {branch.ownerName}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedBranchKey(branch.branchKey);
+                              setSubView('tree');
+                            }}
+                            className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full px-3 text-[13px] font-semibold text-gs-green hover:bg-gs-green-tint transition focus-visible:outline-2 focus-visible:outline-gs-green"
+                          >
+                            <span>View tree</span>
+                            <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          </button>
+                        </div>
+
+                        <div className="bg-gs-surface border border-gs-border rounded-2xl px-3.5 divide-y divide-gs-border">
+                          {ownerNode && (
+                            <div className="flex min-h-[60px] items-center gap-3 py-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedNodeEditMode(false);
+                                  setSelectedNode(ownerNode);
+                                }}
+                                className="flex flex-1 min-w-0 items-center gap-3 text-left rounded-xl py-1 focus-visible:outline-2 focus-visible:outline-gs-green"
+                              >
+                                <UserAvatar
+                                  firstName={ownerNode.firstName}
+                                  lastName={ownerNode.lastName}
+                                  avatarUrl={ownerNode.avatarUrl}
+                                  size="md"
+                                  fallbackClassName="bg-gs-green-tint text-gs-green font-bold"
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-[16px] font-semibold text-gs-text leading-snug">
+                                    {`${ownerNode.firstName} ${ownerNode.lastName}`.trim()}
+                                  </span>
+                                  <span className="block truncate text-[13px] text-gs-muted">
+                                    {ownerNode.displayRelationshipLabel || 'Family'}
+                                  </span>
+                                </span>
+                              </button>
                             </div>
                           )}
+
+                          {visibleBranchMembers.map((bm) => {
+                            const info = perspective?.memberInfoById.get(bm.id);
+                            const targetNode = perspective?.nodeByMemberId.get(bm.id) || null;
+                            const primaryLabel =
+                              info?.displayLabel ||
+                              `${getDisplayRelationshipLabel({
+                                relationshipType: bm.relationshipType,
+                                gender: bm.gender,
+                              })} of ${branch.ownerName.split(/\s+/)[0] || branch.ownerName}`;
+                            const subLabel = [
+                              primaryLabel,
+                              bm.relationshipConfidence === 'unconfirmed' ? 'Unconfirmed' : null,
+                              !bm.isLiving ? 'In Memory' : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ');
+                            const originLabel =
+                              bm.originPlaceName?.trim() || bm.originPlaceCountry?.trim() || '';
+
+                            return (
+                              <div key={bm.id} className="flex min-h-[60px] items-center gap-3 py-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (targetNode) {
+                                      setSelectedNodeEditMode(false);
+                                      setSelectedNode(targetNode);
+                                    }
+                                  }}
+                                  className="flex flex-1 min-w-0 items-center gap-3 text-left rounded-xl py-1 focus-visible:outline-2 focus-visible:outline-gs-green"
+                                >
+                                  <UserAvatar
+                                    firstName={bm.firstName}
+                                    lastName={bm.lastName}
+                                    avatarUrl={targetNode?.avatarUrl}
+                                    size="md"
+                                    fallbackClassName="bg-gs-green-tint text-gs-green font-bold"
+                                  />
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-[16px] font-semibold text-gs-text leading-snug">
+                                      {`${bm.firstName} ${bm.lastName}`.trim()}
+                                    </span>
+                                    <span className="block truncate text-[13px] text-gs-muted">
+                                      {subLabel}
+                                    </span>
+                                  </span>
+                                </button>
+
+                                {originLabel && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (onOpenPlace) {
+                                        onOpenPlace({
+                                          name: bm.originPlaceName || originLabel,
+                                          country: bm.originPlaceCountry || undefined,
+                                        });
+                                      } else {
+                                        onNavigateToPlaces?.();
+                                      }
+                                    }}
+                                    className="shrink-0 max-w-[140px] truncate rounded-2xl bg-gs-green-tint px-3 py-1.5 text-[13px] font-semibold text-gs-green hover:opacity-90 transition"
+                                    title={[bm.originPlaceName, bm.originPlaceCountry].filter(Boolean).join(', ')}
+                                  >
+                                    {originLabel}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
-                      );
-                    })}
-                  </div>
-                </section>
+                      </section>
+                    );
+                  })}
+                </>
               )}
 
               {/* Child Profiles Under 18 (only when records exist) */}
@@ -1658,7 +1851,17 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
           type="button"
           aria-label="Add family member"
           title="Add family member"
-          onClick={() => openAddModalFor(0, 'parent')}
+          onClick={() => {
+            if (
+              subView === 'tree' &&
+              activeSharedBranch &&
+              (activeSharedBranch.myPermission === 'add' || activeSharedBranch.myPermission === 'edit')
+            ) {
+              openSharedBranchModal('add', activeSharedBranch);
+            } else {
+              openAddModalFor(0, 'parent');
+            }
+          }}
           className="fixed right-4 bottom-20 md:bottom-6 z-30 inline-flex h-12 w-12 md:h-[52px] md:w-auto items-center justify-center md:gap-2 rounded-2xl md:rounded-[26px] bg-gs-green md:px-5 text-[15px] font-bold text-white shadow-lg hover:opacity-95 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
         >
           <Plus className="w-5 h-5 shrink-0" aria-hidden="true" />
@@ -1778,16 +1981,31 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
       )}
 
       {/* Shared Branch Member Add / Edit Modal */}
-      {sharedBranchModal && (
+      {sharedBranchModal && (() => {
+        const modalPerspective = perspectiveSharedBranchMap.get(sharedBranchModal.branch.branchKey);
+        const anchorCandidates = sharedBranchModal.branch.members.filter(
+          (bm) => bm.id !== sharedBranchModal.member?.id,
+        );
+        const selectedAnchorMember =
+          sbAnchorId > 0
+            ? anchorCandidates.find((bm) => resolveSharedMemberGraphId(bm) === sbAnchorId) || null
+            : null;
+        const selectedAnchorDisplayName = selectedAnchorMember
+          ? selectedAnchorMember.linkedUid === currentUser?.uid
+            ? 'You'
+            : `${selectedAnchorMember.firstName} ${selectedAnchorMember.lastName}`.trim()
+          : sharedBranchModal.branch.ownerName;
+
+        return (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="max-w-lg w-full bg-gs-surface rounded-2xl shadow-xl border border-gs-border overflow-hidden flex flex-col max-h-[90dvh]">
             <div className="border-b border-gs-border bg-gs-surface px-6 py-4 flex items-center justify-between shrink-0">
               <div>
                 <h3 className="font-bold text-base text-gs-text">
-                  {sharedBranchModal.mode === 'add' ? 'Add relative to shared branch' : 'Edit shared branch relative'}
+                  {sharedBranchModal.mode === 'add' ? 'Add relative to family branch' : 'Edit relative details'}
                 </h3>
                 <p className="text-xs text-gs-muted">
-                  {sharedBranchModal.branch.branchLabel} · Owner: {sharedBranchModal.branch.ownerName}
+                  {sharedBranchModal.branch.branchLabel} · Shared by {sharedBranchModal.branch.ownerName}
                 </p>
               </div>
               <button
@@ -1854,6 +2072,31 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 </div>
               )}
 
+              <div>
+                <label className="block text-xs font-semibold text-gs-text mb-1">Connected to</label>
+                <select
+                  value={sbAnchorId}
+                  onChange={(e) => setSbAnchorId(Number(e.target.value) || 0)}
+                  className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-sm text-gs-text"
+                >
+                  <option value={0}>{sharedBranchModal.branch.ownerName} (Branch owner)</option>
+                  {anchorCandidates.map((bm) => {
+                    const graphId = resolveSharedMemberGraphId(bm);
+                    const info = modalPerspective?.memberInfoById.get(bm.id);
+                    const isViewer = Boolean(bm.linkedUid && bm.linkedUid === currentUser?.uid);
+                    const label = isViewer
+                      ? `You (${bm.firstName})`
+                      : `${bm.firstName} ${bm.lastName}`.trim() +
+                        (info?.displayLabel ? ` (${info.displayLabel})` : '');
+                    return (
+                      <option key={bm.id} value={graphId}>
+                        {label}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {!(sharedBranchModal.mode === 'edit' && sharedBranchModal.member?.linkedUid) && (
                   <div>
@@ -1870,7 +2113,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   </div>
                 )}
                 <div>
-                  <label className="block text-xs font-semibold text-gs-text mb-1">Relationship to Branch Owner</label>
+                  <label className="block text-xs font-semibold text-gs-text mb-1">
+                    Relationship to {selectedAnchorDisplayName}
+                  </label>
                   <select
                     value={sbRelType}
                     onChange={(e) => setSbRelType(e.target.value as RelationshipType)}
@@ -1965,7 +2210,8 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Add Family Member Modal */}
       {showAddModal && (
@@ -2009,6 +2255,36 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
               {activePromptHint && (
                 <div className="rounded-xl border border-gs-border bg-gs-bg p-3 text-xs text-gs-text">
                   <p className="leading-relaxed font-medium">{activePromptHint}</p>
+                </div>
+              )}
+
+              {contributableSharedBranches.length > 0 && (
+                <div className="space-y-2">
+                  {contributableSharedBranches.map((branch) => (
+                    <button
+                      key={branch.branchKey}
+                      type="button"
+                      onClick={() => {
+                        setShowAddModal(false);
+                        resetAddForm();
+                        openSharedBranchModal('add', branch);
+                      }}
+                      className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-gs-border bg-gs-bg px-3.5 py-2.5 text-left hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <GitBranchPlus className="w-4 h-4 text-gs-green shrink-0" aria-hidden="true" />
+                        <span className="min-w-0">
+                          <span className="block text-[13px] font-bold text-gs-text leading-snug truncate">
+                            Grow {branch.branchLabel} instead?
+                          </span>
+                          <span className="block text-[11px] text-gs-muted leading-snug truncate">
+                            Add a relative to the shared branch from {branch.ownerName}
+                          </span>
+                        </span>
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-gs-green shrink-0" aria-hidden="true" />
+                    </button>
+                  ))}
                 </div>
               )}
 

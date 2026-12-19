@@ -1127,7 +1127,9 @@
             "PERMISSION_CHANGED",
             "PERMISSION_REVOKED",
             "BRANCH_MEMBER_ADDED",
-            "BRANCH_MEMBER_EDITED"
+            "BRANCH_MEMBER_EDITED",
+            "BRANCH_MEMBER_REMOVED",
+            "BRANCH_LEFT"
           ],
           "maxLength": 40
         },
@@ -3439,6 +3441,7 @@
         "photoUrl": { "type": "string", "maxLength": 300 },
         "adminUid": { "type": "string", "maxLength": 128 },
         "contextCommunityId": { "type": "string", "maxLength": 128, "description": "Optional community ID when starting a direct message with a verified community contact of a community the sender belongs to." },
+        "contextFamilyProofId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]{1,128}$", "description": "Optional sharedBranch key or accepted legacy familyInvitation ID proving an active family relationship when starting a direct message." },
         "participantNames": { "type": "object", "description": "Bounded map of participant UID to display name (max 50 keys)." },
         "lastMessageText": { "type": "string", "maxLength": 200 },
         "lastMessageSenderUid": { "type": "string", "maxLength": 128 },

@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   ChevronRight,
   ChevronDown,
+  LogOut,
   X,
 } from 'lucide-react';
 import { isUnder18Ymd } from '../lib/age-utils.ts';
@@ -86,6 +87,23 @@ interface FamilyMemberDetailModalProps {
   onOpenPlace?: (target: PlaceTarget) => void;
   initialEditOpen?: boolean;
   onEditSharedBranchMember?: (branchKey: string, memberId: string) => void;
+  onAddRelativeInSharedBranch?: (
+    branchKey: string,
+    anchorMemberId: string | null,
+    defaultRelType?: RelationshipType,
+  ) => void;
+  onRemoveSharedBranchMember?: (
+    branchKey: string,
+    permissionId: string,
+    memberId: string,
+    name: string,
+  ) => Promise<void>;
+  onLeaveSharedBranch?: (
+    branchKey: string,
+    permissionId: string,
+    branchLabel: string,
+    ownerName: string,
+  ) => Promise<void>;
 }
 
 export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = ({
@@ -102,6 +120,9 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   onOpenPlace,
   initialEditOpen = false,
   onEditSharedBranchMember,
+  onAddRelativeInSharedBranch,
+  onRemoveSharedBranchMember,
+  onLeaveSharedBranch,
 }) => {
   const { currentUser } = useAuth();
   if (!node) return null;
@@ -109,6 +130,28 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   const isSelf = Boolean(node.isSelf);
   const sharedMeta = node.sharedBranchMeta || null;
   const isSharedBranchNode = Boolean(sharedMeta && !isSelf);
+  const canAddToSharedBranch = Boolean(
+    sharedMeta &&
+      (sharedMeta.myPermission === 'add' || sharedMeta.myPermission === 'edit') &&
+      onAddRelativeInSharedBranch,
+  );
+  const canRemoveOwnSharedBranchMember = Boolean(
+    isSharedBranchNode &&
+      sharedMeta &&
+      sharedMeta.myPermission === 'edit' &&
+      sharedMeta.memberId &&
+      sharedMeta.createdByUid &&
+      sharedMeta.createdByUid === currentUser?.uid &&
+      !sharedMeta.sourceMemberId &&
+      !node.linkedUid &&
+      onRemoveSharedBranchMember,
+  );
+  const canLeaveSharedBranch = Boolean(
+    sharedMeta &&
+      sharedMeta.ownerUid !== currentUser?.uid &&
+      sharedMeta.permissionId &&
+      onLeaveSharedBranch,
+  );
   const fullName = `${node.firstName} ${node.lastName}`.trim();
 
   // Invite states
@@ -201,6 +244,12 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   const [confirmBlockRelative, setConfirmBlockRelative] = useState(false);
   const [blockingRelative, setBlockingRelative] = useState(false);
   const [blockRelativeError, setBlockRelativeError] = useState<string | null>(null);
+  const [confirmRemoveSharedMember, setConfirmRemoveSharedMember] = useState(false);
+  const [removingSharedMember, setRemovingSharedMember] = useState(false);
+  const [removeSharedMemberError, setRemoveSharedMemberError] = useState<string | null>(null);
+  const [confirmLeaveSharedBranch, setConfirmLeaveSharedBranch] = useState(false);
+  const [leavingSharedBranch, setLeavingSharedBranch] = useState(false);
+  const [leaveSharedBranchError, setLeaveSharedBranchError] = useState<string | null>(null);
 
   const notesTextareaRef = useRef<HTMLTextAreaElement>(null);
   const firstDateInputRef = useRef<HTMLInputElement>(null);
@@ -214,7 +263,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       ),
     [existingMembers, node.personId, node.memberDocId],
   );
-  const targetMemberId = node.memberDocId || matchedMember?.memberDocId || '';
+  const targetMemberId = node.memberDocId || matchedMember?.memberDocId || sharedMeta?.memberId || '';
   const isMinorNode = Boolean(
     !isSelf &&
       (node.isMinorChild ||
@@ -559,6 +608,27 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
 
   const overflowItems: OverflowMenuItem[] = [];
   if (isSharedBranchNode && sharedMeta) {
+    if (sharedMeta.myPermission === 'edit' && sharedMeta.memberId && onEditSharedBranchMember) {
+      overflowItems.push({
+        id: 'edit-shared-member',
+        label: 'Edit details',
+        icon: <Pencil className="w-4 h-4" />,
+        onClick: () => onEditSharedBranchMember(sharedMeta.branchKey, sharedMeta.memberId!),
+      });
+    }
+    if (canAddToSharedBranch) {
+      overflowItems.push({
+        id: 'extend-shared-lineage',
+        label: 'Grow family branch',
+        icon: <GitBranchPlus className="w-4 h-4" />,
+        onClick: () => {
+          setEditPopupMode(null);
+          setConfirmDisconnect(false);
+          setInvitePopupOpen(false);
+          setExtendPopupOpen(true);
+        },
+      });
+    }
     if (sharedMeta.ownerUid !== currentUser?.uid) {
       overflowItems.push({
         id: 'propose-rel-correction',
@@ -568,14 +638,6 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
           setRelFixError(null);
           setRelFixModalOpen(true);
         },
-      });
-    }
-    if (sharedMeta.myPermission === 'edit' && sharedMeta.memberId && onEditSharedBranchMember) {
-      overflowItems.push({
-        id: 'edit-shared-member',
-        label: 'Edit in shared branch',
-        icon: <Pencil className="w-4 h-4" />,
-        onClick: () => onEditSharedBranchMember(sharedMeta.branchKey, sharedMeta.memberId!),
       });
     }
   }
@@ -624,7 +686,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       onClick: () => void handleQuickConfirmStatus(),
     });
   }
-  if (onAddRelativeFor && !isSharedBranchNode) {
+  if (!isSharedBranchNode && (canAddToSharedBranch || onAddRelativeFor)) {
     overflowItems.push({
       id: 'extend-lineage',
       label: 'Grow family branch',
@@ -665,13 +727,14 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       },
     });
   }
-  if (canSilentBlock && !isSharedBranchNode) {
+  if (canSilentBlock) {
     overflowItems.push(
       isBlockedRelative
         ? {
             id: 'unblock-relative',
             label: blockingRelative ? 'Removing hide…' : `Remove hide & block for ${node.firstName}`,
             icon: <UserCheck className="w-4 h-4" />,
+            dividerBefore: overflowItems.length > 0,
             disabled: blockingRelative,
             onClick: async () => {
               if (!currentUser?.uid) return;
@@ -695,6 +758,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             id: 'block-relative',
             label: `Hide from & block ${node.firstName} (silent)`,
             icon: <EyeOff className="w-4 h-4" />,
+            dividerBefore: overflowItems.length > 0,
             destructive: true,
             onClick: () => {
               setEditPopupMode(null);
@@ -706,6 +770,44 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             },
           },
     );
+  }
+  if (canRemoveOwnSharedBranchMember && sharedMeta) {
+    overflowItems.push({
+      id: 'remove-shared-member',
+      label: 'Remove relative',
+      icon: <Trash2 className="w-4 h-4" />,
+      destructive: true,
+      dividerBefore: !canSilentBlock && overflowItems.length > 0,
+      onClick: () => {
+        setEditPopupMode(null);
+        setExtendPopupOpen(false);
+        setInvitePopupOpen(false);
+        setConfirmDisconnect(false);
+        setConfirmBlockRelative(false);
+        setConfirmLeaveSharedBranch(false);
+        setRemoveSharedMemberError(null);
+        setConfirmRemoveSharedMember(true);
+      },
+    });
+  }
+  if (canLeaveSharedBranch && sharedMeta) {
+    overflowItems.push({
+      id: 'leave-shared-branch',
+      label: 'Leave shared branch',
+      icon: <LogOut className="w-4 h-4" />,
+      destructive: true,
+      dividerBefore: !canSilentBlock && !canRemoveOwnSharedBranchMember && overflowItems.length > 0,
+      onClick: () => {
+        setEditPopupMode(null);
+        setExtendPopupOpen(false);
+        setInvitePopupOpen(false);
+        setConfirmDisconnect(false);
+        setConfirmBlockRelative(false);
+        setConfirmRemoveSharedMember(false);
+        setLeaveSharedBranchError(null);
+        setConfirmLeaveSharedBranch(true);
+      },
+    });
   }
   if (!isSelf && !isSharedBranchNode && (node.relationshipId || node.personId)) {
     overflowItems.push({
@@ -923,53 +1025,14 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
         )}
       </section>
 
-      {/* Shared branch provenance & relationship-correction controls */}
-      {isSharedBranchNode && sharedMeta && (
-        <section className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-2.5">
-          <div className="space-y-0.5">
-            <p className="text-[13px] font-bold text-gs-text">
-              Shared from {sharedMeta.branchLabel}
-            </p>
-            <p className="text-[12px] text-gs-muted leading-relaxed">
-              Owner: {sharedMeta.ownerName} · {formatPermissionLabel(sharedMeta.myPermission)}
-              {sharedMeta.structuralContextLabel ? ` · ${sharedMeta.structuralContextLabel}` : ''}
-            </p>
-          </div>
-          {relFixSentMsg && (
-            <div
-              role="status"
-              className="rounded-xl bg-gs-success-bg px-3 py-2 text-[12px] font-medium text-gs-success-fg flex items-center gap-2"
-            >
-              <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{relFixSentMsg}</span>
-            </div>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {sharedMeta.ownerUid !== currentUser?.uid && (
-              <button
-                type="button"
-                onClick={() => {
-                  setRelFixError(null);
-                  setRelFixModalOpen(true);
-                }}
-                className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-[22px] border border-gs-border bg-gs-bg hover:bg-gs-field px-4 text-xs font-semibold text-gs-text transition"
-              >
-                <HelpCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Propose relationship correction</span>
-              </button>
-            )}
-            {sharedMeta.myPermission === 'edit' && sharedMeta.memberId && onEditSharedBranchMember && (
-              <button
-                type="button"
-                onClick={() => onEditSharedBranchMember(sharedMeta.branchKey, sharedMeta.memberId!)}
-                className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-[22px] bg-gs-green hover:opacity-95 px-4 text-xs font-bold text-white transition"
-              >
-                <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Edit in shared branch</span>
-              </button>
-            )}
-          </div>
-        </section>
+      {relFixSentMsg && (
+        <div
+          role="status"
+          className="rounded-xl bg-gs-success-bg px-3.5 py-2.5 text-[13px] font-medium text-gs-success-fg flex items-center gap-2"
+        >
+          <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{relFixSentMsg}</span>
+        </div>
       )}
 
       {/* Quiet status banners */}
@@ -1305,8 +1368,8 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
         </section>
       )}
 
-      {/* Grow Family Branch Popup (opened from 3-dot menu) */}
-      {onAddRelativeFor && extendPopupOpen && (
+      {/* Grow Family Branch Popup */}
+      {(canAddToSharedBranch || onAddRelativeFor) && extendPopupOpen && (
         <div
           className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
           onMouseDown={(e) => {
@@ -1327,7 +1390,9 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     Grow family branch
                   </h4>
                   <p className="text-xs text-gs-muted truncate">
-                    {isSelf
+                    {canAddToSharedBranch && sharedMeta
+                      ? `Connect someone to ${isSelf && sharedMeta.perspectiveMode === 'viewer' ? 'you' : node.firstName} in ${sharedMeta.branchLabel}`
+                      : isSelf
                       ? 'Add a relative directly to your profile'
                       : `Connect someone directly to ${node.firstName}`}
                   </p>
@@ -1344,55 +1409,42 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
             </div>
             <div className="p-5 space-y-4">
               <p className="text-xs leading-relaxed text-gs-muted">
-                {isSelf
+                {canAddToSharedBranch && sharedMeta
+                  ? `Choose how this new relative is connected to ${isSelf && sharedMeta.perspectiveMode === 'viewer' ? 'you' : node.firstName}.`
+                  : isSelf
                   ? 'Choose which relationship to add to your generation or branch.'
                   : `Choose how this new person is connected to ${node.firstName}.`}
               </p>
               <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExtendPopupOpen(false);
-                    onClose();
-                    onAddRelativeFor(isSelf ? 0 : node.personId, 'parent');
-                  }}
-                  className="min-h-12 rounded-xl border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-green-tint hover:text-gs-green transition whitespace-nowrap"
-                >
-                  + Parent
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExtendPopupOpen(false);
-                    onClose();
-                    onAddRelativeFor(isSelf ? 0 : node.personId, 'spouse');
-                  }}
-                  className="min-h-12 rounded-xl border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-green-tint hover:text-gs-green transition whitespace-nowrap"
-                >
-                  + Spouse
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExtendPopupOpen(false);
-                    onClose();
-                    onAddRelativeFor(isSelf ? 0 : node.personId, 'sibling');
-                  }}
-                  className="min-h-12 rounded-xl border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-green-tint hover:text-gs-green transition whitespace-nowrap"
-                >
-                  + Sibling
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExtendPopupOpen(false);
-                    onClose();
-                    onAddRelativeFor(isSelf ? 0 : node.personId, 'child');
-                  }}
-                  className="min-h-12 rounded-xl border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-green-tint hover:text-gs-green transition whitespace-nowrap"
-                >
-                  + Child
-                </button>
+                {(
+                  [
+                    { rel: 'parent', label: '+ Parent' },
+                    { rel: 'spouse', label: '+ Spouse' },
+                    { rel: 'sibling', label: '+ Sibling' },
+                    { rel: 'child', label: '+ Child' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.rel}
+                    type="button"
+                    onClick={() => {
+                      setExtendPopupOpen(false);
+                      onClose();
+                      if (canAddToSharedBranch && sharedMeta && onAddRelativeInSharedBranch) {
+                        onAddRelativeInSharedBranch(
+                          sharedMeta.branchKey,
+                          sharedMeta.isBranchOwnerNode ? null : sharedMeta.memberId || null,
+                          item.rel,
+                        );
+                      } else if (onAddRelativeFor) {
+                        onAddRelativeFor(isSelf ? 0 : node.personId, item.rel);
+                      }
+                    }}
+                    className="min-h-12 rounded-xl border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-green-tint hover:text-gs-green transition whitespace-nowrap"
+                  >
+                    {item.label}
+                  </button>
+                ))}
               </div>
             </div>
           </div>
@@ -2448,6 +2500,158 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Remove Own Added Relative From Shared Branch Confirmation Popup */}
+      {canRemoveOwnSharedBranchMember && sharedMeta && sharedMeta.memberId && confirmRemoveSharedMember && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !removingSharedMember) {
+              setConfirmRemoveSharedMember(false);
+              setRemoveSharedMemberError(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="remove-shared-member-title"
+            className="w-full max-w-sm bg-gs-surface rounded-2xl shadow-2xl border border-gs-border p-6 space-y-4"
+          >
+            <div className="flex items-start gap-2.5 text-gs-error-fg">
+              <Trash2 className="w-5 h-5 shrink-0 mt-0.5" />
+              <div className="space-y-1.5">
+                <h4 id="remove-shared-member-title" className="text-base font-bold text-gs-text">
+                  Remove {fullName} from {sharedMeta.branchLabel}?
+                </h4>
+                <p className="text-xs leading-relaxed text-gs-muted">
+                  This removes the entry you added to {sharedMeta.ownerName}&apos;s shared branch and logs the removal in their audit trail.
+                </p>
+              </div>
+            </div>
+            {removeSharedMemberError && (
+              <p className="text-xs text-gs-error-fg font-medium">{removeSharedMemberError}</p>
+            )}
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                disabled={removingSharedMember}
+                onClick={() => {
+                  setConfirmRemoveSharedMember(false);
+                  setRemoveSharedMemberError(null);
+                }}
+                className="min-h-11 flex-1 rounded-[22px] border border-gs-border bg-gs-field px-4 py-2 text-xs font-medium text-gs-text hover:opacity-90 transition disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={removingSharedMember}
+                onClick={async () => {
+                  if (!onRemoveSharedBranchMember || !sharedMeta.memberId) return;
+                  setRemovingSharedMember(true);
+                  setRemoveSharedMemberError(null);
+                  try {
+                    await onRemoveSharedBranchMember(
+                      sharedMeta.branchKey,
+                      sharedMeta.permissionId,
+                      sharedMeta.memberId,
+                      fullName,
+                    );
+                    setConfirmRemoveSharedMember(false);
+                    onClose();
+                  } catch (err) {
+                    setRemoveSharedMemberError(
+                      formatFirestoreUiError(err, 'Could not remove this relative right now.'),
+                    );
+                  } finally {
+                    setRemovingSharedMember(false);
+                  }
+                }}
+                className="min-h-11 flex-1 rounded-[22px] bg-gs-error-fg hover:opacity-90 px-4 py-2 text-xs font-bold leading-tight text-center text-white transition disabled:opacity-50"
+              >
+                {removingSharedMember ? 'Removing…' : 'Remove relative'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Leave Shared Branch Confirmation Popup */}
+      {canLeaveSharedBranch && sharedMeta && confirmLeaveSharedBranch && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !leavingSharedBranch) {
+              setConfirmLeaveSharedBranch(false);
+              setLeaveSharedBranchError(null);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="leave-shared-branch-title"
+            className="w-full max-w-sm bg-gs-surface rounded-2xl shadow-2xl border border-gs-border p-6 space-y-4"
+          >
+            <div className="flex items-start gap-2.5 text-gs-error-fg">
+              <LogOut className="w-5 h-5 shrink-0 mt-0.5" />
+              <div className="space-y-1.5">
+                <h4 id="leave-shared-branch-title" className="text-base font-bold text-gs-text">
+                  Leave {sharedMeta.branchLabel}?
+                </h4>
+                <p className="text-xs leading-relaxed text-gs-muted">
+                  You will no longer see {sharedMeta.ownerName}&apos;s shared branch in your family list or tree. Your own private family records and {sharedMeta.ownerName}&apos;s records will not be deleted.
+                </p>
+              </div>
+            </div>
+            {leaveSharedBranchError && (
+              <p className="text-xs text-gs-error-fg font-medium">{leaveSharedBranchError}</p>
+            )}
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                disabled={leavingSharedBranch}
+                onClick={() => {
+                  setConfirmLeaveSharedBranch(false);
+                  setLeaveSharedBranchError(null);
+                }}
+                className="min-h-11 flex-1 rounded-[22px] border border-gs-border bg-gs-field px-4 py-2 text-xs font-medium text-gs-text hover:opacity-90 transition disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={leavingSharedBranch}
+                onClick={async () => {
+                  if (!onLeaveSharedBranch) return;
+                  setLeavingSharedBranch(true);
+                  setLeaveSharedBranchError(null);
+                  try {
+                    await onLeaveSharedBranch(
+                      sharedMeta.branchKey,
+                      sharedMeta.permissionId,
+                      sharedMeta.branchLabel,
+                      sharedMeta.ownerName,
+                    );
+                    setConfirmLeaveSharedBranch(false);
+                    onClose();
+                  } catch (err) {
+                    setLeaveSharedBranchError(
+                      formatFirestoreUiError(err, 'Could not leave this shared branch right now.'),
+                    );
+                  } finally {
+                    setLeavingSharedBranch(false);
+                  }
+                }}
+                className="min-h-11 flex-1 rounded-[22px] bg-gs-error-fg hover:opacity-90 px-4 py-2 text-xs font-bold leading-tight text-center text-white transition disabled:opacity-50"
+              >
+                {leavingSharedBranch ? 'Leaving…' : 'Leave branch'}
+              </button>
+            </div>
           </div>
         </div>
       )}

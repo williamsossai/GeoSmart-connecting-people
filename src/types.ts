@@ -319,6 +319,8 @@ export interface SharedBranchNodeMeta {
   permissionId: string;
   memberId?: string | null;
   sourceMemberNumericId?: number;
+  sourceMemberId?: string;
+  createdByUid?: string;
   isBranchOwnerNode: boolean;
   ownerPerspectiveLabel: string;
   structuralContextLabel: string;
@@ -430,7 +432,9 @@ export type BranchAuditAction =
   | 'PERMISSION_CHANGED'
   | 'PERMISSION_REVOKED'
   | 'BRANCH_MEMBER_ADDED'
-  | 'BRANCH_MEMBER_EDITED';
+  | 'BRANCH_MEMBER_EDITED'
+  | 'BRANCH_MEMBER_REMOVED'
+  | 'BRANCH_LEFT';
 
 export interface BranchAuditLogEntry {
   id: string;

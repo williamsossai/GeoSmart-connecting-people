@@ -417,6 +417,10 @@ export function formatAuditActionLabel(action: BranchAuditAction): string {
       return 'Relative added to branch';
     case 'BRANCH_MEMBER_EDITED':
       return 'Branch relative edited';
+    case 'BRANCH_MEMBER_REMOVED':
+      return 'Branch relative removed';
+    case 'BRANCH_LEFT':
+      return 'Left shared branch';
     default:
       return action;
   }

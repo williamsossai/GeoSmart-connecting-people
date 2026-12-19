@@ -107,11 +107,6 @@ service cloud.firestore {
       return scope in ['all', 'ancestors', 'descendants', 'siblings', 'spouse_children', 'person'];
     }
 
-    function isSharedBranchOwner(branchKey) {
-      return authed()
-        && gd(sbPath(branchKey)).ownerUid == myUid();
-    }
-
     function canViewerDoc(_d) {
       let d = _d;
       return d.ownerUid == myUid() || ((myUid() in d.viewerUids) && !isBlockedBy(d.ownerUid, myUid()));
@@ -125,14 +120,6 @@ service cloud.firestore {
             && !isBlockedBy(d.ownerUid, myUid()));
     }
 
-    function canEditorDoc(_d) {
-      let d = _d;
-      return d.ownerUid == myUid()
-        || ((myUid() in d.viewerUids)
-            && (myUid() in d.editorUids)
-            && !isBlockedBy(d.ownerUid, myUid()));
-    }
-
     function isSharedBranchViewer(branchKey) {
       return authed()
         && canViewerDoc(gd(sbPath(branchKey)));
@@ -143,12 +130,12 @@ service cloud.firestore {
       return canContributorDoc(sb) && sb.ownerUid == ownerUid;
     }
 
-    function isSharedBranchContributorAfter(branchKey) {
-      return canContributorDoc(ga(sbPath(branchKey)));
-    }
-
     function isSharedBranchEditor(branchKey) {
-      return canEditorDoc(gd(sbPath(branchKey)));
+      let d = gd(sbPath(branchKey));
+      return d.ownerUid == myUid()
+        || ((myUid() in d.viewerUids)
+            && (myUid() in d.editorUids)
+            && !isBlockedBy(d.ownerUid, myUid()));
     }
 
     function isValidAvatarUrl(url) {
@@ -193,10 +180,6 @@ service cloud.firestore {
       return d is string && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
     }
 
-    function isValidFieldVisibilityLevel(level) {
-      return level in ['private', 'kin', 'community'];
-    }
-
     function isValidProfileFieldKey(k) {
       return k in [
         'photo', 'bio', 'tagline', 'occupation', 'currentCity',
@@ -228,10 +211,6 @@ service cloud.firestore {
         && isSid(item.id) && isSid(item.name) && isValidTraitCategory(item.category);
     }
 
-    function isValidUserTraitsList(traits) {
-      return traits is list && traits.size() <= 24 && (traits.size() == 0 || isValidUserTraitItem(traits[0]));
-    }
-
     function isValidTraitAliasesList(aliases) {
       return aliases is list
         && aliases.size() <= 24
@@ -243,10 +222,6 @@ service cloud.firestore {
         && isSid(item.id) && isSid(item.title) && item.period is string && item.detail is string;
     }
 
-    function isValidLifeHighlightsList(items) {
-      return items is list && items.size() <= 12 && (items.size() == 0 || isValidLifeHighlightItem(items[0]));
-    }
-
     function isValidUserTraitDoc(data, uid, traitId) {
       return ks(data, 7)
         && data.id == traitId && data.id.size() <= 64
@@ -255,26 +230,12 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    function isValidUserFieldVisibilityDoc(data, uid, fieldKey) {
-      return ks(data, 5)
-        && data.id == fieldKey
-        && posInt(data.numericId)
-        && data.ownerUid == uid;
-    }
-
     function isValidUserLifeHighlightDoc(data, uid, highlightId) {
       return ks(data, 8)
         && data.id == highlightId && data.id.size() <= 64
         && posInt(data.numericId)
         && data.ownerUid == uid
         && data.createdAt is timestamp;
-    }
-
-    function isValidSharedTraitDoc(data, uid, traitId) {
-      return ks(data, 7)
-        && data.id == traitId && data.id.size() <= 64
-        && posInt(data.numericId)
-        && data.ownerUid == uid;
     }
 
     function isValidSharedLifeHighlightDoc(data, uid, highlightId) {
@@ -303,8 +264,8 @@ service cloud.firestore {
         && isValidGender(data.gender)
         && data.isLiving is bool
         && isValidLanguagesList(data.get('languages', []))
-        && isValidUserTraitsList(data.get('traits', []))
-        && isValidLifeHighlightsList(data.get('lifeHighlights', []))
+        && (data.get('traits', []) is list && data.get('traits', []).size() <= 24 && (data.get('traits', []).size() == 0 || isValidUserTraitItem(data.get('traits', [])[0])))
+        && (data.get('lifeHighlights', []) is list && data.get('lifeHighlights', []).size() <= 12 && (data.get('lifeHighlights', []).size() == 0 || isValidLifeHighlightItem(data.get('lifeHighlights', [])[0])))
         && isValidIsoDateOrEmpty(data.get('birthDate', ''))
         && isValidIsoDateOrEmpty(data.get('anniversaryDate', ''))
         && (!('fieldVisibility' in data) || isValidFieldVisibilityMap(data.fieldVisibility))
@@ -584,7 +545,7 @@ service cloud.firestore {
           'INVITE_CREATED', 'INVITE_SHARED_LINK', 'INVITE_SHARED_SMS', 'INVITE_SHARED_WHATSAPP',
           'INVITE_ACCEPTED', 'INVITE_DECLINED', 'INVITE_REVOKED',
           'PERMISSION_CHANGED', 'PERMISSION_REVOKED',
-          'BRANCH_MEMBER_ADDED', 'BRANCH_MEMBER_EDITED'
+          'BRANCH_MEMBER_ADDED', 'BRANCH_MEMBER_EDITED', 'BRANCH_MEMBER_REMOVED', 'BRANCH_LEFT'
         ]
         && isSid(data.branchId) && data.branchId.size() <= 48
         && data.branchLabel is string
@@ -733,13 +694,6 @@ service cloud.firestore {
         && data.allowedUids[0] is string && (data.ownerUid in data.allowedUids);
     }
 
-    function isValidPromptSkipRecord(data, uid, promptId) {
-      return ks(data, 3)
-        && data.id == promptId
-        && data.id.size() <= 80
-        && data.ownerUid == uid;
-    }
-
     function isValidConsentRecord(data, uid, consentId) {
       return ks(data, 15)
         && data.id == consentId
@@ -768,10 +722,6 @@ service cloud.firestore {
         && data.targetAccountCode is string
         && isSid(data.reason)
         && data.result in ['SUCCESS', 'DENIED', 'ERROR'];
-    }
-
-    function isValidAdminRoleDoc(data, uid) {
-      return ks(data, 3) && data.uid == uid && isValidEmail(data.email) && data.createdAt == now();
     }
 
     function isValidPlaceApproverDoc(data, uid) {
@@ -946,13 +896,6 @@ service cloud.firestore {
             : okWeeklyCounts()));
     }
 
-    function isValidTraitCatalogItem(data, traitId) {
-      return ks(data, 11)
-        && data.id == traitId
-        && posInt(data.numericId)
-        && r2Str(data.createdByUid, 1, 128);
-    }
-
     function isValidTraitSuggestion(data, suggestionId) {
       return data.keys().hasOnly([
           'id', 'numericId', 'submittedByUid', 'term', 'normalizedTerm',
@@ -1055,10 +998,6 @@ service cloud.firestore {
         && data.note is string;
     }
 
-    function isValidFamilyEventType(eventType) {
-      return eventType in ['birthday', 'wedding', 'reunion', 'memorial', 'other'];
-    }
-
     function isValidFamilyEvent(data, eventId) {
       return ks(data, 22)
         && data.id == eventId
@@ -1084,18 +1023,13 @@ service cloud.firestore {
         && data.eventId == eventId;
     }
 
-    function isValidChildAvatarStyle(style) {
-      return isValidAvatarStyle(style)
-        && style.mode in ['initials', 'illustrated'];
-    }
-
     function isValidChildUpdFields(d) {
       return isSid(d.firstName)
         && d.lastName is string
         && isValidIsoDateRequired(d.birthDate) && d.becomesAdultAt is timestamp
         && isValidGender(d.gender) && d.originPlaceName is string
         && d.originPlaceCountry is string
-        && (!('avatarStyle' in d) || isValidChildAvatarStyle(d.avatarStyle))
+        && (!('avatarStyle' in d) || (isValidAvatarStyle(d.avatarStyle) && d.avatarStyle.mode in ['initials', 'illustrated']))
         && d.approvedCloseFamilyUids is list && d.approvedCloseFamilyUids.size() <= 15;
     }
 
@@ -1141,24 +1075,17 @@ service cloud.firestore {
         && data.expiresAt is timestamp;
     }
 
-    function isEventParticipantDoc(d) {
-      return d.creatorUid == myUid() || (myUid() in d.participantUids);
-    }
-
     function isFamilyEventParticipant(eventId) {
-      return authed()
-        && isEventParticipantDoc(gd(p1('familyEvents', eventId)));
-    }
-
-    function isEventOwnerDoc(d) {
-      return d.creatorUid == myUid() || d.branchOwnerUid == myUid();
+      let d = gd(p1('familyEvents', eventId));
+      return authed() && (d.creatorUid == myUid() || (myUid() in d.participantUids));
     }
 
     function canDeleteFamilyEventRsvp(eventId, responderUid) {
+      let d = gd(p1('familyEvents', eventId));
       return authed()
         && (
           responderUid == myUid()
-          || isEventOwnerDoc(gd(p1('familyEvents', eventId)))
+          || d.creatorUid == myUid() || d.branchOwnerUid == myUid()
         );
     }
 
@@ -1195,14 +1122,6 @@ service cloud.firestore {
 
     function r2Dir(cid, eid) {
       return p2('communities', cid, 'directoryEntries', eid);
-    }
-
-    function r2Inv(cid, iid) {
-      return p2('communities', cid, 'invites', iid);
-    }
-
-    function r2Poll(cid, pid) {
-      return p2('communities', cid, 'polls', pid);
     }
 
     function r2PollVote(cid, pid, uid) {
@@ -1293,7 +1212,7 @@ service cloud.firestore {
     function r2InvOk(cid, d) {
       let c = gd(r2Comm(cid));
       return c.get('joinMode', 'request') != 'invite_only'
-        || (d.get('inviteId', '') != '' && gd(r2Inv(cid, d.inviteId)).active == true);
+        || (d.get('inviteId', '') != '' && gd(p2('communities', cid, 'invites', d.inviteId)).active == true);
     }
 
     function r2MemStewActOk(cid, aid, memberUid, inM) {
@@ -1539,10 +1458,6 @@ service cloud.firestore {
       );
     }
 
-    function r2Not(cid, nid) {
-      return p2('communities', cid, 'notices', nid);
-    }
-
     function r2NoticeAuthorFields(d) {
       return d.category in ['announcement', 'event', 'request']
         && r2S(d.eventDate, 80) && r2S(d.eventLocation, 140)
@@ -1576,7 +1491,7 @@ service cloud.firestore {
     function r2NoticeRepCreateOk(d, cid, nid, uid) {
       let mp = r2Mem(cid, uid);
       let md = gd(mp);
-      let np = r2Not(cid, nid);
+      let np = p2('communities', cid, 'notices', nid);
       let nd = gd(np);
       return uid == myUid()
         && authed() && exists(mp) && md.status == 'confirmed'
@@ -1726,7 +1641,7 @@ service cloud.firestore {
     match /admins/{uid} {
       allow get: if authed() && (myUid() == uid || hasAdminClaim());
       allow list: if isAdmin();
-      allow create: if isValidId(uid) && isBootstrapAdmin() && isValidAdminRoleDoc(nw(), uid) && exists(uPath(uid));
+      allow create: if isValidId(uid) && isBootstrapAdmin() && ks(nw(), 3) && nw().uid == uid && isValidEmail(nw().email) && nw().createdAt == now() && exists(uPath(uid));
       allow delete: if isBootstrapAdmin() && uid != myUid();
     }
 
@@ -1909,9 +1824,9 @@ service cloud.firestore {
 
     function canWriteUserFieldVis(uid, fieldKey) {
       let d = nw();
-      return isValidProfileFieldKey(fieldKey) && isOwner(uid) && isValidFieldVisibilityLevel(d.level) && uNow() && (
+      return isValidProfileFieldKey(fieldKey) && isOwner(uid) && d.level in ['private', 'kin', 'community'] && uNow() && (
         resource == null
-          ? isValidUserFieldVisibilityDoc(d, uid, fieldKey)
+          ? (ks(d, 5) && d.id == fieldKey && posInt(d.numericId) && d.ownerUid == uid)
           : diffOnly(['level', 'updatedAt'])
       );
     }
@@ -1973,7 +1888,7 @@ service cloud.firestore {
         allow read, delete: if isOwner(uid);
         allow create: if isValidId(promptId)
           && isOwner(uid)
-          && isValidPromptSkipRecord(nw(), uid, promptId)
+          && ks(nw(), 3) && nw().id == promptId && nw().id.size() <= 80 && nw().ownerUid == uid
           && nw().skippedAt == now();
       }
 
@@ -2126,7 +2041,7 @@ service cloud.firestore {
       return isOwner(uid) && isSid(d.name) && isValidTraitCategory(d.category)
         && d.visibility in ['kin', 'community'] && uNow() && (
           resource == null
-            ? (isValidId(traitId) && isValidSharedTraitDoc(d, uid, traitId) && exists(uPath(uid)))
+            ? (isValidId(traitId) && ks(d, 7) && d.id == traitId && d.id.size() <= 64 && posInt(d.numericId) && d.ownerUid == uid && exists(uPath(uid)))
             : diffOnly(['name', 'category', 'visibility', 'updatedAt'])
         );
     }
@@ -2277,6 +2192,11 @@ service cloud.firestore {
               ? (isValidBranchPermission(d, permissionId) && permissionId == (d.ownerUid + '__' + d.branchId + '__' + d.granteeUid) && cNow())
               : (ex.granteeUid == me && ex.status in ['revoked', 'active'] && isSid(d.invitationId) && d.invitationId != ex.invitationId
                 && k.hasOnly(['ownerName', 'granteeName', 'branchLabel', 'permissionLevel', 'status', 'invitationId', 'revokedAt', 'updatedAt']))))
+          || (resource != null && ex.granteeUid == me && ex.status == 'active'
+            && d.status == 'revoked' && d.revokedAt == now()
+            && d.permissionLevel == ex.permissionLevel && d.invitationId == ex.invitationId
+            && k.hasOnly(['status', 'revokedAt', 'updatedAt'])
+            && !(me in ga(sbPath(ex.ownerUid + '__' + ex.branchId)).viewerUids))
         );
     }
 
@@ -2292,10 +2212,6 @@ service cloud.firestore {
       allow list: if authed() && (old().ownerUid == myUid() || old().granteeUid == myUid());
       allow create, update: if canWriteBranchPermission(permissionId);
       allow delete: if authed() && old().ownerUid == myUid();
-    }
-
-    function isAcceptedInviteByMe(inv) {
-      return inv.status == 'accepted' && inv.acceptedByUid == myUid() && inv.get('acceptedAt', null) == now();
     }
 
     function isActiveElderConsentForStory(c, uid, storyId) {
@@ -2356,7 +2272,7 @@ service cloud.firestore {
         resource == null
           ? (isValidId(memberId) && isValidSharedBranchMember(d, branchKey, memberId)
             && d.ownerUid == ga(sbPath(branchKey)).ownerUid
-            && d.createdByUid == me && cNow() && isSharedBranchContributorAfter(branchKey))
+            && d.createdByUid == me && cNow() && canContributorDoc(ga(sbPath(branchKey))))
           : (isSharedBranchEditor(branchKey)
             && k.hasOnly([
               'linkedUid', 'firstName', 'lastName', 'gender', 'isLiving', 'birthDate', 'deathDate',
@@ -2377,13 +2293,6 @@ service cloud.firestore {
         && (d.mediaType == 'none' || d.storagePath.matches('^' + me + '/[a-zA-Z0-9_-]{1,128}$'))
         && cNow() && uNow()
         && isWallSingleBranchReady(gd(sbPath(branchKey)), d);
-    }
-
-    function canCreateWallComment(branchKey, postId, commentId) {
-      let d = nw();
-      return isValidId(commentId) && isSharedBranchViewer(branchKey) && isValidWallComment(d, branchKey, postId, commentId)
-        && d.authorUid == myUid() && cNow() && uNow()
-        && isWallPostAuthorMutualOk(branchKey, postId);
     }
 
     function canWriteWallReaction(branchKey, postId, responderUid) {
@@ -2409,7 +2318,10 @@ service cloud.firestore {
       match /members/{memberId} {
         allow read: if isSharedBranchViewer(branchKey);
         allow create, update: if canWriteSharedBranchMember(branchKey, memberId);
-        allow delete: if isSharedBranchOwner(branchKey);
+        allow delete: if authed() && isSharedBranchEditor(branchKey) && (
+          old().ownerUid == myUid()
+          || (old().createdByUid == myUid() && old().sourceMemberId == '' && old().linkedUid == '')
+        );
       }
 
       match /wallPosts/{postId} {
@@ -2428,7 +2340,9 @@ service cloud.firestore {
             && !isBlockedBy(old().authorUid, myUid())
             && !isBlockedBy(myUid(), old().authorUid);
           allow list: if isSharedBranchViewer(branchKey);
-          allow create: if canCreateWallComment(branchKey, postId, commentId);
+          allow create: if isValidId(commentId) && isSharedBranchViewer(branchKey) && isValidWallComment(nw(), branchKey, postId, commentId)
+            && nw().authorUid == myUid() && cNow() && uNow()
+            && isWallPostAuthorMutualOk(branchKey, postId);
           allow delete: if authed() && canDelWallSub(branchKey, postId, old().authorUid == myUid());
         }
 
@@ -2461,13 +2375,9 @@ service cloud.firestore {
           && isSharedBranchViewer(branchKey)
           && nw().branchKey == branchKey
           && isValidPhotoMedia(nw(), mediaId, 7);
-        allow delete: if authed() && canDelWallMedia(branchKey);
+        allow delete: if isSharedBranchViewer(branchKey)
+          && (old().ownerUid == myUid() || gd(sbPath(branchKey)).ownerUid == myUid());
       }
-    }
-
-    function canDelWallMedia(branchKey) {
-      let sb = gd(sbPath(branchKey));
-      return canViewerDoc(sb) && (old().ownerUid == myUid() || sb.ownerUid == myUid());
     }
 
     function canDelWallSub(branchKey, postId, isAuthor) {
@@ -2484,25 +2394,18 @@ service cloud.firestore {
     // ---------------------------------------------------------
     // Branch Sharing & Permission Audit Trail (Owner-Visible, Immutable)
     // ---------------------------------------------------------
-    function isActorAuditInvite(_inv, ownerUid) {
-      let inv = _inv;
-      return inv.inviterUid == ownerUid
-        && (inv.acceptedByUid == myUid() || (('declinedByUid' in inv) && inv.declinedByUid == myUid()));
-    }
-
-    function isActorAuditPermission(_p, ownerUid) {
-      let p = _p;
-      return p.ownerUid == ownerUid && p.granteeUid == myUid() && p.status == 'active';
-    }
-
     function canCreateBranchAuditLog(logId) {
       let d = nw();
       let me = myUid();
       return isValidId(logId) && authed() && isValidBranchAuditLog(d, logId)
         && d.actorUid == me && cNow() && (
           d.ownerUid == me
-          || (d.invitationId != '' && isActorAuditInvite(ga(p1('familyInvitations', d.invitationId)), d.ownerUid))
-          || (d.permissionId != '' && isActorAuditPermission(gd(p1('branchPermissions', d.permissionId)), d.ownerUid))
+          || (d.invitationId != '' && ga(p1('familyInvitations', d.invitationId)).inviterUid == d.ownerUid
+            && (ga(p1('familyInvitations', d.invitationId)).acceptedByUid == me
+              || (('declinedByUid' in ga(p1('familyInvitations', d.invitationId))) && ga(p1('familyInvitations', d.invitationId)).declinedByUid == me)))
+          || (d.permissionId != '' && gd(p1('branchPermissions', d.permissionId)).ownerUid == d.ownerUid
+            && gd(p1('branchPermissions', d.permissionId)).granteeUid == me
+            && gd(p1('branchPermissions', d.permissionId)).status == 'active')
         );
     }
 
@@ -2618,7 +2521,7 @@ service cloud.firestore {
         && d.active is bool && d.approvedFromSuggestionId is string
         && uNow() && (
           resource == null
-            ? (isValidTraitCatalogItem(d, traitId) && d.createdByUid == myUid() && cNow())
+            ? (ks(d, 11) && d.id == traitId && posInt(d.numericId) && r2Str(d.createdByUid, 1, 128) && d.createdByUid == myUid() && cNow())
             : diffOnly(['name', 'normalizedName', 'category', 'aliases', 'active', 'approvedFromSuggestionId', 'updatedAt'])
         );
     }
@@ -2890,9 +2793,10 @@ service cloud.firestore {
     }
 
     function canClaimFamilyMemberInvite(d, ex, me) {
+      let inv = ga(p1('familyInvitations', ex.pendingInviteId));
       return (ex.linkedUid == '' || ex.linkedUid == me) && ex.pendingInviteId != '' && ex.get('isMinorChild', false) != true && ex.get('childProfileId', '') == ''
         && d.linkedUid == me && diffOnly(['linkedUid', 'updatedAt'])
-        && isAcceptedInviteByMe(ga(p1('familyInvitations', ex.pendingInviteId)));
+        && inv.status == 'accepted' && inv.acceptedByUid == me && inv.get('acceptedAt', null) == now();
     }
 
     function canWriteUserStory(uid, storyId) {
@@ -2952,9 +2856,15 @@ service cloud.firestore {
           (ex.ownerUid == me && k.hasOnly(['ownerName', 'branchLabel', 'viewerUids', 'contributorUids', 'editorUids', 'updatedAt']))
           || (ex.ownerUid != me && d.ownerName == ex.ownerName && d.branchLabel == ex.branchLabel
             && k.hasOnly(['viewerUids', 'contributorUids', 'editorUids', 'updatedAt'])
-            && onlyAddsSelf(d.viewerUids, ex.viewerUids) && onlyChangesSelf(d.contributorUids, ex.contributorUids) && onlyChangesSelf(d.editorUids, ex.editorUids)
-            && (me in d.viewerUids)
-            && matchesActivePermissionArrays(ga(p1('branchPermissions', ex.ownerUid + '__' + ex.branchId + '__' + me)), d.viewerUids, d.contributorUids, d.editorUids))
+            && onlyChangesSelf(d.viewerUids, ex.viewerUids)
+            && onlyChangesSelf(d.contributorUids, ex.contributorUids)
+            && onlyChangesSelf(d.editorUids, ex.editorUids)
+            && (
+              ((me in d.viewerUids)
+                && matchesActivePermissionArrays(ga(p1('branchPermissions', ex.ownerUid + '__' + ex.branchId + '__' + me)), d.viewerUids, d.contributorUids, d.editorUids))
+              || ((me in ex.viewerUids) && !(me in d.viewerUids) && !(me in d.contributorUids) && !(me in d.editorUids)
+                && ga(p1('branchPermissions', ex.ownerUid + '__' + ex.branchId + '__' + me)).status == 'revoked')
+            ))
         );
     }
 
@@ -3042,7 +2952,7 @@ service cloud.firestore {
     function canWriteFamilyEvent(eventId) {
       let d = nw();
       let me = myUid();
-      return authed() && isValidFamilyEventType(d.eventType) && isSid(d.title) && isValidIsoDateRequired(d.date)
+      return authed() && d.eventType in ['birthday', 'wedding', 'reunion', 'memorial', 'other'] && isSid(d.title) && isValidIsoDateRequired(d.date)
         && d.place is string && r2S(d.description, 1500)
         && d.recurrence in ['none', 'yearly'] && isValidIsoDateOrEmpty(d.sourceDate)
         && d.participantUids is list && d.participantUids.size() >= 1 && d.participantUids.size() <= 60 && uNow()
@@ -3336,7 +3246,7 @@ service cloud.firestore {
 
     function r2CreateVote(cid, pollId, voterUid) {
       let d = nw();
-      let pp = r2Poll(cid, pollId);
+      let pp = p2('communities', cid, 'polls', pollId);
       let pd = gd(pp);
       return authed() && voterUid == myUid() && r2IsConfirmed(cid, voterUid)
         && ks(d, 8) && d.id == voterUid && posInt(d.numericId) && d.communityId == cid && d.pollId == pollId
@@ -3805,12 +3715,25 @@ service cloud.firestore {
     function msgConvPath(cId) { return p1('conversations', cId); }
     function msgNotBlk(a, b) { return !isBlockedBy(a, b) && !isBlockedBy(b, a); }
 
-    function msgPeerOk(me, o, cid) {
+    function msgSbOk(k, me, o) {
+      let p = sbPath(k);
+      let s = gd(p);
+      return exists(p) && (me == s.ownerUid || (me in s.viewerUids)) && (o == s.ownerUid || (o in s.viewerUids));
+    }
+
+    function msgPeerOk(me, o, cid, fid) {
       let ps = p1('profileSections', o);
       let dp = r2Dir(cid, o);
+      let ip = p1('familyInvitations', fid);
+      let i = gd(ip);
       return isSid(o) && o != me && msgNotBlk(o, me) && (
         psIsConn(o)
         || (exists(ps) && (me in gd(ps).allowedFamilyUids))
+        || msgSbOk(o + '__all', me, o)
+        || msgSbOk(me + '__all', me, o)
+        || (fid != '' && isValidId(fid) && (msgSbOk(fid, me, o)
+          || (exists(ip) && i.status == 'accepted' && (!('branchId' in i) || i.branchId == '')
+            && ((i.inviterUid == o && i.acceptedByUid == me) || (i.inviterUid == me && i.acceptedByUid == o)))))
         || (cid != '' && r2IsConfirmed(cid, me) && (r2IsStewardOnly(cid, o) || (exists(dp) && gd(dp).listed == true && gd(dp).tier == 'verified')))
       );
     }
@@ -3835,7 +3758,7 @@ service cloud.firestore {
           && diffOnly(['memberUids', 'participantNames', 'updatedAt'])
           && m.size() == em.size() + 1 && m.hasAll(em)
           && !(m[m.size() - 1] in em) && em.toSet().size() == em.size()
-          && msgPeerOk(me, m[m.size() - 1], ''));
+          && msgPeerOk(me, m[m.size() - 1], '', ''));
     }
 
     function msgWriteConv(cId) {
@@ -3847,13 +3770,22 @@ service cloud.firestore {
         && d.participantNames is map && d.participantNames.keys().size() <= 50
         && ((resource == null && d.kind == 'group') || msgCanAccess(cId, resource == null ? null : old()))
         && (resource == null
-          ? ((ks(d, 12) || (ks(d, 13) && ('contextCommunityId' in d) && r2S(d.contextCommunityId, 128)))
+          ? ((ks(d, 12)
+              || (ks(d, 13) && (
+                (('contextCommunityId' in d) && r2S(d.contextCommunityId, 128))
+                || (('contextFamilyProofId' in d) && isValidId(d.contextFamilyProofId))
+              )))
             && r2S(d.name, 120) && r2S(d.photoUrl, 300) && r2S(d.adminUid, 128)
             && r2S(d.lastMessageText, 200) && r2S(d.lastMessageSenderUid, 128)
             && d.lastMessageAt == now() && cNow() && nnInt(d.messageCount) && d.messageCount <= 1
             && ((d.kind == 'direct' && d.memberUids.size() == 2 && d.memberUids[0] < d.memberUids[1]
                 && cId == ('dm__' + d.memberUids[0] + '__' + d.memberUids[1])
-                && msgPeerOk(me, d.memberUids[0] == me ? d.memberUids[1] : d.memberUids[0], ('contextCommunityId' in d) ? d.contextCommunityId : ''))
+                && msgPeerOk(
+                  me,
+                  d.memberUids[0] == me ? d.memberUids[1] : d.memberUids[0],
+                  ('contextCommunityId' in d) ? d.contextCommunityId : '',
+                  ('contextFamilyProofId' in d) ? d.contextFamilyProofId : ''
+                ))
               || (d.kind == 'group' && p.size() == 1 && d.adminUid == me && d.name != '' && d.memberUids == [me])
               || (d.memberUids.size() == 0 && d.name != '' && ((d.kind == 'community' && p[0] == 'comm') || (d.kind == 'family' && p[0] == 'fam')))))
           : msgUpdConv(d, old(), me));

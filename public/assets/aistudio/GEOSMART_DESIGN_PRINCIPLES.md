@@ -2,7 +2,7 @@
 
 > For AI assistants: read this file before you generate, change or refactor any interface in this project. Follow it on every task.
 
-Permanent Interface Design and Experience Guidelines. Version 2, updated 14 December 2026.
+Permanent Interface Design and Experience Guidelines. Version 2, updated 19 December 2026.
 
 **Project:** GeoSmart 2.0
 
@@ -128,7 +128,7 @@ Do not introduce new visual styles arbitrarily.
 - **Only people who chose to be visible** appear in discovery and suggestions. Suggestions use shared places, communities and mutual connections. Phone contacts are never uploaded.
 - **Statistics are anonymous.** Totals about a community are shown only when the group is large enough that no one can be picked out.
 - **Approval before publication.** Nothing public about land, resources or leaders appears until the place's approver approves it.
-- **Trust labels** show how well a fact is known: Official record, Open data, Estimated, or Community verified. Only people can award Community verified.
+- **Trust labels** show how well a fact is known: Official record, Open data, Estimated, or Community verified. Only people can award Community verified. Communities are run by vetted stewards, and a community page shows Verified by GeoSmart once one is in place.
 - **Private labels stay private.** The label a person gives a connection is visible only to them.
 - **Honest limits.** Sections a viewer may not see are not shown at all, not even as locked rows.
 - **Never expose** Firebase errors, database details or internal messages to ordinary users.
@@ -145,7 +145,7 @@ GeoSmart uses one simple, predictable structure.
 - Centre: a search bar on Home, Family and Community, with a placeholder that says what it searches. On Discover the search bar sits in the page body.
 - Right: a Messages icon and a Notifications icon, each with a count badge.
 
-**Profile menu (a panel from the left):** View profile, Connections (with a count of waiting requests), Settings (which includes Help), Communities I manage (community administrators only), Admin tools (platform administrators only).
+**Profile menu (a panel from the left):** View profile, Connections (with a count of waiting requests), Settings (which includes Help), Communities I manage (community stewards only), Admin tools (platform administrators only).
 
 ### Home
 
@@ -157,7 +157,7 @@ The personal hook of GeoSmart. Four views: Members, Tree (with Chart, Lineage an
 
 ### Community
 
-The communities the user has joined, as a chat-style list with a combined activity feed. A community page has Updates, People, Resources and About, with administrators seeing a Manage community button. A community belongs to a place, so the Place page only links to it and never repeats its content.
+The communities the user has joined, as a chat-style list with a combined activity feed. A community page has Updates, People, Resources and About, with stewards seeing a Manage community button. A community belongs to a place, so the Place page only links to it and never repeats its content.
 
 ### Discover
 
@@ -260,7 +260,7 @@ Errors are understandable and actionable. Never expose Firebase errors, database
 
 **Ordinary users:** personal identity, family, connections, community participation, discovery and opportunities.
 
-**Community administrators:** a Manage community button inside their community and a Communities I manage entry in the profile menu. Tools cover members and requests, community information, updates, resources, and leadership and decisions. Community insights appear only when the community is large enough to keep people anonymous.
+**Community stewards:** a Manage community button inside their community and a Communities I manage entry in the profile menu. Tools cover members and requests, community information, updates, resources, and leadership and decisions. Community insights appear only when the community is large enough to keep people anonymous. Only a platform administrator can create or activate a community or grant the steward role, so nobody can make themselves a community's owner. A community needs at least two stewards before it can approve opportunities, publish leaders, remove members or hand over stewardship.
 
 **Platform administrators:** an Admin tools entry in the profile menu, for user management, community oversight, platform configuration, verification and system monitoring.
 

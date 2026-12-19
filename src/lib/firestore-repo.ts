@@ -6009,6 +6009,8 @@ export async function addMemberToSharedBranchFs(
     birthDate?: string | null;
     deathDate?: string | null;
     relationshipType: RelationshipType;
+    anchorPersonNumericId?: number;
+    anchorRelationshipType?: RelationshipType;
     relationshipConfidence?: RelationshipConfidence;
     originPlaceName?: string;
     originPlaceCountry?: string;
@@ -6042,6 +6044,8 @@ export async function addMemberToSharedBranchFs(
   const memberId = generateSafeId('bm');
   const logId = generateSafeId('blog');
   const relType = safeRelationship(params.relationshipType);
+  const anchorPersonNumericId = Math.max(0, Math.floor(Number(params.anchorPersonNumericId) || 0));
+  const anchorRelationshipType = safeRelationship(params.anchorRelationshipType || relType);
   const confidence = safeConfidence(params.relationshipConfidence);
 
   const memberPayload: Record<string, unknown> = {
@@ -6058,8 +6062,8 @@ export async function addMemberToSharedBranchFs(
     isLiving,
     relationshipType: relType,
     relationshipConfidence: confidence,
-    anchorPersonNumericId: 0,
-    anchorRelationshipType: relType,
+    anchorPersonNumericId,
+    anchorRelationshipType,
     coAnchorPersonNumericId: 0,
     originPlaceName: !isLiving ? clamp(params.originPlaceName, 120) : '',
     originPlaceCountry: !isLiving ? clamp(params.originPlaceCountry, 100) : '',
@@ -6091,7 +6095,7 @@ export async function addMemberToSharedBranchFs(
       targetName: `${firstName} ${safeLast}`.trim(),
       previousPermission: perm.permissionLevel,
       newPermission: perm.permissionLevel,
-      summary: `${actorName} added ${firstName} ${safeLast}`.trim() + ` (${relType}) to "${perm.branchLabel}".`,
+      summary: `${actorName} added ${firstName} ${safeLast}`.trim() + ` (${anchorRelationshipType}) to "${perm.branchLabel}".`,
     }),
   );
 
@@ -6112,6 +6116,8 @@ export async function updateMemberInSharedBranchFs(
     lastName?: string;
     gender?: string;
     relationshipType?: RelationshipType;
+    anchorPersonNumericId?: number;
+    anchorRelationshipType?: RelationshipType;
     relationshipConfidence?: RelationshipConfidence;
     originPlaceName?: string;
     originPlaceCountry?: string;
@@ -6150,6 +6156,13 @@ export async function updateMemberInSharedBranchFs(
     updatedByName: actorName,
     updatedAt: serverTimestamp(),
   };
+
+  if (params.anchorPersonNumericId !== undefined) {
+    updateFields.anchorPersonNumericId = Math.max(0, Math.floor(Number(params.anchorPersonNumericId) || 0));
+  }
+  if (params.anchorRelationshipType !== undefined) {
+    updateFields.anchorRelationshipType = safeRelationship(params.anchorRelationshipType);
+  }
 
   if (!isClaimedAccount) {
     if (params.firstName !== undefined) {
@@ -6197,6 +6210,132 @@ export async function updateMemberInSharedBranchFs(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `sharedBranches/${params.branchKey}/members/${params.memberId}`);
+  }
+}
+
+export async function removeMemberFromSharedBranchFs(
+  uid: string,
+  params: {
+    branchKey: string;
+    permissionId: string;
+    memberId: string;
+  },
+): Promise<void> {
+  const user = requireVerifiedCurrentUser();
+  const [permSnap, memberSnap, userSnap] = await Promise.all([
+    getDoc(doc(db, 'branchPermissions', params.permissionId)),
+    getDoc(doc(db, 'sharedBranches', params.branchKey, 'members', params.memberId)),
+    getDoc(doc(db, 'users', uid)),
+  ]);
+  if (!permSnap.exists()) throw new Error('Branch permission record not found.');
+  const perm = permSnap.data() as BranchPermissionDoc;
+  if (perm.granteeUid !== uid || perm.status !== 'active' || perm.permissionLevel !== 'edit') {
+    throw new Error('Edit permission is required to remove relatives you added to this branch.');
+  }
+  if (!memberSnap.exists()) throw new Error('Branch member not found.');
+  const existing = memberSnap.data() as SharedBranchMemberDoc;
+  if (existing.createdByUid !== uid || existing.sourceMemberId || existing.linkedUid) {
+    throw new Error('You can only remove unlinked relatives that you added to this shared branch.');
+  }
+
+  const userDoc = userSnap.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const actorName =
+    clamp(
+      userDoc?.displayName || `${userDoc?.firstName || ''} ${userDoc?.lastName || ''}` || user.displayName || 'Relative',
+      120,
+    ) || 'Relative';
+  const targetName = `${existing.firstName || ''} ${existing.lastName || ''}`.trim() || 'Relative';
+
+  const logId = generateSafeId('blog');
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'sharedBranches', params.branchKey, 'members', params.memberId));
+  batch.set(
+    doc(db, 'branchAuditLogs', logId),
+    buildBranchAuditPayload({
+      logId,
+      ownerUid: perm.ownerUid,
+      actorUid: uid,
+      actorName,
+      action: 'BRANCH_MEMBER_REMOVED',
+      branchId: perm.branchId,
+      branchLabel: perm.branchLabel,
+      permissionId: perm.id,
+      targetUid: uid,
+      targetName,
+      previousPermission: perm.permissionLevel,
+      newPermission: perm.permissionLevel,
+      summary: `${actorName} removed ${targetName} (an entry they added) from "${perm.branchLabel}".`,
+    }),
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `sharedBranches/${params.branchKey}/members/${params.memberId}`);
+  }
+}
+
+export async function leaveSharedBranchFs(
+  uid: string,
+  params: {
+    branchKey: string;
+    permissionId: string;
+  },
+): Promise<void> {
+  const user = requireVerifiedCurrentUser();
+  const [permSnap, userSnap] = await Promise.all([
+    getDoc(doc(db, 'branchPermissions', params.permissionId)),
+    getDoc(doc(db, 'users', uid)),
+  ]);
+  if (!permSnap.exists()) throw new Error('Branch permission record not found.');
+  const perm = permSnap.data() as BranchPermissionDoc;
+  if (perm.granteeUid !== uid || perm.status !== 'active') {
+    throw new Error('This shared branch access is already inactive.');
+  }
+
+  const userDoc = userSnap.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const actorName =
+    clamp(
+      userDoc?.displayName || `${userDoc?.firstName || ''} ${userDoc?.lastName || ''}` || user.displayName || 'Relative',
+      120,
+    ) || 'Relative';
+
+  const logId = generateSafeId('blog');
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'branchPermissions', params.permissionId), {
+    status: 'revoked',
+    revokedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'sharedBranches', params.branchKey), {
+    viewerUids: arrayRemove(uid),
+    contributorUids: arrayRemove(uid),
+    editorUids: arrayRemove(uid),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(
+    doc(db, 'branchAuditLogs', logId),
+    buildBranchAuditPayload({
+      logId,
+      ownerUid: perm.ownerUid,
+      actorUid: uid,
+      actorName,
+      action: 'BRANCH_LEFT',
+      branchId: perm.branchId,
+      branchLabel: perm.branchLabel,
+      permissionId: perm.id,
+      targetUid: uid,
+      targetName: actorName,
+      previousPermission: perm.permissionLevel,
+      newPermission: '',
+      summary: `${actorName} left "${perm.branchLabel}".`,
+    }),
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `sharedBranches/${params.branchKey}`);
   }
 }
 

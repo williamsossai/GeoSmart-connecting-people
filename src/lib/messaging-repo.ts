@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   limit,
   limitToLast,
   onSnapshot,
@@ -406,6 +407,84 @@ export async function createGroupConversationFs(params: {
   };
 }
 
+async function resolveFamilyMessagingProofIdFs(
+  myUid: string,
+  otherUid: string,
+): Promise<string> {
+  if (!myUid || !otherUid || myUid === otherUid) return '';
+  const validProofId = (id: string) => /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+
+  // 1. Check any active shared branch where both myUid and otherUid are owner or active viewer.
+  const [viewerBranchesSnap, ownedBranchesSnap] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, 'sharedBranches'),
+        where('viewerUids', 'array-contains', myUid),
+        limit(50),
+      ),
+    ).catch(() => null),
+    getDocs(
+      query(collection(db, 'sharedBranches'), where('ownerUid', '==', myUid), limit(50)),
+    ).catch(() => null),
+  ]);
+
+  const branchDocs = [
+    ...(viewerBranchesSnap?.docs || []),
+    ...(ownedBranchesSnap?.docs || []),
+  ];
+  for (const d of branchDocs) {
+    if (!validProofId(d.id)) continue;
+    const data = d.data() as Record<string, unknown>;
+    const ownerUid = typeof data.ownerUid === 'string' ? data.ownerUid : '';
+    const viewerUids = Array.isArray(data.viewerUids)
+      ? data.viewerUids.filter((u): u is string => typeof u === 'string')
+      : [];
+    const meIn = myUid === ownerUid || viewerUids.includes(myUid);
+    const otherIn = otherUid === ownerUid || viewerUids.includes(otherUid);
+    if (meIn && otherIn) return d.id;
+  }
+
+  // 2. Fallback for legacy accepted invitations created without a branchId.
+  const [sentInvSnap, acceptedInvSnap] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, 'familyInvitations'),
+        where('inviterUid', '==', myUid),
+        limit(50),
+      ),
+    ).catch(() => null),
+    getDocs(
+      query(
+        collection(db, 'familyInvitations'),
+        where('acceptedByUid', '==', myUid),
+        limit(50),
+      ),
+    ).catch(() => null),
+  ]);
+
+  const invDocs = [
+    ...(sentInvSnap?.docs || []),
+    ...(acceptedInvSnap?.docs || []),
+  ];
+  for (const d of invDocs) {
+    if (!validProofId(d.id)) continue;
+    const data = d.data() as Record<string, unknown>;
+    if (data.status !== 'accepted') continue;
+    const branchId = typeof data.branchId === 'string' ? data.branchId.trim() : '';
+    if (branchId) continue;
+    const inviterUid = typeof data.inviterUid === 'string' ? data.inviterUid : '';
+    const acceptedByUid = typeof data.acceptedByUid === 'string' ? data.acceptedByUid : '';
+    if (
+      (inviterUid === otherUid && acceptedByUid === myUid) ||
+      (inviterUid === myUid && acceptedByUid === otherUid)
+    ) {
+      return d.id;
+    }
+  }
+
+  return '';
+}
+
 export async function sendChatMessageFs(params: {
   convId: string;
   kind: ConversationKind;
@@ -431,6 +510,9 @@ export async function sendChatMessageFs(params: {
     throw new Error('Write a message or attach a photo first.');
   }
 
+  // Guard against stale null existingConv when opening a chat before the live snapshot arrives.
+  const latestConv = params.existingConv ?? (await getConversationOnceFs(params.convId));
+
   const senderName = clamp(params.myDisplayName || 'Member', 120);
   const senderAvatarUrl = clamp(params.myAvatarUrl || '', 300);
   const preview = clamp(
@@ -441,7 +523,7 @@ export async function sendChatMessageFs(params: {
   // Merge participant names while respecting 50-key limit
   const mergedNames: Record<string, string> = {};
   const sourceNames = {
-    ...(params.existingConv?.participantNames || {}),
+    ...(latestConv?.participantNames || {}),
     ...params.participantNames,
     [myUid]: senderName,
   };
@@ -457,11 +539,19 @@ export async function sendChatMessageFs(params: {
   const msgRef = doc(db, 'conversations', params.convId, 'messages', msgId);
   const stateRef = doc(db, 'users', myUid, 'conversationStates', params.convId);
 
-  const nextCount = params.existingConv ? params.existingConv.messageCount + 1 : 1;
+  const nextCount = latestConv ? latestConv.messageCount + 1 : 1;
   const cleanContextCommunityId = clamp(params.contextCommunityId || '', 128);
 
+  let familyProofId = '';
+  if (!latestConv && params.kind === 'direct' && !cleanContextCommunityId) {
+    const otherUid = params.memberUids.find((u) => u && u !== myUid) || '';
+    if (otherUid) {
+      familyProofId = await resolveFamilyMessagingProofIdFs(myUid, otherUid);
+    }
+  }
+
   const batch = writeBatch(db);
-  if (!params.existingConv) {
+  if (!latestConv) {
     const memberUids =
       params.kind === 'direct'
         ? [...params.memberUids].sort()
@@ -484,6 +574,8 @@ export async function sendChatMessageFs(params: {
     };
     if (params.kind === 'direct' && cleanContextCommunityId) {
       convPayload.contextCommunityId = cleanContextCommunityId;
+    } else if (params.kind === 'direct' && familyProofId) {
+      convPayload.contextFamilyProofId = familyProofId;
     }
     batch.set(convRef, convPayload);
   } else {
@@ -518,7 +610,7 @@ export async function sendChatMessageFs(params: {
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `conversations/${params.convId}/messages/${msgId}`);
   }
-  if (!params.existingConv) {
+  if (!latestConv) {
     void recordEngagementMetricFs({ conversations: 1 }, { conversations: 1 });
   }
 }

@@ -467,6 +467,8 @@ export function buildPerspectiveSharedBranchTree(
       permissionId: branch.permissionId,
       memberId: rootPerson.member?.id || null,
       sourceMemberNumericId: rootPerson.member?.sourceMemberNumericId,
+      sourceMemberId: rootPerson.member?.sourceMemberId || '',
+      createdByUid: rootPerson.member?.createdByUid || '',
       isBranchOwnerNode: rootPerson.isOwnerNode,
       ownerPerspectiveLabel: rootPerson.ownerRelLabel,
       structuralContextLabel:
@@ -559,6 +561,8 @@ export function buildPerspectiveSharedBranchTree(
       permissionId: branch.permissionId,
       memberId: person.member?.id || null,
       sourceMemberNumericId: person.member?.sourceMemberNumericId,
+      sourceMemberId: person.member?.sourceMemberId || '',
+      createdByUid: person.member?.createdByUid || '',
       isBranchOwnerNode: person.isOwnerNode,
       ownerPerspectiveLabel: person.ownerRelLabel,
       structuralContextLabel,

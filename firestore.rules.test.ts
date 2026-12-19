@@ -2237,6 +2237,59 @@ export function evaluateRelationshipCorrectionContracts(): { passed: boolean; co
   return { passed, count: RELATIONSHIP_CORRECTION_CASES.length };
 }
 
+export const FAMILY_DM_PEER_CASES = [
+  {
+    name: 'active shared-branch viewer can DM branch owner even without profileSections.allowedFamilyUids',
+    isConnection: false,
+    inProfileAllowedFamily: false,
+    sharedBranchBothMembers: true,
+    legacyInviteAcceptedWithoutBranch: false,
+    isBlocked: false,
+    expectedOutcome: 'ALLOWED' as const,
+  },
+  {
+    name: 'legacy accepted invitation without branchId allows DM between inviter and invitee',
+    isConnection: false,
+    inProfileAllowedFamily: false,
+    sharedBranchBothMembers: false,
+    legacyInviteAcceptedWithoutBranch: true,
+    isBlocked: false,
+    expectedOutcome: 'ALLOWED' as const,
+  },
+  {
+    name: 'revoked shared-branch member cannot start a DM when removed from viewerUids',
+    isConnection: false,
+    inProfileAllowedFamily: false,
+    sharedBranchBothMembers: false,
+    legacyInviteAcceptedWithoutBranch: false,
+    isBlocked: false,
+    expectedOutcome: 'PERMISSION_DENIED' as const,
+  },
+  {
+    name: 'blocked shared-branch member cannot start a DM',
+    isConnection: false,
+    inProfileAllowedFamily: false,
+    sharedBranchBothMembers: true,
+    legacyInviteAcceptedWithoutBranch: false,
+    isBlocked: true,
+    expectedOutcome: 'PERMISSION_DENIED' as const,
+  },
+] as const;
+
+export function evaluateFamilyDmPeerContracts(): { passed: boolean; count: number } {
+  const passed = FAMILY_DM_PEER_CASES.every((tc) => {
+    const allowed =
+      !tc.isBlocked &&
+      (tc.isConnection ||
+        tc.inProfileAllowedFamily ||
+        tc.sharedBranchBothMembers ||
+        tc.legacyInviteAcceptedWithoutBranch);
+    const actual = allowed ? 'ALLOWED' : 'PERMISSION_DENIED';
+    return actual === tc.expectedOutcome;
+  });
+  return { passed, count: FAMILY_DM_PEER_CASES.length };
+}
+
 export function evaluateStaticInvariants(): { passed: boolean; count: number } {
   const allDenied = DIRTY_DOZEN_PAYLOADS.every((c) => c.expectedOutcome === 'PERMISSION_DENIED');
   const traitCasesDenied = TRAIT_CATALOG_ADVERSARIAL_PAYLOADS.every(
@@ -2267,12 +2320,14 @@ export function evaluateStaticInvariants(): { passed: boolean; count: number } {
   const familyInviteClaimContracts = evaluateFamilyInviteClaimContracts();
   const metricSummaryUpdateContracts = evaluateMetricSummaryUpdateContracts();
   const relationshipCorrectionContracts = evaluateRelationshipCorrectionContracts();
+  const familyDmPeerContracts = evaluateFamilyDmPeerContracts();
   return {
     passed:
       profileListContracts.passed &&
       familyInviteClaimContracts.passed &&
       metricSummaryUpdateContracts.passed &&
       relationshipCorrectionContracts.passed &&
+      familyDmPeerContracts.passed &&
       allDenied &&
       traitCasesDenied &&
       kinCasesDenied &&
@@ -2296,6 +2351,7 @@ export function evaluateStaticInvariants(): { passed: boolean; count: number } {
       profileListContracts.count +
       familyInviteClaimContracts.count +
       metricSummaryUpdateContracts.count +
-      relationshipCorrectionContracts.count,
+      relationshipCorrectionContracts.count +
+      familyDmPeerContracts.count,
   };
 }

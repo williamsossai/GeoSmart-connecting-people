@@ -1,6 +1,6 @@
 # GeoSmart UI/UX Screen Recipes
 
-Addendum to the GeoSmart UI/UX Design Principles. Draft, updated 14 December 2026.
+Addendum to the GeoSmart UI/UX Design Principles. Draft, updated 19 December 2026.
 
 ## 1. Purpose of this addendum
 
@@ -10,7 +10,7 @@ This addendum amends the Design Principles in three ways:
 
 1. **Profile moves out of the bottom bar.** It sits behind the user's avatar in the header.
 2. **Messages stay in the header,** not the bottom bar.
-3. **Governance, Prosperity and Community analytics are split in two.** A read-only, plain-language view of these topics is part of everyday Discover (Level 1). The tools for managing them stay hidden for administrators only (Level 3).
+3. **Governance, Prosperity and Community analytics are split in two.** A read-only, plain-language view of these topics is part of everyday Discover (Level 1). The tools for managing them stay hidden for stewards and platform administrators only (Level 3).
 
 Everything else in the Design Principles still applies, including section 8 (Functional and Technical Protection).
 
@@ -40,10 +40,10 @@ On deeper screens (a person, a place, a community, a conversation) the avatar is
 - View profile
 - Connections, with a count of waiting requests
 - Settings
-- Communities I manage (only for community administrators)
+- Communities I manage (only for community stewards)
 - Admin tools (only for platform administrators)
 
-Ordinary users see three entries. Community administrators see four, and platform administrators see up to five. Editing the profile happens on the profile itself, one section at a time, and Help is inside Settings. The menu opens as a panel from the left, over a dimmed screen, with the user's photo and name at the top.
+Ordinary users see three entries. Community stewards see four, and platform administrators see up to five. Editing the profile happens on the profile itself, one section at a time, and Help is inside Settings. The menu opens as a panel from the left, over a dimmed screen, with the user's photo and name at the top.
 
 Hiding a menu item is not access control. Every administrative action must still be enforced by the existing backend security rules.
 
@@ -79,8 +79,8 @@ If a scoped search finds nothing, show a link: "Search everywhere", which opens 
 - Governance becomes **Leadership and decisions**.
 - Development needs become **What the community needs**.
 - Prosperity becomes **Opportunities**.
-- Community analytics becomes **Community insights** (administrators only).
-- Verification management becomes **Verification** (administrators only).
+- Community analytics becomes **Community insights** (stewards only).
+- Verification management becomes **Verification** (stewards and platform administrators only).
 
 ## 4. Home
 
@@ -114,7 +114,7 @@ If a scoped search finds nothing, show a link: "Search everywhere", which opens 
 2. A segmented control with four views: **Members, Tree, Updates, Traits.** Members is the default on mobile.
 3. **Members:** a simple list like a chat list. Each row has a photo, name, relationship and place of origin. The place name is a link to that place.
 4. **Tree:** the family tree. A three-way toggle switches between Chart (the tree diagram, with pinch to zoom), Lineage (the user's direct line, from grandparents to the user) and List (an outline that opens and closes branch by branch). Tap a person to open their profile. There is no separate add box; the Add family member button is the only way to add people.
-5. **Updates:** the family wall and upcoming family events.
+5. **Updates:** the family wall and upcoming family events. Filters: All, Posts, Photos, Voice, Events and Stories. They wrap onto a second line or become one filter, and never scroll sideways. Tapping the upcoming-event card opens the events list. Stories are a type of post. Family groups appear in Messages as group chats.
 6. **Traits:** what the family has in common, from traits relatives chose to share. Each trait shows who shares it and whether the user shares it too. The main action here is "Add my traits".
 7. A small badge when the user has suggested edits from relatives waiting for review.
 
@@ -143,23 +143,38 @@ If a scoped search finds nothing, show a link: "Search everywhere", which opens 
 
 - Header with name, place and a Join or Joined button.
 - Tabs: **Updates, People, Resources, About.** Leadership and decisions is a section inside About, so all four tabs fit on a phone screen. Updates is the default for members and About is the default for visitors. The Updates tab opens with a compose bar, a "Community chat" row that opens the group chat in Messages, a pinned announcement if there is one, and the community's posts.
-- Administrators see a "Manage community" button. Ordinary users never see it.
+- Stewards see a "Manage community" button. Ordinary users never see it.
 
 **People tab:** a search bar, a "Show" filter, and a list of members. Each row has a photo, name, a role label for leaders (such as Chairperson or Secretary) and a status: a Connect button, "Connected", or a "Family" label for relatives. Only members who chose to be visible are listed. Join requests and member management are in "Manage community", not in this tab.
 
-**Resources tab:** a filter (All, Documents, Contacts, Opportunities) and a list of cards. Each card shows its type, who posted it or its trust label, a title, a short description and one action: Open for a document, "I'm interested" for an opportunity from the community's place, or Message for a verified community contact. Enquiries about opportunities go to those verified contacts. Administrators add resources from "Manage community".
+**Resources tab:** a filter (All, Documents, Contacts, Opportunities) and a list of cards. Each card shows its type, who posted it or its trust label, a title, a short description and one action: Open for a document, "I'm interested" for an opportunity from the community's place, or Message for a verified community contact. Enquiries about opportunities go to those verified contacts. Stewards add resources from "Manage community".
 
-**Manage community (administrators only):** a "Waiting for you" card lists items needing a decision, each with a count: join requests and resources waiting for approval. Below it are five rows: **Members and requests** (approve, decline, verify and remove), **Community information** (name, photo, about and place), **Updates** (announcements and posts), **Resources** (documents, contacts and opportunities) and **Leadership and decisions** (leaders and polls). Community insights are not a row. They appear only when the community is large enough to keep people anonymous, and a note says so until then.
+**Manage community (stewards only):** a "Waiting for you" card lists items needing a decision, each with a count: join requests and resources waiting for approval. Below it are five rows: **Members and requests** (approve, decline, verify and remove), **Community information** (name, photo, about and place), **Updates** (announcements and posts), **Resources** (documents, contacts and opportunities) and **Leadership and decisions** (leaders and polls). Community insights are not a row. They appear only when the community is large enough to keep people anonymous, and a note says so until then.
 
 **Join requests:** a Requests and Members switch, and one card per request with the person's photo, name and where they say they are from. Each card has an "Also verify as from \<place>" tick box, an Approve button and a Decline button. Verified members receive the Community verified label. Declined people are not told. Every management action is enforced by the backend rules, not just by hiding the button.
 
-**Management detail screens (administrators only):**
+**Management detail screens (stewards only):**
 
 - **Members:** the Members side of the Requests and Members switch. A search bar and a list where each person shows their role label and a "Community verified" label where it applies, with a more menu (verify, set a role, remove). An "Invite people" button is the main action. A note says removing someone takes them out of the community and does not delete their account.
 - **Community information:** a form with the community photo, name, about text and the linked place (read-only), a Joining choice ("People can ask to join" or "By invitation only"), and a Save button.
 - **Updates:** a switch between Announcements and Posts. "New announcement" is the main action. Each announcement has Pin or Unpin, Edit and Remove. The Posts side lists members' posts for removal.
 - **Resources:** the same filter as the Resources tab, an "Add resource" button, and cards with a status label (Published, or Waiting for approval). A card waiting for approval has Approve and Send back buttons. Published cards have Edit and Remove.
 - **Leadership and decisions:** a Leaders card (role, Edit, "+ Add leader") and a Polls card (open poll, See results, Close poll), with "New poll" as the main action. A new leader shows "Waiting for approval" and appears on the community page only after approval.
+
+### Stewards
+
+Communities are run by stewards. Stewards are the people who run a community. Platform administrators manage GeoSmart itself.
+
+- **Who creates a community:** only a platform administrator can create or activate a community and grant the steward role. Nobody can grant it to themselves. Anyone can still create a group, which is an informal chat.
+- **Pilot:** the platform administrator creates the pilot communities and invites each steward by email. The request flow below is built but hidden behind a switch, which is off.
+- **At least two stewards** are needed before a community can approve opportunities, publish leaders, remove members or hand over stewardship. Every grant, removal and handover is logged.
+- **Verified by GeoSmart:** the community page shows this badge next to its name once a vetted steward is in place. A community that is not active yet shows as Pending.
+
+**Start or steward a community (when the switch is on):** a two-step form. Step 1: choose Start a new one or Join as a steward, the kind (Community, Clan, Association or Other), the name, the place, and why you are the right steward. Step 2: at least one proof document, two referees, a declaration and “Send request”. The form appears in only three places: when a Discover search finds no community, on a Place page with no community yet, and on a community page (“Are you a steward of this community?”, which goes to the current stewards and the platform administrator). It never appears in the bottom bar, on Home, in the profile menu or in Settings. Applicants need a verified email and a profile with a place of origin. If they are not eligible, the screen says what is missing.
+
+**Your request (applicant):** the community name, a status (Pending, More information needed, Approved or Declined), a short timeline, the reviewer’s message, “Add information” and “Withdraw request”.
+
+**Steward requests (platform administrators, under Admin tools):** a Pending, Needs info and Decided filter and a list of requests. A request shows a warning if a community already exists for that place. The review screen shows the applicant, the request details, the evidence and the referees, with the actions Approve, Ask for more information and Decline. **Invite a steward** asks for an email address, the community and an optional message, and the person becomes a steward only after accepting. Requests and evidence are visible only to the applicant and the reviewers.
 
 **Must not appear:** the full list of every community on the platform (that belongs in Discover), or administrative tools for ordinary users.
 
@@ -272,7 +287,7 @@ How connecting works:
 
 **Connection profile:** opening a connection shows their photo and name, a "Connected" status, the private label you gave them (only you can see it), and a Message button as the main action. An "In common with you" card shows shared places, communities, mutual connections and shared traits. Below it are only the sections the person chose to show to connections. Sections they did not share are not shown at all, not even as locked rows. The more menu has Change label and Remove connection. For someone you are not yet connected to, the main button reads Connect, and after you ask it reads Requested.
 
-**Visibility:** each profile section can be shown to Everyone, Family and connections, Family, or Only me, each wider than the one after it. "Connections" alone is not an option, because relatives are not connections and would be locked out. A "Who sees what" screen in Settings lists every section with its audience, and tapping one opens a "Who can see this?" screen with the four choices, a link to preview the profile as others see it, and a Save button. New sections start as Family only, and the Connections section starts as Only me. The overview also has a switch, "Suggest me to people who may know me".
+**Visibility:** each profile section can be shown to Everyone, Family and connections, Family, or Only me, each wider than the one after it. "Connections" alone is not an option, because relatives are not connections and would be locked out. A "Who sees what" screen in Settings lists every section with its audience, and tapping one opens a "Who can see this?" screen with the four choices, a link to preview the profile as others see it, and a Save button. New sections start as Family only, and the Connections section starts as Only me. A “Privacy tools” row under the sections opens four tools: Sharing history, Consent records, Branch permissions and Blocked relatives. The overview also has a switch, "Suggest me to people who may know me".
 
 ## 10. Messages and notifications
 
@@ -284,7 +299,7 @@ How connecting works:
 
 **Building a group:** from the New message picker, "New group" opens a screen where the user ticks several people from their connections and family. The people ticked appear as chips at the top, and tapping a chip removes that person. A "Next" button shows how many people are selected. The next step names the group: an optional group photo, a required group name, and the list of members with a remove button on each. The person who creates the group is its admin and can add or remove people later. A "Create group" button finishes. Adding and removing members after creation is not yet designed.
 
-**Notifications (header icon):** a single list, newest first. Each item opens the screen it refers to. Examples: connection requests, family suggestions to review, community announcements and, for administrators, join requests and items waiting for approval.
+**Notifications (header icon):** a single list, newest first. Each item opens the screen it refers to. Examples: connection requests, family suggestions to review, community announcements and, for stewards and platform administrators, join requests, steward requests and items waiting for approval.
 
 ## 11. States and feedback
 
@@ -364,13 +379,15 @@ Rules for using them:
 
 - **Opportunities are for everyone.** Community members, diaspora members, and outside investors and partners all use the same cards. Each card carries a tag for the type of ask (Needs support, Open to investment, Skills wanted, Partnership). "I'm interested" asks whether the person is a community member, a diaspora member, or an investor or partner, and sends the enquiry to the place's verified community contacts.
 - **Pilot places are in Enugu.** The first three Place pages are Orba, Eha Ndiagu and Obollo Afor, built by hand. The data pipeline is automated afterwards, using what the hand-built pages teach.
-- **Community administrator tools appear in two places.** A "Manage community" button sits inside each community, and a "Communities I manage" entry sits in the profile menu, for administrators only. Task notifications (join requests, suggested edits, opportunities awaiting approval) open the relevant management screen.
+- **Steward tools appear in two places.** A "Manage community" button sits inside each community, and a "Communities I manage" entry sits in the profile menu, for stewards only. Task notifications (join requests, suggested edits, opportunities awaiting approval) open the relevant management screen.
 - **Interim approver.** samsonossai4life@gmail.com approves what is published on the Orba, Eha Ndiagu and Obollo Afor pages until community approvers are named. This can be changed later.
 - **The Community tab stays,** for the groups the user has joined. The Place page holds one card that links to the community instead of repeating it.
 - **Common traits live in four places:** the Profile (where traits are chosen), the Family tab's Traits view, a relative's profile ("In common with you"), and an optional anonymous summary on the Place page.
 - **People suggestions** include friends, colleagues and neighbours who are not relatives, each with the reason shown, plus an invitation for people who are not on GeoSmart yet.
 - **Three kinds of link:** Family (through the family tree), Connection (by request and acceptance) and Community member (by joining). Connecting offers an optional "How do you know them?" label, and the Profile has a Connections list.
 - **New profile sections start as Family only.** Nothing is visible more widely until the person chooses it.
+- **Older family features:** Events live inside the Updates view, next to the upcoming-event card. Stories are a type of post in Updates. Family groups live in Messages, after the build confirms what Family Groups are.
+- **Community stewards are vetted.** Only a platform administrator creates or activates a community and grants the steward role. For the pilot, the administrator creates the communities and invites the stewards, and the request flow stays hidden behind a switch that is off.
 
 **Still open**
 
