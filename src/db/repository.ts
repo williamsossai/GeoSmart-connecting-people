@@ -2302,7 +2302,7 @@ export async function getFamilyStoryStoragePath(userId: number, storyId: number)
   if (story.visibility !== 'family') throw new Error('You do not have access to this story.');
 
   const family = await getUserFamily(userId);
-  const connectedUserIds = new Set(family.map((member) => member.userId).filter(Boolean));
+  const connectedUserIds = new Set(family.map((member) => member?.userId).filter((userId): userId is number => typeof userId === 'number'));
   if (!connectedUserIds.has(story.ownerUserId)) throw new Error('You do not have access to this story.');
   return story.storagePath;
 }
