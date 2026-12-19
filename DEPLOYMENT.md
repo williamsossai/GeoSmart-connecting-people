@@ -1,9 +1,21 @@
-# GeoSmart deployment guide (Render)
+# GeoSmart deployment guide (Render + Firestore)
 
-This repository uses a single Express/Node server to serve both the built React
+This repository uses a single Express/Node server to serve the built React
 application and the `/api` endpoints. Deploy it as a **Render Node web service**,
 not as a static site. The PWA manifest and service worker are served by that same
 application.
+
+## Target production architecture
+
+- **Render:** hosts the Express/Node application and built React frontend.
+- **Firebase Authentication:** manages user identity and sign-in.
+- **Cloud Firestore:** primary application database and source of truth.
+- **Supabase Storage:** stores profile avatars, family stories and other media.
+- **Cloudflare:** manages the custom domain, DNS and edge security.
+
+This deployment does **not** provision or require PostgreSQL. Do not add
+`DATABASE_URL`, create a Render PostgreSQL instance, or run Drizzle migrations
+for this deployment.
 
 ## What the Blueprint does
 
@@ -11,59 +23,62 @@ application.
 - Runs TypeScript validation and builds the React frontend plus Express server.
 - Starts the production server with `pnpm start`.
 - Uses `/api/health` as the HTTP health check.
-- Prompts for database and Supabase credentials without putting secrets in Git.
-
-The Blueprint intentionally does **not** create a PostgreSQL database or choose a
-paid compute plan. Select the Render plan and region after reviewing current
-pricing, and connect a production PostgreSQL database. Keep the database and web
-service in the same region where possible.
+- Prompts for Firebase and Supabase configuration without putting secrets in Git.
 
 ## Required setup in Render
 
 1. Connect this GitHub repository and select the branch containing this Blueprint.
-2. Review the service and choose an instance plan. Do not use a free instance for
-   a production launch where reliable availability is required.
-3. Set `DATABASE_URL` to the production PostgreSQL connection string. Do not use
-   the AI Studio mock database. Back up any existing data before running migrations.
-4. In Render > the GeoSmart service > Environment > Secret Files, add a file named
-   `firebase-service-account.json`. Paste the Firebase service-account JSON for
+2. Review the service and choose an instance plan. A free instance is suitable for
+   an initial technical trial, but its sleep/ephemeral-storage limitations make it
+   unsuitable for dependable production use.
+3. In Render > the GeoSmart service > Environment > Secret Files, add
+   `firebase-service-account.json` containing a service account for Firebase
    project `outstanding-tractor-wfs6l`. Keep it private; never commit it to Git.
-   The Blueprint points Firebase Admin's Application Default Credentials to this file.
-5. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` to the production Supabase
-   project URL and a server-side secret/service-role key. Never use an anon/public
-   key for server-side storage administration. The app creates/checks private
-   `profile-avatars` and `family-stories` buckets when required.
-6. Confirm the Firebase Authentication authorised domains include the eventual
+   The Blueprint points Application Default Credentials to this file.
+4. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` to the production Supabase
+   project URL and the server-side key expected by the application. Never use an
+   anon/public key for server-side storage administration.
+5. Confirm Firebase Authentication's authorised domains include the eventual
    Render hostname and, later, the custom domain.
-7. Run database migrations against the production database only after confirming
-   the target database and taking a backup:
-   `pnpm run db:migrate`.
-8. Deploy, then check `https://<render-hostname>/api/health`. It must report
-   `status: ok` and `database: connected` (not `mock`).
-9. Test Google sign-in, profile edits, family invitations, family media uploads,
-   avatar/message media, and PWA installation on Android, iOS and desktop before
-   inviting real users.
+6. Deploy and check `https://<render-hostname>/api/health`.
+7. Test Google sign-in, profile edits, family relationships, invitations, branch
+   permissions, family groups, stories, media uploads and admin workflows before
+   inviting external users.
+8. Verify that media uploads and retrieval use Supabase Storage successfully.
+   Render's local filesystem is ephemeral unless a persistent disk is configured.
 
-## Important production cautions
+## Important application compatibility note
 
-- The app currently falls back to an in-memory mock database when
-  `DATABASE_URL` is missing or the database cannot be reached. A health response
-  showing `database: mock` is **not** a production-ready state. Do not launch until
-  the health endpoint reports `database: connected`.
-- Family story storage supports private Supabase Storage. Some avatar and message
-  media code paths also have local-disk fallbacks. Render's local filesystem is
-  ephemeral unless a persistent disk is explicitly configured, so verify those
-  paths use Supabase successfully before production launch.
-- This Blueprint does not migrate or copy existing AI Studio data. Treat the
-  production database as a separate environment and plan a reviewed data migration
-  if existing test/family data must be retained.
-- Do not paste secrets into chat, issues, pull requests, or source files.
-- Add the final Render hostname and custom domain to Firebase Authentication's
-  authorised domains. Configure Cloudflare DNS only after the Render service is
-  deployed and its hostname is known.
+The current repository contains both a substantial Firestore implementation and
+a legacy PostgreSQL/Drizzle repository used by a number of Express API routes.
+The current frontend uses Firestore functions directly for many core workflows.
+When PostgreSQL is not configured, the legacy repository deliberately falls back
+to an in-memory mock database.
+
+That fallback is **not persistent**: data written through those legacy API routes
+can disappear when the process restarts, and reads may return mock/empty data.
+Therefore, deploying without PostgreSQL is appropriate only after confirming
+that the live frontend workflows use Firestore, or after replacing any required
+legacy API route with a Firestore-backed implementation. Do not rely on mock
+database responses for real user data.
+
+The `/api/health` endpoint currently reports `database: mock` when PostgreSQL
+is absent. This is a legacy PostgreSQL status indicator; it does not test
+Firestore connectivity. A successful HTTP health response alone does not prove
+that Firestore or Supabase is configured correctly.
+
+## Data and security
+
+- This deployment does not copy, migrate, or modify existing Firestore data.
+- Keep Firestore Security Rules and Firebase Authentication configuration
+  aligned with the deployed application.
+- Never paste secrets into chat, issues, pull requests, or source files.
+- Do not store user uploads on Render's local filesystem as the permanent copy.
+- Test user export, account deletion, sharing permissions and invitation flows
+  with test accounts before production launch.
 
 ## Rollback
 
-Render can redeploy a previous successful deployment. Database migrations may
-not be automatically reversible; take a database backup before each production
-migration and keep application and schema changes coordinated.
+Render can redeploy a previous successful deployment. Keep application changes
+small and reversible. Back up important Firestore data using an appropriate
+Firestore export/backup process before making material schema or rules changes.
