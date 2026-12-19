@@ -769,8 +769,8 @@ export const PlacePage: React.FC<PlacePageProps> = ({
                           uid: person.uid,
                           displayName: person.displayName,
                           avatarUrl: person.avatarUrl,
-                          placeName: data.name,
-                          suggestionReasons: [`From ${data.name}`],
+                          placeName: data.displayName,
+                          suggestionReasons: [`From ${data.displayName}`],
                         })
                       }
                       className="flex min-h-11 w-full items-center gap-3 rounded-xl py-1 text-left transition hover:bg-gs-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
