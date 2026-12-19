@@ -747,10 +747,10 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
   const ownBranchLabel = useMemo(() => {
     const surname =
       treeData?.self.lastName?.trim() ||
-      userOverview?.profile.lastName?.trim() ||
+      userOverview?.person.lastName?.trim() ||
       '';
     return surname ? `${surname} branch` : 'Your branch';
-  }, [treeData?.self.lastName, userOverview?.profile.lastName]);
+  }, [treeData?.self.lastName, userOverview?.person.lastName]);
 
   const connectedTreeBundle = useMemo(() => {
     if (!treeData || !currentUser?.uid) return null;
@@ -762,9 +762,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     if (!currentUser?.uid) return map;
     const viewerCtx = {
       uid: currentUser.uid,
-      firstName: treeData?.self.firstName || userOverview?.profile.firstName || 'You',
-      lastName: treeData?.self.lastName || userOverview?.profile.lastName || '',
-      gender: treeData?.self.gender || userOverview?.profile.gender || 'unspecified',
+      firstName: treeData?.self.firstName || userOverview?.person.firstName || 'You',
+      lastName: treeData?.self.lastName || userOverview?.person.lastName || '',
+      gender: treeData?.self.gender || userOverview?.person.gender || 'unspecified',
       avatarUrl: treeData?.self.avatarUrl || userOverview?.profile.avatarUrl || null,
       placeOfOrigin: treeData?.self.placeOfOrigin || null,
     };
@@ -776,9 +776,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     sharedBranches,
     currentUser?.uid,
     treeData,
-    userOverview?.profile.firstName,
-    userOverview?.profile.lastName,
-    userOverview?.profile.gender,
+    userOverview?.person.firstName,
+    userOverview?.person.lastName,
+    userOverview?.person.gender,
     userOverview?.profile.avatarUrl,
   ]);
 
