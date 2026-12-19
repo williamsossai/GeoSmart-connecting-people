@@ -1,16 +1,30 @@
 {
+  "id": "/",
   "name": "GeoSmart Relationship Space",
   "short_name": "GeoSmart",
+  "description": "Connect your identity, family, community and places in one trusted relationship space.",
+  "lang": "en-GB",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
   "background_color": "#f8fafc",
-  "theme_color": "#05224C",
+  "theme_color": "#1F6B4F",
+  "categories": ["social", "lifestyle"],
+  "prefer_related_applications": false,
   "icons": [
     {
       "src": "/geosmart-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
+    },
+    {
+      "src": "/geosmart-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
     }
   ]
 }
