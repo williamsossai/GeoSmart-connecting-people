@@ -1,0 +1,27 @@
+# Render Blueprint for GeoSmart.
+# This provisions the Node web service only. Connect an existing production
+# PostgreSQL database and Supabase Storage; no database or paid plan is created here.
+services:
+  - type: web
+    name: geosmart
+    runtime: node
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm run lint && pnpm run build
+    startCommand: pnpm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: DATABASE_URL
+        sync: false
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firebase-service-account.json
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: SUPABASE_AVATAR_BUCKET
+        value: profile-avatars
+      - key: SUPABASE_STORY_BUCKET
+        value: family-stories
