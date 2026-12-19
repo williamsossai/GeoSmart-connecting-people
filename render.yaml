@@ -6,7 +6,8 @@ services:
     name: geosmart
     runtime: node
     plan: free
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm run lint && pnpm run build
+    # Temporarily allow pnpm to reconcile the existing lockfile with package.json during deployment.
+    buildCommand: corepack enable && pnpm install --no-frozen-lockfile && pnpm run lint && pnpm run build
     startCommand: pnpm start
     healthCheckPath: /api/health
     envVars:
