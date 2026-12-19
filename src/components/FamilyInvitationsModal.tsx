@@ -968,7 +968,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                         required
                         maxLength={254}
                         value={createInviteeEmail}
-                        onChange={(e) => setCreateInviteeEmail(e.target.value)}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setCreateInviteeEmail(e.target.value)}
                         placeholder="Enter their verified email"
                         className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       />
