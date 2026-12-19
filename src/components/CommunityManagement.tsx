@@ -1846,11 +1846,11 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                 <div key={rec.id} className="flex items-center justify-between gap-3 py-2.5">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[15px] font-semibold text-gs-text">
-                      {rec.recordSummary}
+                      {`${rec.recordType.replace(/_/g, ' ')} · ${rec.recordId}`}
                     </div>
                     <div className="text-[12px] text-gs-muted">
-                      {formatVerificationTierLabel(rec.tier)} · {rec.confirmations.length} member{' '}
-                      {rec.confirmations.length === 1 ? 'confirmation' : 'confirmations'}
+                      {formatVerificationTierLabel(rec.tier)} · {rec.confirmedByUids.length} member{' '}
+                      {rec.confirmedByUids.length === 1 ? 'confirmation' : 'confirmations'}
                     </div>
                   </div>
                   <button
@@ -1859,7 +1859,7 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                       setVerifyRecordTarget({
                         targetCollection: 'verifications',
                         targetId: rec.id,
-                        title: rec.recordSummary,
+                        title: `${rec.recordType.replace(/_/g, ' ')} · ${rec.recordId}`, 
                         subtitle: 'Community record',
                       });
                       setVerifyEvidenceNote('');
@@ -3731,7 +3731,7 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                     currentUser?.uid && act.approverStewardUids.includes(currentUser.uid),
                   );
                   const initiatorName =
-                    memberNameByUid.get(act.initiatedByUid) || 'Community administrator';
+                    memberNameByUid.get(act.initiatorStewardUid) || 'Community administrator';
                   return (
                     <div key={act.id} className="py-2.5 space-y-2">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -3846,7 +3846,7 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
             ) : (
               <div className="divide-y divide-gs-border">
                 {filteredAuditActions.slice(0, 25).map((act) => {
-                  const initiator = memberNameByUid.get(act.initiatedByUid) || 'Administrator';
+                  const initiator = memberNameByUid.get(act.initiatorStewardUid) || 'Administrator';
                   const statusTone =
                     act.status === 'executed'
                       ? 'bg-gs-success-bg text-gs-success-fg'
@@ -3869,7 +3869,7 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                           {statusLabel}
                         </span>
                         <span className="text-[11px] text-gs-muted">
-                          {formatRelativeTime(act.executedAtIso || act.createdAt)}
+                          {formatRelativeTime(act.createdAt)}
                         </span>
                       </div>
                       <p className="text-[13px] text-gs-text break-words">{act.summary}</p>
