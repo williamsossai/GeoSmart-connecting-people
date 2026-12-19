@@ -1,10 +1,19 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Plus, Minus } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Plus, Minus, Maximize2, Minimize2 } from 'lucide-react';
 import { FamilyTreeNodeCard } from './FamilyTreeNodeCard.tsx';
 import { getDisplayRelationshipLabel, getGenerationTitle } from '../lib/family-relationships.ts';
 import { getNodeTraitHighlightState } from '../lib/family-tree-traits.ts';
 import { FamilyLineageHierarchy, FamilyTreeListView } from './FamilyLineageHierarchy.tsx';
 import type { FamilyTreeGraph, FamilyTreeNode, TraitCategory } from '../types.ts';
+
+export interface ChartViewportSnapshot {
+  zoom: number;
+  scrollLeft: number;
+  scrollTop: number;
+  filterKey: string;
+  isFullScreen: boolean;
+}
 
 interface FamilyTreeCanvasProps {
   tree: FamilyTreeGraph;
@@ -13,6 +22,10 @@ interface FamilyTreeCanvasProps {
   activeFilterLabel?: string | null;
   onSelectNode: (node: FamilyTreeNode) => void;
   layoutStyle: 'canvas' | 'hierarchy' | 'list';
+  isFullScreen?: boolean;
+  onFullScreenChange?: (fullScreen: boolean) => void;
+  fullScreenHeaderControl?: React.ReactNode;
+  savedViewportRef?: React.MutableRefObject<ChartViewportSnapshot | null>;
   density?: 'compact' | 'comfortable';
   onDensityChange?: (density: 'compact' | 'comfortable') => void;
   colorByTrait?: boolean;
@@ -33,7 +46,8 @@ const GenerationDivider: React.FC<{ label: string }> = ({ label }) => (
   </div>
 );
 
-const clampZoom = (val: number) => Math.min(1.8, Math.max(0.45, Math.round(val * 100) / 100));
+const clampZoom = (val: number, minZoom = 0.45) =>
+  Math.min(2.0, Math.max(minZoom, Math.round(val * 100) / 100));
 
 export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
   tree,
@@ -42,6 +56,10 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
   activeFilterLabel = null,
   onSelectNode,
   layoutStyle,
+  isFullScreen: controlledFullScreen,
+  onFullScreenChange,
+  fullScreenHeaderControl,
+  savedViewportRef,
   density = 'compact',
   colorByTrait = false,
   activeTraitCategory = null,
@@ -49,10 +67,45 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
   externalSearchQuery = '',
   fitTrigger = 0,
 }) => {
-  const [zoom, setZoom] = useState(1);
+  const [internalFullScreen, setInternalFullScreen] = useState(false);
+  const isFullScreen =
+    layoutStyle === 'canvas' &&
+    (controlledFullScreen !== undefined ? controlledFullScreen : internalFullScreen);
+
+  const initialSavedViewport =
+    layoutStyle === 'canvas' &&
+    savedViewportRef?.current &&
+    savedViewportRef.current.isFullScreen === isFullScreen &&
+    savedViewportRef.current.filterKey === activeFilterKey
+      ? savedViewportRef.current
+      : null;
+
+  const [zoom, setZoom] = useState(() => initialSavedViewport?.zoom ?? 1);
+  const restoredSigRef = useRef<string | null>(
+    initialSavedViewport ? `${activeFilterKey}|${isFullScreen}|${fitTrigger}` : null,
+  );
   const canvasRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const pinchStateRef = useRef<{ startDistance: number; startZoom: number } | null>(null);
+  const touchStartPosRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const lastTouchDoubleTapAtRef = useRef<number>(0);
+
+  const setFullScreen = useCallback(
+    (next: boolean) => {
+      if (savedViewportRef) {
+        savedViewportRef.current = null;
+      }
+      restoredSigRef.current = null;
+      if (controlledFullScreen === undefined) {
+        setInternalFullScreen(next);
+      }
+      onFullScreenChange?.(next);
+    },
+    [controlledFullScreen, onFullScreenChange, savedViewportRef],
+  );
+
+  const minZoom = isFullScreen ? 0.3 : 0.45;
 
   const getHighlight = (node: FamilyTreeNode) =>
     colorByTrait
@@ -62,38 +115,140 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
         })
       : { highlighted: false, dimmed: false };
 
-  const handleZoomIn = () => setZoom((z) => clampZoom(z + 0.15));
-  const handleZoomOut = () => setZoom((z) => clampZoom(z - 0.15));
+  const handleZoomIn = () => setZoom((z) => clampZoom(z + 0.15, minZoom));
+  const handleZoomOut = () => setZoom((z) => clampZoom(z - 0.15, minZoom));
+
+  const getFitZoom = useCallback((): number => {
+    if (!canvasRef.current || !contentRef.current) return 1;
+    const containerWidth = canvasRef.current.clientWidth;
+    const containerHeight = canvasRef.current.clientHeight;
+    const contentWidth = contentRef.current.scrollWidth;
+    const contentHeight = contentRef.current.scrollHeight;
+
+    if (containerWidth > 0 && contentWidth > 0) {
+      const availableW = Math.max(120, containerWidth - 28);
+      const fitW = availableW / contentWidth;
+      let fitRatio = fitW;
+      if (isFullScreen && containerHeight > 0 && contentHeight > 0) {
+        const availableH = Math.max(160, containerHeight - 36);
+        const fitH = availableH / contentHeight;
+        fitRatio = Math.min(fitW, fitH);
+      }
+      return Math.min(1.0, Math.max(minZoom, Math.round(fitRatio * 100) / 100));
+    }
+    return 1;
+  }, [isFullScreen, minZoom]);
 
   const handleFitToScreen = useCallback(() => {
     if (!canvasRef.current || !contentRef.current) return;
-    const containerWidth = canvasRef.current.clientWidth;
-    const contentWidth = contentRef.current.scrollWidth;
-
-    if (containerWidth > 0 && contentWidth > 0) {
-      const available = containerWidth - 24;
-      const fitRatio = available / contentWidth;
-      setZoom(Math.min(1.0, Math.max(0.45, Math.round(fitRatio * 100) / 100)));
+    if (savedViewportRef) {
+      savedViewportRef.current = null;
     }
-  }, []);
+    restoredSigRef.current = null;
+    setZoom(getFitZoom());
+  }, [getFitZoom, savedViewportRef]);
+
+  const handleSelectNode = useCallback(
+    (node: FamilyTreeNode) => {
+      if (savedViewportRef && layoutStyle === 'canvas') {
+        savedViewportRef.current = {
+          zoom,
+          scrollLeft: canvasRef.current?.scrollLeft ?? 0,
+          scrollTop: canvasRef.current?.scrollTop ?? 0,
+          filterKey: activeFilterKey,
+          isFullScreen,
+        };
+      }
+      onSelectNode(node);
+    },
+    [savedViewportRef, layoutStyle, zoom, activeFilterKey, isFullScreen, onSelectNode],
+  );
+
+  const handleDoubleTapZoom = useCallback(() => {
+    const fitZoom = getFitZoom();
+    setZoom((current) => {
+      if (current < 0.95) {
+        return 1;
+      }
+      if (current <= 1.15) {
+        return fitZoom < 0.92 ? fitZoom : 1.35;
+      }
+      return fitZoom < 0.95 ? fitZoom : 1;
+    });
+  }, [getFitZoom]);
 
   useEffect(() => {
     if (layoutStyle !== 'canvas') return;
+    const sig = `${activeFilterKey}|${isFullScreen}|${fitTrigger}`;
+    const snap = savedViewportRef?.current;
+    if (
+      snap &&
+      restoredSigRef.current === sig &&
+      snap.isFullScreen === isFullScreen &&
+      snap.filterKey === activeFilterKey
+    ) {
+      setZoom(snap.zoom);
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          if (canvasRef.current) {
+            canvasRef.current.scrollLeft = snap.scrollLeft;
+            canvasRef.current.scrollTop = snap.scrollTop;
+          }
+        });
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        if (raf2) cancelAnimationFrame(raf2);
+      };
+    }
+
+    restoredSigRef.current = null;
+    if (savedViewportRef) {
+      savedViewportRef.current = null;
+    }
     const timer = setTimeout(() => {
       handleFitToScreen();
     }, 150);
     return () => clearTimeout(timer);
-  }, [tree, fitTrigger, layoutStyle, handleFitToScreen]);
+  }, [tree, fitTrigger, layoutStyle, isFullScreen, activeFilterKey, handleFitToScreen, savedViewportRef]);
 
-  // Two-finger pinch-to-zoom touch handlers
+  useEffect(() => {
+    if (!isFullScreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFullScreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isFullScreen, setFullScreen]);
+
+  const isInteractiveTarget = (target: EventTarget | null) =>
+    Boolean((target as HTMLElement | null)?.closest('button, a, input, select'));
+
+  // Two-finger pinch-to-zoom + single-finger double-tap zoom touch handlers
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length === 2) {
+      touchStartPosRef.current = null;
+      lastTapRef.current = null;
       const dx = e.touches[0].clientX - e.touches[1].clientX;
       const dy = e.touches[0].clientY - e.touches[1].clientY;
       const distance = Math.hypot(dx, dy);
       if (distance > 0) {
         pinchStateRef.current = { startDistance: distance, startZoom: zoom };
       }
+    } else if (e.touches.length === 1) {
+      touchStartPosRef.current = {
+        x: e.touches[0].clientX,
+        y: e.touches[0].clientY,
+        moved: false,
+      };
     }
   };
 
@@ -106,8 +261,15 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
       if (distance > 0 && pinchStateRef.current.startDistance > 0) {
         const nextZoom = clampZoom(
           pinchStateRef.current.startZoom * (distance / pinchStateRef.current.startDistance),
+          minZoom,
         );
         setZoom(nextZoom);
+      }
+    } else if (e.touches.length === 1 && touchStartPosRef.current && !touchStartPosRef.current.moved) {
+      const dx = e.touches[0].clientX - touchStartPosRef.current.x;
+      const dy = e.touches[0].clientY - touchStartPosRef.current.y;
+      if (Math.hypot(dx, dy) > 12) {
+        touchStartPosRef.current.moved = true;
       }
     }
   };
@@ -116,6 +278,41 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
     if (e.touches.length < 2) {
       pinchStateRef.current = null;
     }
+
+    if (e.touches.length === 0 && e.changedTouches.length === 1) {
+      const start = touchStartPosRef.current;
+      touchStartPosRef.current = null;
+      if (!start || start.moved || isInteractiveTarget(e.target)) {
+        lastTapRef.current = null;
+        return;
+      }
+
+      const touch = e.changedTouches[0];
+      const now = Date.now();
+      const prev = lastTapRef.current;
+      if (
+        prev &&
+        now - prev.time < 320 &&
+        Math.hypot(touch.clientX - prev.x, touch.clientY - prev.y) < 40
+      ) {
+        lastTapRef.current = null;
+        lastTouchDoubleTapAtRef.current = now;
+        handleDoubleTapZoom();
+      } else {
+        lastTapRef.current = { time: now, x: touch.clientX, y: touch.clientY };
+      }
+    }
+  };
+
+  const handleTouchCancel = () => {
+    pinchStateRef.current = null;
+    touchStartPosRef.current = null;
+  };
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (Date.now() - lastTouchDoubleTapAtRef.current < 500) return;
+    if (isInteractiveTarget(e.target)) return;
+    handleDoubleTapZoom();
   };
 
   // Group nodes into dynamic generational bands
@@ -210,46 +407,67 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
       ? 'No family members are recorded as In memory yet.'
       : 'No family members in this grouping yet.';
 
-  return (
-    <div className="space-y-3">
-      <div className="relative bg-gs-surface rounded-2xl border border-gs-border overflow-hidden">
-        {/* Top-right 44x44 circular zoom buttons */}
-        {hasAnyVisibleNode && (
-          <>
+  const chartSurface = (
+    <div
+      className={`relative bg-gs-surface overflow-hidden ${
+        isFullScreen
+          ? 'flex-1 flex flex-col min-h-0'
+          : 'rounded-2xl border border-gs-border'
+      }`}
+    >
+      {/* Top-right 44x44 chart controls */}
+      {hasAnyVisibleNode && (
+        <div className="absolute right-2 top-2 z-20 flex flex-col gap-2">
+          {!isFullScreen && (
             <button
               type="button"
-              onClick={handleZoomIn}
-              aria-label="Zoom in"
-              className="absolute right-2 top-2 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+              onClick={() => setFullScreen(true)}
+              aria-label="View chart in full screen"
+              title="Full screen"
+              className="flex h-11 w-11 items-center justify-center rounded-full border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
             >
-              <Plus className="h-5 w-5" aria-hidden="true" />
+              <Maximize2 className="h-4 w-4" aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              onClick={handleZoomOut}
-              aria-label="Zoom out"
-              className="absolute right-2 top-[60px] z-20 flex h-11 w-11 items-center justify-center rounded-full border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
-            >
-              <Minus className="h-5 w-5" aria-hidden="true" />
-            </button>
-          </>
-        )}
+          )}
+          <button
+            type="button"
+            onClick={handleZoomIn}
+            aria-label="Zoom in"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+          >
+            <Plus className="h-5 w-5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={handleZoomOut}
+            aria-label="Zoom out"
+            className="flex h-11 w-11 items-center justify-center rounded-full border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+          >
+            <Minus className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
-        <div
-          ref={canvasRef}
-          onTouchStart={handleTouchStart}
-          onTouchMove={handleTouchMove}
-          onTouchEnd={handleTouchEnd}
-          onTouchCancel={handleTouchEnd}
-          className={`relative overflow-auto ${
-            hasAnyVisibleNode
+      <div
+        ref={canvasRef}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchCancel}
+        onDoubleClick={handleDoubleClick}
+        className={`relative overflow-auto ${
+          isFullScreen
+            ? hasAnyVisibleNode
+              ? 'flex-1 p-4 pr-16 pb-10 sm:p-8'
+              : 'flex-1 p-6 flex items-center justify-center'
+            : hasAnyVisibleNode
               ? 'p-3 pr-14 pb-6 sm:p-8 min-h-[350px] max-h-[68dvh]'
               : 'p-6 min-h-[220px] flex items-center justify-center'
-          } bg-gs-surface touch-pan-x touch-pan-y`}
-        >
-          {!hasAnyVisibleNode ? (
-            <p className="text-center text-[13px] text-gs-muted max-w-xs">{emptyMessage}</p>
-          ) : (
+        } bg-gs-surface touch-pan-x touch-pan-y`}
+      >
+        {!hasAnyVisibleNode ? (
+          <p className="text-center text-[13px] text-gs-muted max-w-xs">{emptyMessage}</p>
+        ) : (
             <div
               ref={contentRef}
               style={{
@@ -279,7 +497,7 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                           <FamilyTreeNodeCard
                             key={node.personId}
                             node={node}
-                            onClick={onSelectNode}
+                            onClick={handleSelectNode}
                             density={density}
                             colorByTrait={colorByTrait}
                             highlighted={hl.highlighted}
@@ -311,7 +529,7 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                         return (
                           <FamilyTreeNodeCard
                             node={selfNode}
-                            onClick={onSelectNode}
+                            onClick={handleSelectNode}
                             isFocused
                             density={density}
                             colorByTrait={colorByTrait}
@@ -333,7 +551,7 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                           <FamilyTreeNodeCard
                             key={node.personId}
                             node={node}
-                            onClick={onSelectNode}
+                            onClick={handleSelectNode}
                             density={density}
                             colorByTrait={colorByTrait}
                             highlighted={hl.highlighted}
@@ -360,7 +578,7 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                             <FamilyTreeNodeCard
                               key={node.personId}
                               node={node}
-                              onClick={onSelectNode}
+                              onClick={handleSelectNode}
                               density={density}
                               colorByTrait={colorByTrait}
                               highlighted={hl.highlighted}
@@ -399,7 +617,7 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                           <FamilyTreeNodeCard
                             key={node.personId}
                             node={node}
-                            onClick={onSelectNode}
+                            onClick={handleSelectNode}
                             density={density}
                             colorByTrait={colorByTrait}
                             highlighted={hl.highlighted}
@@ -423,7 +641,7 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                         <FamilyTreeNodeCard
                           key={node.personId}
                           node={node}
-                          onClick={onSelectNode}
+                          onClick={handleSelectNode}
                           density={density}
                           colorByTrait={colorByTrait}
                           highlighted={hl.highlighted}
@@ -436,12 +654,77 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
               )}
             </div>
           )}
-        </div>
       </div>
+    </div>
+  );
 
-      <p className="text-[13px] text-gs-muted">
-        Pinch to zoom. Tap a person to open their profile.
-      </p>
+  if (isFullScreen && typeof document !== 'undefined') {
+    return createPortal(
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Full screen family tree chart"
+        className="fixed inset-0 z-50 flex flex-col bg-gs-bg"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-gs-border bg-gs-surface px-3 py-2 shrink-0">
+          <div className="min-w-0 flex-1">
+            {fullScreenHeaderControl || (
+              <span className="text-[14px] font-bold text-gs-text truncate">
+                {activeFilterLabel || 'Family tree'}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {hasAnyVisibleNode && (
+              <button
+                type="button"
+                onClick={handleFitToScreen}
+                className="inline-flex min-h-11 items-center justify-center rounded-full border border-gs-border bg-gs-surface px-3.5 text-[13px] font-semibold text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-gs-green"
+              >
+                Fit
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setFullScreen(false)}
+              aria-label="Exit full screen"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-gs-green px-3.5 text-[13px] font-bold text-white hover:opacity-95 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+            >
+              <Minimize2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Exit</span>
+            </button>
+          </div>
+        </div>
+
+        {chartSurface}
+
+        <div className="border-t border-gs-border bg-gs-surface px-3.5 py-2 text-[12px] text-gs-muted shrink-0">
+          Pinch, double-tap, or use + / − to zoom. Tap any person to open their profile.
+        </div>
+      </div>,
+      document.body,
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {chartSurface}
+
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[13px] text-gs-muted">
+          Pinch to zoom. Tap a person to open their profile.
+        </p>
+        {hasAnyVisibleNode && (
+          <button
+            type="button"
+            onClick={() => setFullScreen(true)}
+            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-semibold text-gs-green hover:bg-gs-green-tint transition focus-visible:outline-2 focus-visible:outline-gs-green"
+          >
+            <Maximize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Full screen</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 };

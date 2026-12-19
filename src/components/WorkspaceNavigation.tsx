@@ -1,5 +1,6 @@
 import React from 'react';
 import { Compass, GitFork, Home, Users } from 'lucide-react';
+import { GeoSmartBrandMark } from './GeoSmartBrandMark.tsx';
 import {
   getWorkspacePath,
   primaryTabSections,
@@ -65,6 +66,9 @@ export const WorkspaceNavigation: React.FC<WorkspaceNavigationProps> = ({
             );
           })}
         </nav>
+        <div className="mt-auto border-t border-gs-border pt-3 px-2">
+          <GeoSmartBrandMark size="sm" />
+        </div>
       </aside>
     );
   }

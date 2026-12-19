@@ -1715,6 +1715,528 @@ export const MESSAGING_AND_ADMIN_HARDENING_ADVERSARIAL_PAYLOADS: DirtyDozenCase[
   },
 ];
 
+export interface FamilyInviteClaimBatchCase {
+  id: number;
+  name: string;
+  auth: { uid: string; email: string; email_verified: boolean };
+  requestTimeMs: number;
+  existingFamilyMember: {
+    ownerUid: string;
+    memberId: string;
+    linkedUid: string;
+    pendingInviteId: string;
+    isMinorChild: boolean;
+    childProfileId: string;
+  };
+  existingInvitation: {
+    id: string;
+    inviterUid: string;
+    inviteeEmail: string;
+    memberId: string;
+    branchId: string;
+    permissionLevel: 'view' | 'add' | 'edit';
+    status: 'pending' | 'accepted' | 'revoked' | 'declined' | 'expired';
+    expiresAtMs: number;
+    acceptedByUid: string;
+    acceptedAtMs: number | null;
+  };
+  existingSharedBranch: {
+    branchKey: string;
+    ownerUid: string;
+    branchId: string;
+    viewerUids: string[];
+  };
+  batchWrites: {
+    invitationUpdate: {
+      targetPath: string;
+      status: 'accepted';
+      acceptedByUid: string;
+      acceptedAtMs: number;
+      updatedAtMs: number;
+    };
+    familyMemberUpdate: {
+      targetPath: string;
+      linkedUid: string;
+      updatedAtMs: number;
+      changedKeys: string[];
+    };
+    branchPermissionCreate: {
+      targetPath: string;
+      ownerUid: string;
+      granteeUid: string;
+      branchId: string;
+      permissionLevel: 'view' | 'add' | 'edit';
+      status: 'active';
+      invitationId: string;
+    };
+    sharedBranchUpdate: {
+      targetPath: string;
+      viewerUids: string[];
+    };
+  };
+  expectedOutcome: 'ALLOWED' | 'PERMISSION_DENIED';
+}
+
+// Contract cases mirroring canClaimFamilyMemberInvite + isAcceptedInviteByMe +
+// acceptInvitationDoc atomic batch writes in firestore.rules.
+export const FAMILY_INVITE_CLAIM_BATCH_CASES: FamilyInviteClaimBatchCase[] = [
+  {
+    id: 901,
+    name: 'Already-Linked Invitee Accepts Email Invitation Batch (Same UID Refresh)',
+    auth: { uid: 'relative_uid', email: 'relative@example.com', email_verified: true },
+    requestTimeMs: 1_750_000_000_000,
+    existingFamilyMember: {
+      ownerUid: 'inviter_uid',
+      memberId: 'mem_linked_1',
+      linkedUid: 'relative_uid',
+      pendingInviteId: 'inv_email_rel_1',
+      isMinorChild: false,
+      childProfileId: '',
+    },
+    existingInvitation: {
+      id: 'inv_email_rel_1',
+      inviterUid: 'inviter_uid',
+      inviteeEmail: 'relative@example.com',
+      memberId: 'mem_linked_1',
+      branchId: 'branch_maternal',
+      permissionLevel: 'view',
+      status: 'pending',
+      expiresAtMs: 1_750_600_000_000,
+      acceptedByUid: '',
+      acceptedAtMs: null,
+    },
+    existingSharedBranch: {
+      branchKey: 'inviter_uid__branch_maternal',
+      ownerUid: 'inviter_uid',
+      branchId: 'branch_maternal',
+      viewerUids: [],
+    },
+    batchWrites: {
+      invitationUpdate: {
+        targetPath: 'familyInvitations/inv_email_rel_1',
+        status: 'accepted',
+        acceptedByUid: 'relative_uid',
+        acceptedAtMs: 1_750_000_000_000,
+        updatedAtMs: 1_750_000_000_000,
+      },
+      familyMemberUpdate: {
+        targetPath: 'users/inviter_uid/familyMembers/mem_linked_1',
+        linkedUid: 'relative_uid',
+        updatedAtMs: 1_750_000_000_000,
+        changedKeys: ['updatedAt'],
+      },
+      branchPermissionCreate: {
+        targetPath: 'branchPermissions/inviter_uid__branch_maternal__relative_uid',
+        ownerUid: 'inviter_uid',
+        granteeUid: 'relative_uid',
+        branchId: 'branch_maternal',
+        permissionLevel: 'view',
+        status: 'active',
+        invitationId: 'inv_email_rel_1',
+      },
+      sharedBranchUpdate: {
+        targetPath: 'sharedBranches/inviter_uid__branch_maternal',
+        viewerUids: ['relative_uid'],
+      },
+    },
+    expectedOutcome: 'ALLOWED',
+  },
+  {
+    id: 902,
+    name: 'Unlinked Invitee Accepts Email Invitation Batch (Initial Link Claim)',
+    auth: { uid: 'new_relative_uid', email: 'newrel@example.com', email_verified: true },
+    requestTimeMs: 1_750_000_000_000,
+    existingFamilyMember: {
+      ownerUid: 'inviter_uid',
+      memberId: 'mem_unlinked_1',
+      linkedUid: '',
+      pendingInviteId: 'inv_email_rel_2',
+      isMinorChild: false,
+      childProfileId: '',
+    },
+    existingInvitation: {
+      id: 'inv_email_rel_2',
+      inviterUid: 'inviter_uid',
+      inviteeEmail: 'newrel@example.com',
+      memberId: 'mem_unlinked_1',
+      branchId: 'all',
+      permissionLevel: 'view',
+      status: 'pending',
+      expiresAtMs: 1_750_600_000_000,
+      acceptedByUid: '',
+      acceptedAtMs: null,
+    },
+    existingSharedBranch: {
+      branchKey: 'inviter_uid__all',
+      ownerUid: 'inviter_uid',
+      branchId: 'all',
+      viewerUids: [],
+    },
+    batchWrites: {
+      invitationUpdate: {
+        targetPath: 'familyInvitations/inv_email_rel_2',
+        status: 'accepted',
+        acceptedByUid: 'new_relative_uid',
+        acceptedAtMs: 1_750_000_000_000,
+        updatedAtMs: 1_750_000_000_000,
+      },
+      familyMemberUpdate: {
+        targetPath: 'users/inviter_uid/familyMembers/mem_unlinked_1',
+        linkedUid: 'new_relative_uid',
+        updatedAtMs: 1_750_000_000_000,
+        changedKeys: ['linkedUid', 'updatedAt'],
+      },
+      branchPermissionCreate: {
+        targetPath: 'branchPermissions/inviter_uid__all__new_relative_uid',
+        ownerUid: 'inviter_uid',
+        granteeUid: 'new_relative_uid',
+        branchId: 'all',
+        permissionLevel: 'view',
+        status: 'active',
+        invitationId: 'inv_email_rel_2',
+      },
+      sharedBranchUpdate: {
+        targetPath: 'sharedBranches/inviter_uid__all',
+        viewerUids: ['new_relative_uid'],
+      },
+    },
+    expectedOutcome: 'ALLOWED',
+  },
+  {
+    id: 903,
+    name: 'Different User Cannot Overwrite Non-Empty linkedUid on Family Member',
+    auth: { uid: 'different_user_uid', email: 'other@example.com', email_verified: true },
+    requestTimeMs: 1_750_000_000_000,
+    existingFamilyMember: {
+      ownerUid: 'inviter_uid',
+      memberId: 'mem_linked_1',
+      linkedUid: 'relative_uid',
+      pendingInviteId: 'inv_email_other_1',
+      isMinorChild: false,
+      childProfileId: '',
+    },
+    existingInvitation: {
+      id: 'inv_email_other_1',
+      inviterUid: 'inviter_uid',
+      inviteeEmail: 'other@example.com',
+      memberId: 'mem_linked_1',
+      branchId: 'branch_maternal',
+      permissionLevel: 'view',
+      status: 'pending',
+      expiresAtMs: 1_750_600_000_000,
+      acceptedByUid: '',
+      acceptedAtMs: null,
+    },
+    existingSharedBranch: {
+      branchKey: 'inviter_uid__branch_maternal',
+      ownerUid: 'inviter_uid',
+      branchId: 'branch_maternal',
+      viewerUids: [],
+    },
+    batchWrites: {
+      invitationUpdate: {
+        targetPath: 'familyInvitations/inv_email_other_1',
+        status: 'accepted',
+        acceptedByUid: 'different_user_uid',
+        acceptedAtMs: 1_750_000_000_000,
+        updatedAtMs: 1_750_000_000_000,
+      },
+      familyMemberUpdate: {
+        targetPath: 'users/inviter_uid/familyMembers/mem_linked_1',
+        linkedUid: 'different_user_uid',
+        updatedAtMs: 1_750_000_000_000,
+        changedKeys: ['linkedUid', 'updatedAt'],
+      },
+      branchPermissionCreate: {
+        targetPath: 'branchPermissions/inviter_uid__branch_maternal__different_user_uid',
+        ownerUid: 'inviter_uid',
+        granteeUid: 'different_user_uid',
+        branchId: 'branch_maternal',
+        permissionLevel: 'view',
+        status: 'active',
+        invitationId: 'inv_email_other_1',
+      },
+      sharedBranchUpdate: {
+        targetPath: 'sharedBranches/inviter_uid__branch_maternal',
+        viewerUids: ['different_user_uid'],
+      },
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+  {
+    id: 904,
+    name: 'Already-Linked Invitee Cannot Replay Family Member Update After Acceptance',
+    auth: { uid: 'relative_uid', email: 'relative@example.com', email_verified: true },
+    requestTimeMs: 1_750_000_060_000,
+    existingFamilyMember: {
+      ownerUid: 'inviter_uid',
+      memberId: 'mem_linked_1',
+      linkedUid: 'relative_uid',
+      pendingInviteId: 'inv_email_rel_1',
+      isMinorChild: false,
+      childProfileId: '',
+    },
+    existingInvitation: {
+      id: 'inv_email_rel_1',
+      inviterUid: 'inviter_uid',
+      inviteeEmail: 'relative@example.com',
+      memberId: 'mem_linked_1',
+      branchId: 'branch_maternal',
+      permissionLevel: 'view',
+      status: 'accepted',
+      expiresAtMs: 1_750_600_000_000,
+      acceptedByUid: 'relative_uid',
+      acceptedAtMs: 1_750_000_000_000,
+    },
+    existingSharedBranch: {
+      branchKey: 'inviter_uid__branch_maternal',
+      ownerUid: 'inviter_uid',
+      branchId: 'branch_maternal',
+      viewerUids: ['relative_uid'],
+    },
+    batchWrites: {
+      invitationUpdate: {
+        targetPath: 'familyInvitations/inv_email_rel_1',
+        status: 'accepted',
+        acceptedByUid: 'relative_uid',
+        acceptedAtMs: 1_750_000_000_000,
+        updatedAtMs: 1_750_000_060_000,
+      },
+      familyMemberUpdate: {
+        targetPath: 'users/inviter_uid/familyMembers/mem_linked_1',
+        linkedUid: 'relative_uid',
+        updatedAtMs: 1_750_000_060_000,
+        changedKeys: ['updatedAt'],
+      },
+      branchPermissionCreate: {
+        targetPath: 'branchPermissions/inviter_uid__branch_maternal__relative_uid',
+        ownerUid: 'inviter_uid',
+        granteeUid: 'relative_uid',
+        branchId: 'branch_maternal',
+        permissionLevel: 'view',
+        status: 'active',
+        invitationId: 'inv_email_rel_1',
+      },
+      sharedBranchUpdate: {
+        targetPath: 'sharedBranches/inviter_uid__branch_maternal',
+        viewerUids: ['relative_uid'],
+      },
+    },
+    expectedOutcome: 'PERMISSION_DENIED',
+  },
+];
+
+function evaluateFamilyInviteClaimBatch(testCase: FamilyInviteClaimBatchCase): 'ALLOWED' | 'PERMISSION_DENIED' {
+  const me = testCase.auth.uid;
+  const now = testCase.requestTimeMs;
+  const exMember = testCase.existingFamilyMember;
+  const exInv = testCase.existingInvitation;
+  const exBranch = testCase.existingSharedBranch;
+  const { invitationUpdate, familyMemberUpdate, branchPermissionCreate, sharedBranchUpdate } = testCase.batchWrites;
+
+  // 1. familyInvitations/{inviteId} acceptance rule (canUpdateFamilyInvite)
+  const canAcceptInvite =
+    testCase.auth.email_verified &&
+    exInv.status === 'pending' &&
+    exInv.expiresAtMs > now &&
+    exInv.inviteeEmail.toLowerCase() === testCase.auth.email.toLowerCase() &&
+    invitationUpdate.status === 'accepted' &&
+    invitationUpdate.acceptedByUid === me &&
+    invitationUpdate.acceptedAtMs === now &&
+    invitationUpdate.updatedAtMs === now &&
+    familyMemberUpdate.linkedUid === me &&
+    branchPermissionCreate.status === 'active';
+
+  // 2. users/{inviterUid}/familyMembers/{memberId} rule (canClaimFamilyMemberInvite + isAcceptedInviteByMe)
+  const diffOnlyLinkAndUpdatedAt = familyMemberUpdate.changedKeys.every(
+    (key) => key === 'linkedUid' || key === 'updatedAt',
+  );
+  const canClaimMember =
+    (exMember.linkedUid === '' || exMember.linkedUid === me) &&
+    exMember.pendingInviteId === exInv.id &&
+    exMember.pendingInviteId !== '' &&
+    !exMember.isMinorChild &&
+    exMember.childProfileId === '' &&
+    familyMemberUpdate.linkedUid === me &&
+    familyMemberUpdate.updatedAtMs === now &&
+    diffOnlyLinkAndUpdatedAt &&
+    invitationUpdate.status === 'accepted' &&
+    invitationUpdate.acceptedByUid === me &&
+    invitationUpdate.acceptedAtMs === now;
+
+  // 3. branchPermissions/{ownerUid}__{branchId}__{me} create rule (canWriteBranchPermission)
+  const canCreatePermission =
+    branchPermissionCreate.targetPath ===
+      `branchPermissions/${exInv.inviterUid}__${exInv.branchId}__${me}` &&
+    branchPermissionCreate.ownerUid === exInv.inviterUid &&
+    branchPermissionCreate.granteeUid === me &&
+    branchPermissionCreate.branchId === exInv.branchId &&
+    branchPermissionCreate.permissionLevel === exInv.permissionLevel &&
+    branchPermissionCreate.status === 'active' &&
+    branchPermissionCreate.invitationId === exInv.id &&
+    sharedBranchUpdate.viewerUids.includes(me);
+
+  // 4. sharedBranches/{ownerUid}__{branchId} update rule (canUpdateSharedBranch)
+  const onlyAddsSelf =
+    exBranch.viewerUids.every((u) => sharedBranchUpdate.viewerUids.includes(u)) &&
+    sharedBranchUpdate.viewerUids.length <= exBranch.viewerUids.length + 1 &&
+    sharedBranchUpdate.viewerUids.every((u) => exBranch.viewerUids.includes(u) || u === me);
+  const canUpdateSharedBranch =
+    exBranch.ownerUid !== me &&
+    onlyAddsSelf &&
+    sharedBranchUpdate.viewerUids.includes(me);
+
+  return canAcceptInvite && canClaimMember && canCreatePermission && canUpdateSharedBranch
+    ? 'ALLOWED'
+    : 'PERMISSION_DENIED';
+}
+
+export function evaluateFamilyInviteClaimContracts(): { passed: boolean; count: number } {
+  const passed = FAMILY_INVITE_CLAIM_BATCH_CASES.every(
+    (testCase) => evaluateFamilyInviteClaimBatch(testCase) === testCase.expectedOutcome,
+  );
+  return { passed, count: FAMILY_INVITE_CLAIM_BATCH_CASES.length };
+}
+
+export const METRIC_SUMMARY_UPDATE_CASES = [
+  {
+    name: 'non-admin single-step increment on invitationsAcceptedCount is allowed',
+    existing: { id: 'global', invitationsAcceptedCount: 4, totalUsersCount: 10 },
+    incoming: { id: 'global', invitationsAcceptedCount: 5, totalUsersCount: 10, updatedAt: 'NOW' },
+    expectedOutcome: 'ALLOWED' as const,
+  },
+  {
+    name: 'non-admin single-step decrement on positive connectionsActiveCount is allowed',
+    existing: { id: 'global', connectionsActiveCount: 3 },
+    incoming: { id: 'global', connectionsActiveCount: 2, updatedAt: 'NOW' },
+    expectedOutcome: 'ALLOWED' as const,
+  },
+  {
+    name: 'non-admin decrement below zero is denied',
+    existing: { id: 'global', connectionsActiveCount: 0 },
+    incoming: { id: 'global', connectionsActiveCount: -1, updatedAt: 'NOW' },
+    expectedOutcome: 'PERMISSION_DENIED' as const,
+  },
+  {
+    name: 'non-admin decrement on monotonic invitationsAcceptedCount is denied',
+    existing: { id: 'global', invitationsAcceptedCount: 4 },
+    incoming: { id: 'global', invitationsAcceptedCount: 3, updatedAt: 'NOW' },
+    expectedOutcome: 'PERMISSION_DENIED' as const,
+  },
+  {
+    name: 'non-admin deleting an existing counter field is denied',
+    existing: { id: 'global', totalUsersCount: 10 },
+    incoming: { id: 'global', updatedAt: 'NOW' },
+    expectedOutcome: 'PERMISSION_DENIED' as const,
+  },
+] as const;
+
+const MONOTONIC_METRIC_KEYS = new Set<string>([
+  'returningUsersCount',
+  'invitationsSentCount',
+  'invitationsAcceptedCount',
+  'stewardsAppointedCount',
+  'joinRequestsApprovedCount',
+  'disputesOpenedCount',
+  'disputesClosedCount',
+  'accountDeletionsCount',
+  'dataExportsCount',
+  'consentRevocationsCount',
+  'opportunityEnquiriesCount',
+  'communityNoticesCount',
+  'communityPollsTotalCount',
+  'communityInvitesCount',
+  'childHandoversCount',
+  'connectionRequestsSentCount',
+  'conversationsCount',
+]);
+
+export function evaluateMetricSummaryUpdateContracts(): { passed: boolean; count: number } {
+  const passed = METRIC_SUMMARY_UPDATE_CASES.every((testCase) => {
+    const ex = testCase.existing as Record<string, unknown>;
+    const inc = testCase.incoming as Record<string, unknown>;
+    const affectedKeys = new Set<string>([...Object.keys(ex), ...Object.keys(inc)].filter((k) => ex[k] !== inc[k]));
+    let allowed = inc.id === 'global' && inc.updatedAt === 'NOW';
+    for (const key of affectedKeys) {
+      if (key === 'id' || key === 'updatedAt') continue;
+      const nextVal = key in inc ? inc[key] : -1;
+      const prevVal = typeof ex[key] === 'number' ? (ex[key] as number) : 0;
+      if (typeof nextVal !== 'number' || !Number.isInteger(nextVal) || nextVal < 0) {
+        allowed = false;
+        break;
+      }
+      const delta = nextVal - prevVal;
+      const validDelta = MONOTONIC_METRIC_KEYS.has(key) ? delta === 0 || delta === 1 : delta === -1 || delta === 0 || delta === 1;
+      if (!validDelta) {
+        allowed = false;
+        break;
+      }
+    }
+    const actual = allowed ? 'ALLOWED' : 'PERMISSION_DENIED';
+    return actual === testCase.expectedOutcome;
+  });
+  return { passed, count: METRIC_SUMMARY_UPDATE_CASES.length };
+}
+
+export const RELATIONSHIP_CORRECTION_CASES = [
+  {
+    name: 'view-only shared branch member can propose a relationshipCorrection to the branch owner',
+    factField: 'relationshipCorrection',
+    permissionLevel: 'view',
+    permissionStatus: 'active',
+    isBlocked: false,
+    expectedOutcome: 'ALLOWED' as const,
+  },
+  {
+    name: 'add-permission shared branch member can propose a relationshipCorrection to the branch owner',
+    factField: 'relationshipCorrection',
+    permissionLevel: 'add',
+    permissionStatus: 'active',
+    isBlocked: false,
+    expectedOutcome: 'ALLOWED' as const,
+  },
+  {
+    name: 'view-only shared branch member still cannot propose a profile bio suggestion',
+    factField: 'bio',
+    permissionLevel: 'view',
+    permissionStatus: 'active',
+    isBlocked: false,
+    expectedOutcome: 'PERMISSION_DENIED' as const,
+  },
+  {
+    name: 'revoked branch permission cannot propose a relationshipCorrection',
+    factField: 'relationshipCorrection',
+    permissionLevel: 'view',
+    permissionStatus: 'revoked',
+    isBlocked: false,
+    expectedOutcome: 'PERMISSION_DENIED' as const,
+  },
+  {
+    name: 'blocked relative cannot propose a relationshipCorrection',
+    factField: 'relationshipCorrection',
+    permissionLevel: 'edit',
+    permissionStatus: 'active',
+    isBlocked: true,
+    expectedOutcome: 'PERMISSION_DENIED' as const,
+  },
+] as const;
+
+export function evaluateRelationshipCorrectionContracts(): { passed: boolean; count: number } {
+  const passed = RELATIONSHIP_CORRECTION_CASES.every((tc) => {
+    const isRelFix = tc.factField === 'relationshipCorrection';
+    const permLevel: 'view' | 'add' | 'edit' = tc.permissionLevel;
+    const permAllowed =
+      tc.permissionStatus === 'active' &&
+      !tc.isBlocked &&
+      (permLevel === 'add' ||
+        permLevel === 'edit' ||
+        (isRelFix && permLevel === 'view'));
+    const actual = permAllowed ? 'ALLOWED' : 'PERMISSION_DENIED';
+    return actual === tc.expectedOutcome;
+  });
+  return { passed, count: RELATIONSHIP_CORRECTION_CASES.length };
+}
+
 export function evaluateStaticInvariants(): { passed: boolean; count: number } {
   const allDenied = DIRTY_DOZEN_PAYLOADS.every((c) => c.expectedOutcome === 'PERMISSION_DENIED');
   const traitCasesDenied = TRAIT_CATALOG_ADVERSARIAL_PAYLOADS.every(
@@ -1742,9 +2264,15 @@ export function evaluateStaticInvariants(): { passed: boolean; count: number } {
     (c) => c.expectedOutcome === 'PERMISSION_DENIED',
   );
   const profileListContracts = evaluateProfileListContracts();
+  const familyInviteClaimContracts = evaluateFamilyInviteClaimContracts();
+  const metricSummaryUpdateContracts = evaluateMetricSummaryUpdateContracts();
+  const relationshipCorrectionContracts = evaluateRelationshipCorrectionContracts();
   return {
     passed:
       profileListContracts.passed &&
+      familyInviteClaimContracts.passed &&
+      metricSummaryUpdateContracts.passed &&
+      relationshipCorrectionContracts.passed &&
       allDenied &&
       traitCasesDenied &&
       kinCasesDenied &&
@@ -1765,6 +2293,9 @@ export function evaluateStaticInvariants(): { passed: boolean; count: number } {
       BRANCH_WALL_ADVERSARIAL_PAYLOADS.length +
       RELEASE2_COMMUNITY_ADVERSARIAL_PAYLOADS.length +
       MESSAGING_AND_ADMIN_HARDENING_ADVERSARIAL_PAYLOADS.length +
-      profileListContracts.count,
+      profileListContracts.count +
+      familyInviteClaimContracts.count +
+      metricSummaryUpdateContracts.count +
+      relationshipCorrectionContracts.count,
   };
 }

@@ -60,6 +60,27 @@ export function getRelationshipGenerationDelta(type: RelationshipType): number |
   }
 }
 
+export function getReciprocalRelationshipType(type: RelationshipType): RelationshipType {
+  switch (type) {
+    case 'parent':
+      return 'child';
+    case 'child':
+      return 'parent';
+    case 'grandparent':
+      return 'grandchild';
+    case 'grandchild':
+      return 'grandparent';
+    case 'spouse':
+      return 'spouse';
+    case 'sibling':
+      return 'sibling';
+    case 'other':
+      return 'other';
+    default:
+      return 'relative';
+  }
+}
+
 export function getGenerationTitle(generation: number): string {
   if (generation === 0) return 'You & Immediate';
   if (generation === 1) return 'Parents';
@@ -125,18 +146,58 @@ export function resolveKinshipForChain(
   for (let i = 0; i < rawSteps.length; i++) {
     const step = rawSteps[i];
     const isIntermediateSpouse = step === 'spouse' && i >= 1 && i < rawSteps.length - 1;
-    if (!isIntermediateSpouse) {
+    if (isIntermediateSpouse) continue;
+    if (step === 'grandparent') {
+      steps.push('parent', 'parent');
+    } else if (step === 'grandchild') {
+      steps.push('child', 'child');
+    } else {
       steps.push(step);
     }
   }
-  if (steps.length > 2 && steps[0] === 'parent' && steps[1] === 'child') {
-    steps.splice(0, 2, 'sibling');
+
+  // Iteratively simplify canonical kinship paths (safe for simple non-backtracking graph paths):
+  // - sibling + parent -> parent (sibling's parent is also parent)
+  // - child + sibling  -> child  (child's sibling is also child)
+  // - sibling + sibling -> sibling
+  // - parent + child   -> sibling (parent's other child along a simple path is a sibling)
+  if (!isExtended) {
+    let changed = true;
+    let guard = 0;
+    while (changed && guard < 24) {
+      changed = false;
+      guard += 1;
+      for (let i = 0; i < steps.length - 1; i++) {
+        const a = steps[i];
+        const b = steps[i + 1];
+        if (a === 'sibling' && b === 'parent') {
+          steps.splice(i, 2, 'parent');
+          changed = true;
+          break;
+        }
+        if (a === 'child' && b === 'sibling') {
+          steps.splice(i, 2, 'child');
+          changed = true;
+          break;
+        }
+        if (a === 'sibling' && b === 'sibling') {
+          steps.splice(i, 2, 'sibling');
+          changed = true;
+          break;
+        }
+        if (a === 'parent' && b === 'child') {
+          steps.splice(i, 2, 'sibling');
+          changed = true;
+          break;
+        }
+      }
+    }
   }
 
   const normalizedGender = genderKey(gender);
   const isFemale = normalizedGender === 'female' || normalizedGender === 'woman';
   const isMale = normalizedGender === 'male' || normalizedGender === 'man';
-  const lastStep = steps[steps.length - 1];
+  const lastStep = steps[steps.length - 1] || rawSteps[rawSteps.length - 1];
 
   if (steps.length === 1) {
     return {
@@ -152,7 +213,7 @@ export function resolveKinshipForChain(
       generation,
       isExtended: true,
       canonicalRelationship: lastStep === 'other' ? 'other' : 'relative',
-      displayLabel: getRelationshipLabel(lastStep, gender),
+      displayLabel: getRelationshipLabel(lastStep === 'other' ? 'other' : 'relative', gender),
     };
   }
 
@@ -236,12 +297,14 @@ export function resolveKinshipForChain(
     };
   }
 
+  // Aunt / Uncle (including Great-Aunt / Great-Uncle and Aunt/Uncle by marriage)
+  const auntUncleBody = lastStep === 'spouse' && steps.length >= 3 ? steps.slice(0, -1) : steps;
   if (
-    steps.length >= 2 &&
-    lastStep === 'sibling' &&
-    steps.some((s) => s === 'parent' || s === 'grandparent') &&
-    steps.every((s) => s === 'parent' || s === 'grandparent' || s === 'sibling') &&
-    !steps.slice(steps.indexOf('sibling')).some((s) => s === 'parent' || s === 'grandparent') &&
+    auntUncleBody.length >= 2 &&
+    auntUncleBody[auntUncleBody.length - 1] === 'sibling' &&
+    auntUncleBody.some((s) => s === 'parent' || s === 'grandparent') &&
+    auntUncleBody.every((s) => s === 'parent' || s === 'grandparent' || s === 'sibling') &&
+    !auntUncleBody.slice(auntUncleBody.indexOf('sibling')).some((s) => s === 'parent' || s === 'grandparent') &&
     generation >= 1
   ) {
     const label =
@@ -259,29 +322,6 @@ export function resolveKinshipForChain(
   }
 
   if (
-    steps.length >= 2 &&
-    steps[0] === 'grandparent' &&
-    steps.slice(1).every((s) => s === 'child')
-  ) {
-    if (generation === 1) {
-      return {
-        generation,
-        isExtended: false,
-        canonicalRelationship: 'relative',
-        displayLabel: isFemale ? 'Aunt' : isMale ? 'Uncle' : 'Aunt / Uncle',
-      };
-    }
-    if (generation === 0) {
-      return {
-        generation,
-        isExtended: false,
-        canonicalRelationship: 'relative',
-        displayLabel: 'Cousin',
-      };
-    }
-  }
-
-  if (
     steps.length >= 3 &&
     (steps[0] === 'parent' || steps[0] === 'grandparent') &&
     steps.includes('sibling') &&
@@ -296,12 +336,42 @@ export function resolveKinshipForChain(
     };
   }
 
-  if (steps.length === 2 && steps[0] === 'spouse' && steps[1] === 'parent') {
+  // Spouse's ancestors (Parents-in-Law, Spouse's Grandparents)
+  if (steps.length >= 2 && steps[0] === 'spouse' && steps.slice(1).every((s) => s === 'parent')) {
+    if (steps.length === 2) {
+      return {
+        generation,
+        isExtended: false,
+        canonicalRelationship: 'relative',
+        displayLabel: isFemale ? 'Mother-in-Law' : isMale ? 'Father-in-Law' : 'Parent-in-Law',
+      };
+    }
     return {
       generation,
       isExtended: false,
       canonicalRelationship: 'relative',
-      displayLabel: isFemale ? 'Mother-in-Law' : isMale ? 'Father-in-Law' : 'Parent-in-Law',
+      displayLabel:
+        steps.length === 3
+          ? isFemale
+            ? "Spouse's Grandmother"
+            : isMale
+            ? "Spouse's Grandfather"
+            : "Spouse's Grandparent"
+          : "Spouse's Ancestor",
+    };
+  }
+
+  if (
+    steps.length === 3 &&
+    steps[0] === 'spouse' &&
+    steps[1] === 'parent' &&
+    steps[2] === 'sibling'
+  ) {
+    return {
+      generation,
+      isExtended: false,
+      canonicalRelationship: 'relative',
+      displayLabel: isFemale ? "Spouse's Aunt" : isMale ? "Spouse's Uncle" : "Spouse's Aunt / Uncle",
     };
   }
 
@@ -336,12 +406,17 @@ export function resolveKinshipForChain(
     };
   }
 
-  if (steps.length === 2 && steps[0] === 'parent' && steps[1] === 'spouse') {
+  if (steps.length >= 2 && lastStep === 'spouse' && steps.slice(0, -1).every((s) => s === 'parent')) {
+    const ancestorWord = steps.length === 2 ? 'Parent' : 'Grandparent';
     return {
       generation,
       isExtended: false,
       canonicalRelationship: 'relative',
-      displayLabel: isFemale ? "Parent's Wife" : isMale ? "Parent's Husband" : "Parent's Spouse",
+      displayLabel: isFemale
+        ? `${ancestorWord}'s Wife`
+        : isMale
+        ? `${ancestorWord}'s Husband`
+        : `${ancestorWord}'s Spouse`,
     };
   }
 
@@ -349,7 +424,7 @@ export function resolveKinshipForChain(
     generation,
     isExtended: false,
     canonicalRelationship: 'relative',
-    displayLabel: getRelationshipLabel(lastStep, gender),
+    displayLabel: 'Extended Relative',
   };
 }
 

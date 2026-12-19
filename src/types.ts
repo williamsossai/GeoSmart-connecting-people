@@ -307,6 +307,22 @@ export interface FamilyTreeNode {
   placeOfOrigin?: string | null;
   placesCount?: number;
   visibility?: VisibilitySetting;
+  sharedBranchMeta?: SharedBranchNodeMeta | null;
+}
+
+export interface SharedBranchNodeMeta {
+  branchKey: string;
+  ownerUid: string;
+  ownerName: string;
+  branchLabel: string;
+  myPermission: BranchPermissionLevel;
+  permissionId: string;
+  memberId?: string | null;
+  sourceMemberNumericId?: number;
+  isBranchOwnerNode: boolean;
+  ownerPerspectiveLabel: string;
+  structuralContextLabel: string;
+  perspectiveMode: 'viewer' | 'owner';
 }
 
 export interface FamilyTreeSummary {
@@ -390,6 +406,9 @@ export interface SharedBranchSummary {
   branchKey: string;
   ownerUid: string;
   ownerName: string;
+  ownerGender?: string | null;
+  ownerAvatarUrl?: string | null;
+  viewerMemberNumericId?: number | null;
   branchId: string;
   branchScope: BranchScope;
   branchRootPersonId: number;
@@ -889,7 +908,8 @@ export type KinSuggestionFactField =
   | 'currentCity'
   | 'languages'
   | 'originSummary'
-  | 'lifeHighlight';
+  | 'lifeHighlight'
+  | 'relationshipCorrection';
 
 export type KinSuggestionStatus = 'pending' | 'accepted' | 'rejected';
 

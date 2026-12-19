@@ -824,55 +824,57 @@ service cloud.firestore {
         && data.updatedAt == now();
     }
 
-    function okM(k) {
-      let v = nw().get(k, 0);
-      return v is int && v >= 0 && (v - old().get(k, 0)) in [-1, 0, 1];
+    function okR(v, p, m) {
+      return v is int && v >= 0 && v >= p - m && v <= p + 1;
     }
 
-    function okM01(k) {
-      let v = nw().get(k, 0);
-      return v is int && v >= 0 && (v - old().get(k, 0)) in [0, 1];
+    function okM(ak, k) {
+      return !(k in ak) || okR(nw().get(k, -1), old().get(k, 0), 1);
     }
 
-    function okSumCore() {
-      return okM('totalUsersCount') && okM('usersWithHomePlaceCount')
-        && okM01('returningUsersCount') && okM01('invitationsSentCount')
-        && okM01('invitationsAcceptedCount') && okM('communitiesFormingCount')
-        && okM('communitiesActiveCount') && okM01('stewardsAppointedCount')
-        && okM01('joinRequestsApprovedCount') && okM('directoryListingsCount')
-        && okM01('disputesOpenedCount') && okM01('disputesClosedCount')
-        && okM01('accountDeletionsCount') && okM01('dataExportsCount')
-        && okM01('consentRevocationsCount') && okM('placesCount')
-        && okM('placeFactsApprovedCount') && okM('placeFactsPendingCount')
-        && okM('placeFactsDisputedCount') && okM('communityResourcesPublishedCount')
-        && okM('communityResourcesPendingCount') && okM('publicOpportunitiesCount')
-        && okM01('opportunityEnquiriesCount');
+    function okM01(ak, k) {
+      return !(k in ak) || okR(nw().get(k, -1), old().get(k, 0), 0);
     }
 
-    function okSumEngage() {
-      return okM('pendingJoinRequestsCount') && okM01('communityNoticesCount')
-        && okM('communityPollsOpenCount') && okM01('communityPollsTotalCount')
-        && okM('heritageLinksCount') && okM01('communityInvitesCount')
-        && okM('verificationsSelfReportedCount') && okM('verificationsCommunityConfirmedCount')
-        && okM('verificationsVerifiedCount') && okM('storiesCount')
-        && okM('sharedStoriesCount') && okM('wallPostsCount')
-        && okM('familyEventsCount') && okM('familyGroupsCount')
-        && okM('childProfilesCount') && okM01('childHandoversCount')
-        && okM('branchPermissionsCount') && okM('discoverableProfilesCount')
-        && okM01('connectionRequestsSentCount') && okM('connectionsActiveCount')
-        && okM01('conversationsCount');
+    function okW(k) {
+      return okR(nw().get(k, 0), old().get(k, 0), 0);
+    }
+
+    function okSum(ak) {
+      return okM(ak, 'totalUsersCount') && okM(ak, 'usersWithHomePlaceCount')
+        && okM01(ak, 'returningUsersCount') && okM01(ak, 'invitationsSentCount')
+        && okM01(ak, 'invitationsAcceptedCount') && okM(ak, 'communitiesFormingCount')
+        && okM(ak, 'communitiesActiveCount') && okM01(ak, 'stewardsAppointedCount')
+        && okM01(ak, 'joinRequestsApprovedCount') && okM(ak, 'directoryListingsCount')
+        && okM01(ak, 'disputesOpenedCount') && okM01(ak, 'disputesClosedCount')
+        && okM01(ak, 'accountDeletionsCount') && okM01(ak, 'dataExportsCount')
+        && okM01(ak, 'consentRevocationsCount') && okM(ak, 'placesCount')
+        && okM(ak, 'placeFactsApprovedCount') && okM(ak, 'placeFactsPendingCount')
+        && okM(ak, 'placeFactsDisputedCount') && okM(ak, 'communityResourcesPublishedCount')
+        && okM(ak, 'communityResourcesPendingCount') && okM(ak, 'publicOpportunitiesCount')
+        && okM01(ak, 'opportunityEnquiriesCount') && okM(ak, 'pendingJoinRequestsCount')
+        && okM01(ak, 'communityNoticesCount') && okM(ak, 'communityPollsOpenCount')
+        && okM01(ak, 'communityPollsTotalCount') && okM(ak, 'heritageLinksCount')
+        && okM01(ak, 'communityInvitesCount') && okM(ak, 'verificationsSelfReportedCount')
+        && okM(ak, 'verificationsCommunityConfirmedCount') && okM(ak, 'verificationsVerifiedCount')
+        && okM(ak, 'storiesCount') && okM(ak, 'sharedStoriesCount')
+        && okM(ak, 'wallPostsCount') && okM(ak, 'familyEventsCount')
+        && okM(ak, 'familyGroupsCount') && okM(ak, 'childProfilesCount')
+        && okM01(ak, 'childHandoversCount') && okM(ak, 'branchPermissionsCount')
+        && okM(ak, 'discoverableProfilesCount') && okM01(ak, 'connectionRequestsSentCount')
+        && okM(ak, 'connectionsActiveCount') && okM01(ak, 'conversationsCount');
     }
 
     function okWeeklyCounts() {
-      return okM01('activeFamiliesCount') && okM01('returningUsersCount')
-        && okM01('invitationsSentCount') && okM01('invitationsAcceptedCount')
-        && okM01('stewardsAppointedCount') && okM01('joinRequestsApprovedCount')
-        && okM01('directoryListingsCount') && okM01('disputesOpenedCount')
-        && okM01('disputesClosedCount') && okM01('storiesCount')
-        && okM01('wallPostsCount') && okM01('familyEventsCount')
-        && okM01('connectionsActiveCount') && okM01('conversationsCount')
-        && okM01('placeFactsSubmittedCount') && okM01('communityNoticesCount')
-        && okM01('dataExportsCount') && okM01('accountDeletionsCount');
+      return okW('activeFamiliesCount') && okW('returningUsersCount')
+        && okW('invitationsSentCount') && okW('invitationsAcceptedCount')
+        && okW('stewardsAppointedCount') && okW('joinRequestsApprovedCount')
+        && okW('directoryListingsCount') && okW('disputesOpenedCount')
+        && okW('disputesClosedCount') && okW('storiesCount')
+        && okW('wallPostsCount') && okW('familyEventsCount')
+        && okW('connectionsActiveCount') && okW('conversationsCount')
+        && okW('placeFactsSubmittedCount') && okW('communityNoticesCount')
+        && okW('dataExportsCount') && okW('accountDeletionsCount');
     }
 
     function sumKeysOk(inc) {
@@ -914,27 +916,20 @@ service cloud.firestore {
       ]);
     }
 
-    function canCreateMetricSummary(summaryId) {
+    function canWriteMetricSummary(summaryId) {
       let inc = nw();
       return authed()
         && summaryId == 'global'
         && inc.id == 'global'
         && uNow()
         && sumKeysOk(inc)
-        && (hasAdminClaim() || inc.values().hasOnly(['global', now(), 0, 1]));
+        && (hasAdminClaim()
+          || (resource == null
+            ? inc.values().hasOnly(['global', now(), 0, 1])
+            : okSum(inc.diff(old()).affectedKeys())));
     }
 
-    function canUpdateMetricSummary(summaryId) {
-      let inc = nw();
-      return authed()
-        && summaryId == 'global'
-        && inc.id == 'global'
-        && uNow()
-        && sumKeysOk(inc)
-        && (hasAdminClaim() || (okSumCore() && okSumEngage()));
-    }
-
-    function canCreateWeeklyMetrics(weekId) {
+    function canWriteWeeklyMetrics(weekId) {
       let inc = nw();
       return authed()
         && weekId.matches('^week_[0-9]{4}_W[0-9]{2}$')
@@ -944,21 +939,11 @@ service cloud.firestore {
         && isValidIsoDateRequired(inc.weekEndIso)
         && uNow()
         && weekKeysOk(inc)
-        && (hasAdminClaim() || inc.values().hasOnly([weekId, inc.weekKey, inc.weekStartIso, inc.weekEndIso, now(), 0, 1]));
-    }
-
-    function canUpdateWeeklyMetrics(weekId) {
-      let inc = nw();
-      let ext = old();
-      return authed()
-        && weekId.matches('^week_[0-9]{4}_W[0-9]{2}$')
-        && inc.id == weekId
-        && inc.weekKey == ext.weekKey
-        && inc.weekStartIso == ext.weekStartIso
-        && inc.weekEndIso == ext.weekEndIso
-        && uNow()
-        && weekKeysOk(inc)
-        && (hasAdminClaim() || okWeeklyCounts());
+        && (resource == null || (inc.weekKey == old().weekKey && inc.weekStartIso == old().weekStartIso && inc.weekEndIso == old().weekEndIso))
+        && (hasAdminClaim()
+          || (resource == null
+            ? inc.values().hasOnly([weekId, inc.weekKey, inc.weekStartIso, inc.weekEndIso, now(), 0, 1])
+            : okWeeklyCounts()));
     }
 
     function isValidTraitCatalogItem(data, traitId) {
@@ -1013,7 +998,7 @@ service cloud.firestore {
     }
 
     function isValidKinSuggestionFactField(field) {
-      return field in ['bio', 'tagline', 'occupation', 'currentCity', 'languages', 'originSummary', 'lifeHighlight'];
+      return field in ['bio', 'tagline', 'occupation', 'currentCity', 'languages', 'originSummary', 'lifeHighlight', 'relationshipCorrection'];
     }
 
     function isValidKinProfileSuggestion(data, suggestionId) {
@@ -1788,15 +1773,13 @@ service cloud.firestore {
     match /internalMetricSummary/{summaryId} {
       allow get: if summaryId == 'global' && isAdmin();
       allow list: if isBootstrapAdmin();
-      allow create: if canCreateMetricSummary(summaryId);
-      allow update: if canUpdateMetricSummary(summaryId);
+      allow create, update: if canWriteMetricSummary(summaryId);
     }
 
     match /internalWeeklyMetrics/{weekId} {
       allow get: if isAdmin();
       allow list: if isBootstrapAdmin();
-      allow create: if canCreateWeeklyMetrics(weekId);
-      allow update: if canUpdateWeeklyMetrics(weekId);
+      allow create, update: if canWriteWeeklyMetrics(weekId);
     }
 
     // ---------------------------------------------------------
@@ -2312,7 +2295,7 @@ service cloud.firestore {
     }
 
     function isAcceptedInviteByMe(inv) {
-      return inv.status == 'accepted' && inv.acceptedByUid == myUid();
+      return inv.status == 'accepted' && inv.acceptedByUid == myUid() && inv.get('acceptedAt', null) == now();
     }
 
     function isActiveElderConsentForStory(c, uid, storyId) {
@@ -2661,19 +2644,13 @@ service cloud.firestore {
         && (targetUid != '' || m.isLiving == true);
     }
 
-    function hasValidKinBranchProof(_p, targetUid) {
-      let p = _p;
-      return p.ownerUid == targetUid
-        && p.granteeUid == myUid()
-        && p.status == 'active'
-        && p.permissionLevel in ['add', 'edit'];
+    function hasKinBP(p, t, me, v) {
+      return p.ownerUid == t && p.granteeUid == me && p.status == 'active'
+        && (p.permissionLevel in ['add', 'edit'] || (v && p.permissionLevel == 'view'));
     }
 
-    function hasValidKinInviteProof(_inv, targetUid) {
-      let inv = _inv;
-      return inv.inviterUid == myUid()
-        && inv.acceptedByUid == targetUid
-        && inv.status == 'accepted';
+    function hasKinIP(i, t, me) {
+      return i.inviterUid == me && i.acceptedByUid == t && i.status == 'accepted';
     }
 
     // ---------------------------------------------------------
@@ -2681,7 +2658,7 @@ service cloud.firestore {
     // ---------------------------------------------------------
     match /kinProfileSuggestions/{suggestionId} {
       allow read, delete: if authed() && resource != null && (old().suggesterUid == myUid() || old().targetUid == myUid());
-      allow create, update: if resource == null ? canCreateKinProfileSuggestion(suggestionId) : canUpdateKinProfileSuggestion();
+      allow create, update: if canWriteKinProfileSuggestion(suggestionId);
     }
 
     // ---------------------------------------------------------
@@ -2913,7 +2890,7 @@ service cloud.firestore {
     }
 
     function canClaimFamilyMemberInvite(d, ex, me) {
-      return ex.linkedUid == '' && ex.pendingInviteId != '' && ex.get('isMinorChild', false) != true && ex.get('childProfileId', '') == ''
+      return (ex.linkedUid == '' || ex.linkedUid == me) && ex.pendingInviteId != '' && ex.get('isMinorChild', false) != true && ex.get('childProfileId', '') == ''
         && d.linkedUid == me && diffOnly(['linkedUid', 'updatedAt'])
         && isAcceptedInviteByMe(ga(p1('familyInvitations', ex.pendingInviteId)));
     }
@@ -3035,39 +3012,31 @@ service cloud.firestore {
         );
     }
 
-    function canCreateKinProfileSuggestion(suggestionId) {
+    function canWriteKinProfileSuggestion(suggestionId) {
       let d = nw();
       let me = myUid();
-      return isValidId(suggestionId) && authed() && isValidKinProfileSuggestion(d, suggestionId)
-        && d.suggesterUid == me && d.status == 'pending' && d.reviewNote == '' && !('reviewedAt' in d)
-        && cNow() && uNow()
-        && exists(uPath(me))
-        && isEligibleKinMemberForSuggestion(gd(p2('users', me, 'familyMembers', d.targetMemberId)), d.targetUid)
-        && (
-          (d.targetUid == '' && d.targetIsLiving == true && d.permissionProofType == 'unjoined_living_private' && d.permissionProofId == d.targetMemberId && !('offeredAt' in d))
-          || (d.targetUid != '' && d.targetUid != me && d.targetIsLiving == true && ('offeredAt' in d) && d.offeredAt == now()
-            && !isBlockedBy(d.targetUid, me) && !isBlockedBy(me, d.targetUid)
-            && ((d.permissionProofType == 'branch_permission' && hasValidKinBranchProof(gd(p1('branchPermissions', d.permissionProofId)), d.targetUid))
-              || (d.permissionProofType == 'confirmed_invite' && hasValidKinInviteProof(gd(p1('familyInvitations', d.permissionProofId)), d.targetUid))))
-        );
-    }
-
-    function canUpdateKinProfileSuggestion() {
-      let d = nw();
-      let ex = old();
-      let me = myUid();
-      let k = d.diff(ex).affectedKeys();
-      return authed() && uNow()
-        && (
-          (ex.targetUid != '' && ex.targetUid == me && ex.status == 'pending'
-            && d.status in ['accepted', 'rejected'] && d.reviewNote is string && ('reviewedAt' in d) && d.reviewedAt == now()
-            && k.hasOnly(['status', 'reviewNote', 'reviewedAt', 'updatedAt']))
-          || (ex.suggesterUid == me && ex.targetUid == '' && ex.status == 'pending'
-            && isSid(d.targetUid) && d.targetUid != me && d.status == 'pending' && ('offeredAt' in d) && d.offeredAt == now()
-            && k.hasOnly(['targetUid', 'offeredAt', 'updatedAt'])
-            && isEligibleKinMemberForSuggestion(gd(p2('users', me, 'familyMembers', ex.targetMemberId)), d.targetUid)
-            && !isBlockedBy(d.targetUid, me) && !isBlockedBy(me, d.targetUid))
-        );
+      let isRelFix = d.kind == 'fact' && d.factField == 'relationshipCorrection';
+      return authed() && uNow() && (
+        resource == null
+          ? (isValidId(suggestionId) && isValidKinProfileSuggestion(d, suggestionId)
+            && d.suggesterUid == me && d.status == 'pending' && d.reviewNote == '' && !('reviewedAt' in d)
+            && d.targetIsLiving == true && cNow() && exists(uPath(me))
+            && ((isRelFix && d.permissionProofType == 'branch_permission' && d.targetMemberId == d.permissionProofId)
+              || isEligibleKinMemberForSuggestion(gd(p2('users', me, 'familyMembers', d.targetMemberId)), d.targetUid))
+            && ((!isRelFix && d.targetUid == '' && d.permissionProofType == 'unjoined_living_private' && d.permissionProofId == d.targetMemberId && !('offeredAt' in d))
+              || (d.targetUid != '' && d.targetUid != me && ('offeredAt' in d) && d.offeredAt == now()
+                && !isBlockedBy(d.targetUid, me) && !isBlockedBy(me, d.targetUid)
+                && ((d.permissionProofType == 'branch_permission' && hasKinBP(gd(p1('branchPermissions', d.permissionProofId)), d.targetUid, me, isRelFix))
+                  || (d.permissionProofType == 'confirmed_invite' && hasKinIP(gd(p1('familyInvitations', d.permissionProofId)), d.targetUid, me))))))
+          : ((old().targetUid == me && old().status == 'pending'
+              && d.status in ['accepted', 'rejected'] && d.reviewNote is string && ('reviewedAt' in d) && d.reviewedAt == now()
+              && diffOnly(['status', 'reviewNote', 'reviewedAt', 'updatedAt']))
+            || (old().suggesterUid == me && old().targetUid == '' && old().status == 'pending'
+              && isSid(d.targetUid) && d.targetUid != me && d.status == 'pending' && ('offeredAt' in d) && d.offeredAt == now()
+              && diffOnly(['targetUid', 'offeredAt', 'updatedAt'])
+              && isEligibleKinMemberForSuggestion(gd(p2('users', me, 'familyMembers', old().targetMemberId)), d.targetUid)
+              && !isBlockedBy(d.targetUid, me) && !isBlockedBy(me, d.targetUid)))
+      );
     }
 
     function canWriteFamilyEvent(eventId) {
@@ -3086,14 +3055,10 @@ service cloud.firestore {
                 || (d.isAutoGenerated == true && d.creatorUid == d.branchOwnerUid && d.recurrence == 'yearly'
                   && d.sourceKind in ['profile_birthday', 'profile_anniversary']
                   && ((d.sourceKind == 'profile_birthday' && eventId == ('auto_bday_' + me)) || (d.sourceKind == 'profile_anniversary' && eventId == ('auto_anniv_' + me))))))
-            : canUpdateFamilyEvent(d, old(), me)
+            : ((old().creatorUid in d.participantUids) && (old().branchOwnerUid in d.participantUids)
+              && (old().creatorUid == me || old().branchOwnerUid == me || isSharedBranchEditor(old().branchKey))
+              && diffOnly(['eventType', 'title', 'date', 'place', 'description', 'recurrence', 'sourceDate', 'participantUids', 'updatedAt']))
         );
-    }
-
-    function canUpdateFamilyEvent(d, ex, me) {
-      return (ex.creatorUid in d.participantUids) && (ex.branchOwnerUid in d.participantUids)
-        && (ex.creatorUid == me || ex.branchOwnerUid == me || isSharedBranchEditor(ex.branchKey))
-        && diffOnly(['eventType', 'title', 'date', 'place', 'description', 'recurrence', 'sourceDate', 'participantUids', 'updatedAt']);
     }
 
     // ---------------------------------------------------------

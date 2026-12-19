@@ -5908,9 +5908,10 @@ export async function getBranchesSharedWithMeFs(uid: string): Promise<SharedBran
   for (const perm of permDocs) {
     const branchKey = `${perm.ownerUid}__${perm.branchId}`;
     try {
-      const [branchSnap, membersSnap] = await Promise.all([
+      const [branchSnap, membersSnap, ownerProfileSnap] = await Promise.all([
         getDoc(doc(db, 'sharedBranches', branchKey)),
         getDocs(collection(db, 'sharedBranches', branchKey, 'members')),
+        getDoc(doc(db, 'sharedProfiles', perm.ownerUid)).catch(() => null),
       ]);
       if (!branchSnap.exists()) continue;
       const b = branchSnap.data() as SharedBranchDoc;
@@ -5949,10 +5950,36 @@ export async function getBranchesSharedWithMeFs(uid: string): Promise<SharedBran
           updatedAt: tsToIso(m.updatedAt),
         }));
 
+      const linkedViewerMember = members.find((m) => m.linkedUid === uid);
+      let viewerMemberNumericId: number | null =
+        linkedViewerMember && linkedViewerMember.sourceMemberNumericId > 0
+          ? linkedViewerMember.sourceMemberNumericId
+          : null;
+      if (viewerMemberNumericId === null && perm.invitationId) {
+        try {
+          const invSnap = await getDoc(doc(db, 'familyInvitations', perm.invitationId));
+          if (invSnap.exists()) {
+            const inv = invSnap.data() as FamilyInvitationDoc;
+            if (typeof inv.memberNumericId === 'number' && inv.memberNumericId > 0) {
+              viewerMemberNumericId = inv.memberNumericId;
+            }
+          }
+        } catch {
+          // Best-effort lookup only
+        }
+      }
+
+      const ownerProfile = ownerProfileSnap && ownerProfileSnap.exists()
+        ? (ownerProfileSnap.data() as SharedProfileDoc)
+        : null;
+
       summaries.push({
         branchKey,
         ownerUid: perm.ownerUid,
         ownerName: b.ownerName || perm.ownerName,
+        ownerGender: ownerProfile?.gender || null,
+        ownerAvatarUrl: ownerProfile?.avatarUrl || null,
+        viewerMemberNumericId,
         branchId: perm.branchId,
         branchScope: safeBranchScope(b.branchScope || perm.branchScope),
         branchRootPersonId: b.branchRootPersonId || perm.branchRootPersonId || 0,
@@ -9296,6 +9323,7 @@ export const KIN_SUGGESTION_FACT_LABELS: Record<KinSuggestionFactField, string> 
   languages: 'Spoken Languages',
   bio: 'About / Bio',
   lifeHighlight: 'Life Highlight',
+  relationshipCorrection: 'Relationship Correction',
 };
 
 const KIN_FACT_FIELD_MAX_LENGTH: Record<Exclude<KinSuggestionFactField, 'lifeHighlight'>, number> = {
@@ -9305,6 +9333,7 @@ const KIN_FACT_FIELD_MAX_LENGTH: Record<Exclude<KinSuggestionFactField, 'lifeHig
   originSummary: 200,
   languages: 240,
   bio: 1500,
+  relationshipCorrection: 600,
 };
 
 export interface KinSuggestionEligibility {
@@ -10081,6 +10110,115 @@ export async function createKinProfileSuggestionFs(
   };
 }
 
+export async function proposeSharedBranchRelationshipCorrectionFs(
+  suggesterUid: string,
+  input: {
+    ownerUid: string;
+    ownerName: string;
+    permissionId: string;
+    branchLabel: string;
+    subjectName: string;
+    currentRelationship: string;
+    proposedRelationship: string;
+    note?: string;
+  },
+): Promise<KinProfileSuggestionRecord> {
+  requireVerifiedCurrentUser();
+  const ownerUid = clamp(input.ownerUid, 128);
+  const permissionId = clamp(input.permissionId, 128);
+  const subjectName = clamp(input.subjectName, 120);
+  const currentRel = clamp(input.currentRelationship, 120);
+  const proposedRel = clamp(input.proposedRelationship, 120);
+  if (!ownerUid || ownerUid === suggesterUid) {
+    throw new Error('You can edit relationships in your own tree directly.');
+  }
+  if (!permissionId) {
+    throw new Error('An active shared branch permission is required to propose a correction.');
+  }
+  if (!subjectName || !proposedRel) {
+    throw new Error('Describe the relative and proposed relationship correction.');
+  }
+
+  const userSnap = await getUserDocFresh(suggesterUid).catch((err) =>
+    handleFirestoreError(err, OperationType.GET, `users/${suggesterUid}`),
+  );
+  const userData = userSnap.exists() ? (userSnap.data() as UserAccountDoc) : null;
+  const suggesterName =
+    clamp(userData?.displayName, 120) ||
+    clamp(`${userData?.firstName || ''} ${userData?.lastName || ''}`.trim(), 120) ||
+    'Family Member';
+
+  const sugId = generateSafeId('kinsug');
+  const cleanNote = clamp(input.note, 300);
+  const branchLabel = clamp(input.branchLabel, 120) || 'Shared Branch';
+  const factValue = clamp(
+    `${subjectName} (${branchLabel}): currently listed as ${currentRel || 'Unspecified'} → proposed: ${proposedRel}`,
+    600,
+  );
+  const ownerName = clamp(input.ownerName, 120) || 'Branch Owner';
+
+  const payload: Record<string, unknown> = {
+    id: sugId,
+    numericId: toNumericId(sugId),
+    suggesterUid,
+    suggesterName,
+    relationshipLabel: branchLabel,
+    targetUid: ownerUid,
+    targetMemberId: permissionId,
+    targetName: ownerName,
+    targetIsLiving: true,
+    permissionProofType: 'branch_permission',
+    permissionProofId: permissionId,
+    kind: 'fact',
+    factField: 'relationshipCorrection',
+    factValue,
+    note: cleanNote,
+    status: 'pending',
+    reviewNote: '',
+    offeredAt: serverTimestamp(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `kinProfileSuggestions/${sugId}`;
+  try {
+    await setDoc(doc(db, 'kinProfileSuggestions', sugId), payload);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (msg.includes('permission') || msg.includes('insufficient')) {
+      throw new Error(
+        'Could not send this correction proposal right now. Check that your branch access is still active.',
+      );
+    }
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    id: sugId,
+    numericId: toNumericId(sugId),
+    suggesterUid,
+    suggesterName,
+    relationshipLabel: branchLabel,
+    targetUid: ownerUid,
+    targetMemberId: permissionId,
+    targetName: ownerName,
+    targetIsLiving: true,
+    permissionProofType: 'branch_permission',
+    permissionProofId: permissionId,
+    kind: 'fact',
+    factField: 'relationshipCorrection',
+    factValue,
+    note: cleanNote,
+    status: 'pending',
+    reviewNote: '',
+    offeredAt: nowIso,
+    reviewedAt: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
 export async function offerPendingSuggestionsForJoinedRelativeFs(suggesterUid: string): Promise<number> {
   requireVerifiedCurrentUser();
   let offeredCount = 0;
@@ -10261,6 +10399,9 @@ export async function reviewKinProfileSuggestionFs(
         });
       } else if (sug.factField === 'originSummary') {
         await updateUserProfileFs(ownerUid, { originSummary: sug.factValue });
+      } else if (sug.factField === 'relationshipCorrection') {
+        // Relationship corrections are acknowledged without silently overwriting
+        // established family records; the branch owner applies any tree change explicitly.
       }
     }
   }

@@ -1,9 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bell,
   ChevronRight,
   MessageSquare,
+  MoreVertical,
   Search,
   Settings,
   Shield,
@@ -12,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
+import { GeoSmartBrandMark } from './GeoSmartBrandMark.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 import type { CommunityMembershipSummary } from '../types.ts';
 import type { WorkspaceSection } from '../lib/workspace-routes.ts';
@@ -25,6 +27,7 @@ interface NavigationProps {
   onSearchChange: (query: string) => void;
   onSearchSubmit?: () => void;
   onBack: () => void;
+  onNavigateHome: () => void;
   onNavigateProfile: () => void;
   onNavigateConnections: () => void;
   onNavigateSettings: () => void;
@@ -56,6 +59,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   onSearchChange,
   onSearchSubmit,
   onBack,
+  onNavigateHome,
   onNavigateProfile,
   onNavigateConnections,
   onNavigateSettings,
@@ -72,9 +76,11 @@ export const Navigation: React.FC<NavigationProps> = ({
   isPlatformAdmin,
 }) => {
   const { currentUser, userOverview } = useAuth();
-  const avatarButtonRef = useRef<HTMLButtonElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement>(null);
   const wasOpenRef = useRef(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
   const firstName = userOverview?.person?.firstName || '';
   const lastName = userOverview?.person?.lastName || '';
@@ -101,12 +107,31 @@ export const Navigation: React.FC<NavigationProps> = ({
       };
     } else if (wasOpenRef.current) {
       wasOpenRef.current = false;
-      avatarButtonRef.current?.focus();
+      menuButtonRef.current?.focus();
     }
     return undefined;
   }, [isProfileMenuOpen, onProfileMenuOpenChange]);
 
   const searchPlaceholder = !isDeeperScreen ? SEARCH_PLACEHOLDERS[section] : undefined;
+
+  useEffect(() => {
+    if (!searchPlaceholder) {
+      setMobileSearchOpen(false);
+    }
+  }, [searchPlaceholder]);
+
+  useEffect(() => {
+    if (mobileSearchOpen && searchPlaceholder) {
+      const timer = window.setTimeout(() => {
+        mobileSearchInputRef.current?.focus();
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [mobileSearchOpen, searchPlaceholder]);
+
+  const isMobileSearchActive = Boolean(searchPlaceholder && (mobileSearchOpen || searchQuery.length > 0));
+
   const managedSummaryText =
     managedCommunities.length === 1
       ? managedCommunities[0].community.name
@@ -122,8 +147,67 @@ export const Navigation: React.FC<NavigationProps> = ({
   return (
     <>
       <header className="relative z-30 h-16 shrink-0 bg-gs-bg border-b border-gs-border/60">
-        <div className="flex h-full items-center gap-1 px-2 pl-3 sm:px-4">
-          {/* Left slot: Avatar on top-level tabs, Back button on deeper screens */}
+        {/* Mobile expanded search bar overlay */}
+        {isMobileSearchActive && searchPlaceholder && (
+          <div className="flex md:hidden h-full items-center gap-1.5 px-2 pl-2">
+            <button
+              type="button"
+              onClick={() => {
+                onSearchChange('');
+                setMobileSearchOpen(false);
+              }}
+              aria-label="Close search"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-text transition hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+            >
+              <ArrowLeft className="h-6 w-6" strokeWidth={1.9} aria-hidden="true" />
+            </button>
+            <form
+              role="search"
+              className="flex min-w-0 flex-1 pr-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                onSearchSubmit?.();
+              }}
+            >
+              <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-[22px] bg-gs-field px-3.5 text-gs-muted focus-within:ring-2 focus-within:ring-gs-green">
+                <Search className="h-5 w-5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+                <input
+                  ref={mobileSearchInputRef}
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      onSearchChange('');
+                      setMobileSearchOpen(false);
+                    }
+                  }}
+                  placeholder={searchPlaceholder}
+                  aria-label={searchPlaceholder}
+                  className="min-w-0 flex-1 border-0 bg-transparent text-[15px] text-gs-text outline-none"
+                />
+                {searchQuery.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onSearchChange('')}
+                    aria-label="Clear search"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gs-muted hover:text-gs-text"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </label>
+            </form>
+          </div>
+        )}
+
+        {/* Standard single-row header (hidden on mobile only while mobile search is expanded) */}
+        <div
+          className={`${
+            isMobileSearchActive ? 'hidden md:flex' : 'flex'
+          } h-full items-center gap-1.5 px-2 pl-3 sm:px-4`}
+        >
+          {/* Left slot: GeoSmart brand alone on top-level tabs, Back button on deeper screens */}
           {isDeeperScreen ? (
             <button
               type="button"
@@ -135,41 +219,42 @@ export const Navigation: React.FC<NavigationProps> = ({
             </button>
           ) : (
             <button
-              ref={avatarButtonRef}
               type="button"
-              onClick={() => onProfileMenuOpenChange(true)}
-              aria-label="Open your profile menu"
-              aria-expanded={isProfileMenuOpen}
-              aria-haspopup="dialog"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full p-0 transition hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+              onClick={onNavigateHome}
+              aria-label="GeoSmart home"
+              className="inline-flex min-h-11 shrink-0 items-center rounded-xl px-1.5 transition hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
             >
-              <UserAvatar
-                firstName={firstName}
-                lastName={lastName}
-                displayName={displayName}
-                avatarUrl={userOverview?.profile?.avatarUrl}
-                avatarStyle={userOverview?.profile?.avatarStyle}
-                size="md"
-                showFrame={false}
-                showFlair={false}
-                fallbackClassName="bg-gs-green text-white font-bold text-[15px]"
-                className="h-11! w-11! text-[15px]"
-              />
+              <GeoSmartBrandMark showBadge={false} />
             </button>
           )}
 
-          {/* Centre slot: Search bar (Home, Family, Community) or Title (Discover / deeper screens) */}
-          <div className="flex min-w-0 flex-1 items-center px-1 sm:px-1.5">
-            {searchPlaceholder ? (
+          {/* Centre slot: Inline search bar on md+ (Home, Family, Community) or Title on deeper screens */}
+          <div className="flex min-w-0 flex-1 items-center px-1 sm:px-2">
+            {isDeeperScreen ? (
+              screenSubtitle ? (
+                <div className="min-w-0">
+                  <h1 className="m-0 truncate text-[16px] font-bold leading-tight text-gs-text">
+                    {screenTitle}
+                  </h1>
+                  <div className="truncate text-[12px] leading-tight text-gs-muted">
+                    {screenSubtitle}
+                  </div>
+                </div>
+              ) : (
+                <h1 className="m-0 truncate text-[20px] sm:text-[22px] font-bold text-gs-text">
+                  {screenTitle}
+                </h1>
+              )
+            ) : searchPlaceholder ? (
               <form
                 role="search"
-                className="flex min-w-0 flex-1"
+                className="hidden md:flex min-w-0 flex-1 max-w-xl"
                 onSubmit={(e) => {
                   e.preventDefault();
                   onSearchSubmit?.();
                 }}
               >
-                <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-[22px] bg-gs-field px-3 sm:px-3.5 text-gs-muted focus-within:ring-2 focus-within:ring-gs-green">
+                <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-[22px] bg-gs-field px-3.5 text-gs-muted focus-within:ring-2 focus-within:ring-gs-green">
                   <Search className="h-5 w-5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
                   <input
                     type="search"
@@ -177,7 +262,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                     onChange={(e) => onSearchChange(e.target.value)}
                     placeholder={searchPlaceholder}
                     aria-label={searchPlaceholder}
-                    className="min-w-0 flex-1 border-0 bg-transparent text-[14px] sm:text-[15px] text-gs-text outline-none"
+                    className="min-w-0 flex-1 border-0 bg-transparent text-[15px] text-gs-text outline-none"
                   />
                   {searchQuery.length > 0 && (
                     <button
@@ -191,24 +276,26 @@ export const Navigation: React.FC<NavigationProps> = ({
                   )}
                 </label>
               </form>
-            ) : screenSubtitle ? (
-              <div className="min-w-0">
-                <h1 className="m-0 truncate text-[16px] font-bold leading-tight text-gs-text">
-                  {screenTitle}
-                </h1>
-                <div className="truncate text-[12px] leading-tight text-gs-muted">
-                  {screenSubtitle}
-                </div>
-              </div>
             ) : (
-              <h1 className="m-0 truncate text-[20px] sm:text-[22px] font-bold text-gs-text">
+              <span className="hidden md:block truncate text-[16px] font-semibold text-gs-muted">
                 {screenTitle}
-              </h1>
+              </span>
             )}
           </div>
 
-          {/* Right slot: Messages & Notifications */}
+          {/* Right slot: Mobile Search trigger + Messages & Notifications */}
           <div className="flex shrink-0 items-center">
+            {searchPlaceholder && (
+              <button
+                type="button"
+                onClick={() => setMobileSearchOpen(true)}
+                aria-label={searchPlaceholder}
+                className="flex md:hidden h-11 w-11 items-center justify-center rounded-full text-gs-text transition hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+              >
+                <Search className="h-6 w-6" strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onNavigateMessages}
@@ -242,13 +329,38 @@ export const Navigation: React.FC<NavigationProps> = ({
                 </span>
               )}
             </button>
+
+            <button
+              ref={menuButtonRef}
+              type="button"
+              onClick={() => onProfileMenuOpenChange(true)}
+              aria-label={
+                connectionsWaitingCount > 0
+                  ? `Menu, ${connectionsWaitingCount} connection ${connectionsWaitingCount === 1 ? 'request' : 'requests'} waiting`
+                  : 'Open profile and menu'
+              }
+              aria-expanded={isProfileMenuOpen}
+              aria-haspopup="dialog"
+              className={`relative flex h-11 w-11 items-center justify-center rounded-full transition hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green ${
+                isProfileMenuOpen || section === 'profile' || section === 'settings' || section === 'connections'
+                  ? 'text-gs-green'
+                  : 'text-gs-text'
+              }`}
+            >
+              <MoreVertical className="h-6 w-6" strokeWidth={1.8} aria-hidden="true" />
+              {connectionsWaitingCount > 0 && (
+                <span className="absolute right-1 top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-[9px] bg-gs-ochre px-1 text-[11px] font-bold text-white tabular-nums">
+                  {connectionsWaitingCount > 99 ? '99+' : connectionsWaitingCount}
+                </span>
+              )}
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Left-slide Profile Menu Drawer */}
+      {/* Right-slide Profile & Shortcuts Menu Drawer */}
       {isProfileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex">
+        <div className="fixed inset-0 z-50 flex justify-end">
           {/* Dimmed backdrop */}
           <div
             aria-hidden="true"
@@ -260,8 +372,8 @@ export const Navigation: React.FC<NavigationProps> = ({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Profile menu"
-            className="relative z-10 flex h-full w-[310px] max-w-[85vw] flex-col gap-2 bg-gs-surface px-4 py-6 text-gs-text shadow-[2px_0_12px_rgba(0,0,0,0.2)] overflow-y-auto"
+            aria-label="Profile and menu"
+            className="relative z-10 flex h-full w-[310px] max-w-[85vw] flex-col gap-2 bg-gs-surface px-4 py-6 text-gs-text shadow-[-2px_0_12px_rgba(0,0,0,0.2)] overflow-y-auto"
           >
             <button
               ref={closeButtonRef}
@@ -390,6 +502,11 @@ export const Navigation: React.FC<NavigationProps> = ({
                 </button>
               )}
             </nav>
+
+            <div className="mt-auto border-t border-gs-border pt-4 px-1 flex items-center justify-between">
+              <GeoSmartBrandMark size="sm" />
+              <span className="text-[12px] text-gs-muted">Private &amp; family-first</span>
+            </div>
           </div>
         </div>
       )}

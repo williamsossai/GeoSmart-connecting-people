@@ -2,7 +2,6 @@ import {
   doc,
   getDoc,
   increment,
-  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -296,70 +295,66 @@ const WEEKLY_DELTA_FIELD_MAP: Array<[keyof WeeklyMetricDeltas, string]> = [
   ['accountDeletions', 'accountDeletionsCount'],
 ];
 
+const SUMMARY_CORE_DELTA_FIELD_MAP: Array<[keyof SummaryMetricDeltas, string]> = [
+  ['totalUsers', 'totalUsersCount'],
+  ['usersWithHomePlace', 'usersWithHomePlaceCount'],
+  ['returningUsers', 'returningUsersCount'],
+  ['invitationsSent', 'invitationsSentCount'],
+  ['invitationsAccepted', 'invitationsAcceptedCount'],
+];
+
+const WEEKLY_CORE_DELTA_FIELD_MAP: Array<[keyof WeeklyMetricDeltas, string]> = [
+  ['activeFamilies', 'activeFamiliesCount'],
+  ['returningUsers', 'returningUsersCount'],
+  ['invitationsSent', 'invitationsSentCount'],
+  ['invitationsAccepted', 'invitationsAcceptedCount'],
+];
+
 async function incrementSummaryCounters(deltas: SummaryMetricDeltas): Promise<void> {
   const path = 'internalMetricSummary/global';
-  const payload: Record<string, unknown> = {
+  const summaryRef = doc(db, 'internalMetricSummary', 'global');
+  const combinedPayload: Record<string, unknown> = {
     id: 'global',
-    totalUsersCount: increment(deltas.totalUsers ?? 0),
-    usersWithHomePlaceCount: increment(deltas.usersWithHomePlace ?? 0),
-    returningUsersCount: increment(deltas.returningUsers ?? 0),
-    invitationsSentCount: increment(deltas.invitationsSent ?? 0),
-    invitationsAcceptedCount: increment(deltas.invitationsAccepted ?? 0),
+    updatedAt: serverTimestamp(),
+  };
+  const positivePayload: Record<string, unknown> = {
+    id: 'global',
     updatedAt: serverTimestamp(),
   };
 
+  let hasPositiveDelta = false;
   let hasNegativeDelta = false;
-  for (const [key, field] of SUMMARY_DELTA_FIELD_MAP) {
+  for (const [key, field] of [...SUMMARY_CORE_DELTA_FIELD_MAP, ...SUMMARY_DELTA_FIELD_MAP]) {
     const val = deltas[key];
     if (typeof val === 'number' && val !== 0) {
-      if (val < 0) hasNegativeDelta = true;
-      payload[field] = increment(val);
+      combinedPayload[field] = increment(val);
+      if (val > 0) {
+        positivePayload[field] = increment(val);
+        hasPositiveDelta = true;
+      } else {
+        hasNegativeDelta = true;
+      }
     }
   }
-  if ((deltas.totalUsers ?? 0) < 0 || (deltas.usersWithHomePlace ?? 0) < 0) {
-    hasNegativeDelta = true;
-  }
+
+  if (!hasPositiveDelta && !hasNegativeDelta) return;
 
   try {
     if (!hasNegativeDelta) {
-      await setDoc(doc(db, 'internalMetricSummary', 'global'), payload, { merge: true });
+      await setDoc(summaryRef, positivePayload, { merge: true });
       return;
     }
 
-    // Clamp decrements at 0 in a transaction so rules nnInt() never rejects a decrement on 0
-    const summaryRef = doc(db, 'internalMetricSummary', 'global');
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(summaryRef);
-      const prev = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
-      const next: Record<string, unknown> = {
-        id: 'global',
-        totalUsersCount: Math.max(0, Math.trunc(Number(prev.totalUsersCount || 0)) + (deltas.totalUsers ?? 0)),
-        usersWithHomePlaceCount: Math.max(
-          0,
-          Math.trunc(Number(prev.usersWithHomePlaceCount || 0)) + (deltas.usersWithHomePlace ?? 0),
-        ),
-        returningUsersCount: Math.max(
-          0,
-          Math.trunc(Number(prev.returningUsersCount || 0)) + (deltas.returningUsers ?? 0),
-        ),
-        invitationsSentCount: Math.max(
-          0,
-          Math.trunc(Number(prev.invitationsSentCount || 0)) + (deltas.invitationsSent ?? 0),
-        ),
-        invitationsAcceptedCount: Math.max(
-          0,
-          Math.trunc(Number(prev.invitationsAcceptedCount || 0)) + (deltas.invitationsAccepted ?? 0),
-        ),
-        updatedAt: serverTimestamp(),
-      };
-      for (const [key, field] of SUMMARY_DELTA_FIELD_MAP) {
-        const val = deltas[key];
-        if (typeof val === 'number' && val !== 0) {
-          next[field] = Math.max(0, Math.trunc(Number(prev[field] || 0)) + val);
-        }
+    // Non-admin users cannot read internalMetricSummary/global, so never use a read-modify-write
+    // transaction here. Apply the atomic update directly; if a counter is already at 0 (or the doc
+    // does not exist yet), fall back to applying any positive deltas without failing the user flow.
+    try {
+      await updateDoc(summaryRef, combinedPayload);
+    } catch {
+      if (hasPositiveDelta) {
+        await setDoc(summaryRef, positivePayload, { merge: true });
       }
-      tx.set(summaryRef, next, { merge: true });
-    });
+    }
   } catch (error) {
     handleMetricWriteError(error, OperationType.WRITE, path);
   }
@@ -375,18 +370,17 @@ async function incrementWeeklyCounters(
     weekKey: weekInfo.weekKey,
     weekStartIso: weekInfo.weekStartIso,
     weekEndIso: weekInfo.weekEndIso,
-    activeFamiliesCount: increment(deltas.activeFamilies ?? 0),
-    returningUsersCount: increment(deltas.returningUsers ?? 0),
-    invitationsSentCount: increment(deltas.invitationsSent ?? 0),
-    invitationsAcceptedCount: increment(deltas.invitationsAccepted ?? 0),
     updatedAt: serverTimestamp(),
   };
-  for (const [key, field] of WEEKLY_DELTA_FIELD_MAP) {
+  let hasDelta = false;
+  for (const [key, field] of [...WEEKLY_CORE_DELTA_FIELD_MAP, ...WEEKLY_DELTA_FIELD_MAP]) {
     const val = deltas[key];
     if (typeof val === 'number' && val > 0) {
       payload[field] = increment(val);
+      hasDelta = true;
     }
   }
+  if (!hasDelta) return;
   try {
     await setDoc(doc(db, 'internalWeeklyMetrics', weekInfo.weekId), payload, { merge: true });
   } catch (error) {
@@ -540,15 +534,7 @@ export async function recordHomePlaceTransitionMetricFs(
 
   if (hadHomePlace && !hasHomePlace && readLocalMarker(markerKey) === '1') {
     removeLocalMarker(markerKey);
-    const path = 'internalMetricSummary/global';
-    try {
-      await updateDoc(doc(db, 'internalMetricSummary', 'global'), {
-        usersWithHomePlaceCount: increment(-1),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleMetricWriteError(error, OperationType.UPDATE, path);
-    }
+    await incrementSummaryCounters({ usersWithHomePlace: -1 });
   }
 }
 
@@ -581,37 +567,7 @@ export async function recordCommunityProposedMetricFs(): Promise<void> {
 }
 
 export async function recordCommunityActivatedMetricFs(): Promise<void> {
-  const path = 'internalMetricSummary/global';
-  const summaryRef = doc(db, 'internalMetricSummary', 'global');
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(summaryRef);
-      if (!snap.exists()) {
-        tx.set(summaryRef, {
-          id: 'global',
-          totalUsersCount: 0,
-          usersWithHomePlaceCount: 0,
-          returningUsersCount: 0,
-          invitationsSentCount: 0,
-          invitationsAcceptedCount: 0,
-          communitiesFormingCount: 0,
-          communitiesActiveCount: 1,
-          updatedAt: serverTimestamp(),
-        });
-        return;
-      }
-      const prev = snap.data() as Record<string, unknown>;
-      const curForming = Math.max(0, Math.trunc(Number(prev.communitiesFormingCount || 0)));
-      const curActive = Math.max(0, Math.trunc(Number(prev.communitiesActiveCount || 0)));
-      tx.update(summaryRef, {
-        communitiesFormingCount: Math.max(0, curForming - 1),
-        communitiesActiveCount: curActive + 1,
-        updatedAt: serverTimestamp(),
-      });
-    });
-  } catch (error) {
-    handleMetricWriteError(error, OperationType.WRITE, path);
-  }
+  await incrementSummaryCounters({ communitiesForming: -1, communitiesActive: 1 });
 }
 
 export async function recordStewardAppointedMetricFs(): Promise<void> {
@@ -637,23 +593,7 @@ export async function recordDirectoryListingDeltaMetricFs(delta: 1 | -1): Promis
     return;
   }
 
-  const path = 'internalMetricSummary/global';
-  const summaryRef = doc(db, 'internalMetricSummary', 'global');
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(summaryRef);
-      if (!snap.exists()) return;
-      const prev = snap.data() as Record<string, unknown>;
-      const cur = Math.max(0, Math.trunc(Number(prev.directoryListingsCount || 0)));
-      if (cur <= 0) return;
-      tx.update(summaryRef, {
-        directoryListingsCount: cur - 1,
-        updatedAt: serverTimestamp(),
-      });
-    });
-  } catch (error) {
-    handleMetricWriteError(error, OperationType.WRITE, path);
-  }
+  await incrementSummaryCounters({ directoryListings: -1 });
 }
 
 export async function recordDisputeOpenedMetricFs(): Promise<void> {

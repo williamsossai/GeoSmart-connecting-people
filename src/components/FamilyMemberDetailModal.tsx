@@ -56,6 +56,7 @@ import {
   createFamilyInvitationFs,
   listBlockedRelativesFs,
   parsePlaceTargetFromLabel,
+  proposeSharedBranchRelationshipCorrectionFs,
   recordBranchShareChannelFs,
   unblockRelativeFs,
   updateFamilyRelationshipFs,
@@ -84,6 +85,7 @@ interface FamilyMemberDetailModalProps {
   onNavigateToPlaces?: () => void;
   onOpenPlace?: (target: PlaceTarget) => void;
   initialEditOpen?: boolean;
+  onEditSharedBranchMember?: (branchKey: string, memberId: string) => void;
 }
 
 export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = ({
@@ -99,11 +101,14 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   onNavigateToPlaces,
   onOpenPlace,
   initialEditOpen = false,
+  onEditSharedBranchMember,
 }) => {
   const { currentUser } = useAuth();
   if (!node) return null;
 
   const isSelf = Boolean(node.isSelf);
+  const sharedMeta = node.sharedBranchMeta || null;
+  const isSharedBranchNode = Boolean(sharedMeta && !isSelf);
   const fullName = `${node.firstName} ${node.lastName}`.trim();
 
   // Invite states
@@ -183,8 +188,14 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   const [disconnecting, setDisconnecting] = useState(false);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
 
-  // Suggest trait/fact & relative blocking states
+  // Suggest trait/fact, relationship correction & relative blocking states
   const [suggestModalOpen, setSuggestModalOpen] = useState(false);
+  const [relFixModalOpen, setRelFixModalOpen] = useState(false);
+  const [relFixProposed, setRelFixProposed] = useState('');
+  const [relFixNote, setRelFixNote] = useState('');
+  const [relFixSubmitting, setRelFixSubmitting] = useState(false);
+  const [relFixError, setRelFixError] = useState<string | null>(null);
+  const [relFixSentMsg, setRelFixSentMsg] = useState<string | null>(null);
   const [isBlockedRelative, setIsBlockedRelative] = useState(false);
   const [blockedRecordId, setBlockedRecordId] = useState<string | null>(null);
   const [confirmBlockRelative, setConfirmBlockRelative] = useState(false);
@@ -511,8 +522,64 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
     }
   };
 
+  const handleSubmitRelFix = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser?.uid || !sharedMeta) return;
+    if (!relFixProposed.trim()) {
+      setRelFixError('Describe what the relationship should be.');
+      return;
+    }
+    setRelFixSubmitting(true);
+    setRelFixError(null);
+    try {
+      await proposeSharedBranchRelationshipCorrectionFs(currentUser.uid, {
+        ownerUid: sharedMeta.ownerUid,
+        ownerName: sharedMeta.ownerName,
+        permissionId: sharedMeta.permissionId,
+        branchLabel: sharedMeta.branchLabel,
+        subjectName: fullName,
+        currentRelationship: `${getDisplayRelationshipLabel(node)} (${sharedMeta.structuralContextLabel})`,
+        proposedRelationship: relFixProposed.trim(),
+        note: relFixNote.trim() || undefined,
+      });
+      setRelFixModalOpen(false);
+      setRelFixProposed('');
+      setRelFixNote('');
+      setRelFixSentMsg(
+        `Correction proposal sent to ${sharedMeta.ownerName}. Nothing was changed without their review.`,
+      );
+    } catch (err) {
+      setRelFixError(
+        formatFirestoreUiError(err, 'Could not send your relationship correction proposal right now.'),
+      );
+    } finally {
+      setRelFixSubmitting(false);
+    }
+  };
+
   const overflowItems: OverflowMenuItem[] = [];
-  if (!isSelf && canEditNotes) {
+  if (isSharedBranchNode && sharedMeta) {
+    if (sharedMeta.ownerUid !== currentUser?.uid) {
+      overflowItems.push({
+        id: 'propose-rel-correction',
+        label: 'Propose relationship correction',
+        icon: <HelpCircle className="w-4 h-4" />,
+        onClick: () => {
+          setRelFixError(null);
+          setRelFixModalOpen(true);
+        },
+      });
+    }
+    if (sharedMeta.myPermission === 'edit' && sharedMeta.memberId && onEditSharedBranchMember) {
+      overflowItems.push({
+        id: 'edit-shared-member',
+        label: 'Edit in shared branch',
+        icon: <Pencil className="w-4 h-4" />,
+        onClick: () => onEditSharedBranchMember(sharedMeta.branchKey, sharedMeta.memberId!),
+      });
+    }
+  }
+  if (!isSelf && !isSharedBranchNode && canEditNotes) {
     overflowItems.push({
       id: 'edit-note',
       label: node.notes ? 'Edit note' : 'Add note',
@@ -520,7 +587,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       onClick: () => openEditPopup('note'),
     });
   }
-  if (!isSelf && canEditUnclaimedProfile && !node.isLiving) {
+  if (!isSelf && !isSharedBranchNode && canEditUnclaimedProfile && !node.isLiving) {
     overflowItems.push({
       id: 'edit-roots-dates',
       label:
@@ -531,7 +598,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       onClick: () => openEditPopup('roots_dates'),
     });
   }
-  if (!isSelf && (node.relationshipId || node.personId)) {
+  if (!isSelf && !isSharedBranchNode && (node.relationshipId || node.personId)) {
     overflowItems.push({
       id: 'edit-member',
       label: canEditUnclaimedProfile
@@ -545,6 +612,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   }
   if (
     !isSelf &&
+    !isSharedBranchNode &&
     node.relationshipConfidence === 'unconfirmed' &&
     (node.relationshipId || node.personId)
   ) {
@@ -556,7 +624,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       onClick: () => void handleQuickConfirmStatus(),
     });
   }
-  if (onAddRelativeFor) {
+  if (onAddRelativeFor && !isSharedBranchNode) {
     overflowItems.push({
       id: 'extend-lineage',
       label: 'Grow family branch',
@@ -570,7 +638,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       },
     });
   }
-  if (!isSelf && !node.hasAccount && node.isLiving && !isMinorNode && !isBlockedRelative) {
+  if (!isSelf && !isSharedBranchNode && !node.hasAccount && node.isLiving && !isMinorNode && !isBlockedRelative) {
     overflowItems.push({
       id: 'invite-member',
       label: `Invite ${node.firstName} to GeoSmart`,
@@ -583,7 +651,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       },
     });
   }
-  if (!isSelf && node.isLiving && !isMinorNode && node.relationshipConfidence === 'confirmed' && !isBlockedRelative) {
+  if (!isSelf && !isSharedBranchNode && node.isLiving && !isMinorNode && node.relationshipConfidence === 'confirmed' && !isBlockedRelative) {
     overflowItems.push({
       id: 'suggest-trait-fact',
       label: `Suggest trait or fact for ${node.firstName}`,
@@ -597,7 +665,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       },
     });
   }
-  if (canSilentBlock) {
+  if (canSilentBlock && !isSharedBranchNode) {
     overflowItems.push(
       isBlockedRelative
         ? {
@@ -639,7 +707,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
           },
     );
   }
-  if (!isSelf && (node.relationshipId || node.personId)) {
+  if (!isSelf && !isSharedBranchNode && (node.relationshipId || node.personId)) {
     overflowItems.push({
       id: 'disconnect-member',
       label: 'Disconnect',
@@ -761,7 +829,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   const showPrimaryMessageBtn =
     !isSelf && !isMinorNode && node.isLiving && node.hasAccount && !isBlockedRelative && Boolean(onMessage);
   const showPrimaryInviteBtn =
-    !isSelf && !isMinorNode && node.isLiving && !node.hasAccount && !isBlockedRelative;
+    !isSelf && !isSharedBranchNode && !isMinorNode && node.isLiving && !node.hasAccount && !isBlockedRelative;
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-3 pb-12 space-y-3 bg-gs-bg">
@@ -855,11 +923,64 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
         )}
       </section>
 
+      {/* Shared branch provenance & relationship-correction controls */}
+      {isSharedBranchNode && sharedMeta && (
+        <section className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-2.5">
+          <div className="space-y-0.5">
+            <p className="text-[13px] font-bold text-gs-text">
+              Shared from {sharedMeta.branchLabel}
+            </p>
+            <p className="text-[12px] text-gs-muted leading-relaxed">
+              Owner: {sharedMeta.ownerName} · {formatPermissionLabel(sharedMeta.myPermission)}
+              {sharedMeta.structuralContextLabel ? ` · ${sharedMeta.structuralContextLabel}` : ''}
+            </p>
+          </div>
+          {relFixSentMsg && (
+            <div
+              role="status"
+              className="rounded-xl bg-gs-success-bg px-3 py-2 text-[12px] font-medium text-gs-success-fg flex items-center gap-2"
+            >
+              <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{relFixSentMsg}</span>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {sharedMeta.ownerUid !== currentUser?.uid && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRelFixError(null);
+                  setRelFixModalOpen(true);
+                }}
+                className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-[22px] border border-gs-border bg-gs-bg hover:bg-gs-field px-4 text-xs font-semibold text-gs-text transition"
+              >
+                <HelpCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Propose relationship correction</span>
+              </button>
+            )}
+            {sharedMeta.myPermission === 'edit' && sharedMeta.memberId && onEditSharedBranchMember && (
+              <button
+                type="button"
+                onClick={() => onEditSharedBranchMember(sharedMeta.branchKey, sharedMeta.memberId!)}
+                className="min-h-11 inline-flex items-center justify-center gap-1.5 rounded-[22px] bg-gs-green hover:opacity-95 px-4 text-xs font-bold text-white transition"
+              >
+                <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Edit in shared branch</span>
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* Quiet status banners */}
       {!isSelf && node.relationshipConfidence === 'unconfirmed' && (
         <div className="rounded-xl border border-gs-warning-border bg-gs-warning-bg px-3.5 py-2.5 flex items-center gap-2 text-[13px] font-medium text-gs-warning-fg">
           <HelpCircle className="w-4 h-4 shrink-0" />
-          <span>Relationship marked as unconfirmed — confirm from the menu when verified.</span>
+          <span>
+            {isSharedBranchNode
+              ? 'Relationship marked as unconfirmed by the branch owner.'
+              : 'Relationship marked as unconfirmed — confirm from the menu when verified.'}
+          </span>
         </div>
       )}
 
@@ -2254,6 +2375,81 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
           node={node}
           onSubmitted={onUpdated}
         />
+      )}
+
+      {relFixModalOpen && sharedMeta && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-gs-surface rounded-2xl border border-gs-border shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-gs-border flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-gs-text">Propose relationship correction</h3>
+                <p className="text-xs text-gs-muted truncate">
+                  Sent to {sharedMeta.ownerName} for review · does not silently change records
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close relationship correction form"
+                onClick={() => setRelFixModalOpen(false)}
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field hover:text-gs-text"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSubmitRelFix} className="p-5 space-y-4">
+              <div className="rounded-xl border border-gs-border bg-gs-bg px-3.5 py-2.5 text-xs text-gs-muted space-y-0.5">
+                <p className="font-semibold text-gs-text">{fullName}</p>
+                <p>
+                  Current: {getDisplayRelationshipLabel(node)} · {sharedMeta.structuralContextLabel}
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gs-text mb-1">
+                  Proposed relationship *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={relFixProposed}
+                  onChange={(e) => setRelFixProposed(e.target.value)}
+                  placeholder="e.g. Aunt (Williams's sister), or Cousin"
+                  className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-sm text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gs-text mb-1">
+                  Note for {sharedMeta.ownerName} (Optional)
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={300}
+                  value={relFixNote}
+                  onChange={(e) => setRelFixNote(e.target.value)}
+                  placeholder="Explain who they are connected to or what needs updating..."
+                  className="w-full rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-sm text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green resize-none"
+                />
+              </div>
+              {relFixError && <p className="text-xs text-gs-error-fg">{relFixError}</p>}
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setRelFixModalOpen(false)}
+                  className="min-h-11 rounded-[22px] border border-gs-border bg-gs-surface px-4 text-xs font-semibold text-gs-text hover:bg-gs-field"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={relFixSubmitting}
+                  className="min-h-11 rounded-[22px] bg-gs-green hover:opacity-95 px-5 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  {relFixSubmitting ? 'Sending…' : 'Send proposal'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

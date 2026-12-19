@@ -93,7 +93,9 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
       if (decision === 'accept') {
         await onAccepted();
         showTempNotice(
-          `Added suggestion from ${sug.suggesterName} to your profile (your privacy setting was kept).`,
+          sug.factField === 'relationshipCorrection'
+            ? `Accepted relationship correction note from ${sug.suggesterName}. Update the relationship in your Family tab when ready.`
+            : `Added suggestion from ${sug.suggesterName} to your profile (your privacy setting was kept).`,
         );
       } else {
         showTempNotice(`Declined suggestion from ${sug.suggesterName}.`);
@@ -291,6 +293,11 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                         <p className="text-sm text-gs-text whitespace-pre-line leading-relaxed">
                           {sug.factValue}
                         </p>
+                        {sug.factField === 'relationshipCorrection' && (
+                          <p className="text-[11px] text-gs-muted pt-0.5">
+                            Reviewing this proposal never silently changes your family tree. Update the relationship in your Family tab if you agree.
+                          </p>
+                        )}
                       </div>
                     )}
 
@@ -338,7 +345,13 @@ export const KinSuggestionsInbox: React.FC<KinSuggestionsInboxProps> = ({ uid, o
                       className="min-h-11 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-xs font-bold whitespace-nowrap transition disabled:opacity-60"
                     >
                       <Check className="w-4 h-4" aria-hidden="true" />
-                      <span>{isBusy ? 'Saving…' : 'Accept & add'}</span>
+                      <span>
+                        {isBusy
+                          ? 'Saving…'
+                          : sug.factField === 'relationshipCorrection'
+                          ? 'Accept note'
+                          : 'Accept & add'}
+                      </span>
                     </button>
                     <button
                       type="button"

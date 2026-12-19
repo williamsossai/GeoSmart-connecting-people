@@ -49,6 +49,13 @@ import {
   filterFamilyTreeGraph,
   getFamilyTreeFilterOptions,
 } from '../lib/family-tree-list.ts';
+import {
+  buildConnectedFamilyTree,
+  buildPerspectiveSharedBranchTree,
+  type PerspectiveSharedBranchResult,
+} from '../lib/shared-branch-tree.ts';
+
+import type { ChartViewportSnapshot } from './FamilyTreeCanvas.tsx';
 
 const FamilyTreeCanvas = lazy(() =>
   import('./FamilyTreeCanvas.tsx').then((m) => ({ default: m.FamilyTreeCanvas })),
@@ -158,6 +165,15 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
   // Tree view mode ('canvas' = Chart | 'hierarchy' = Lineage | 'list' = List) + branch selector
   const [treeViewMode, setTreeViewMode] = useState<'canvas' | 'hierarchy' | 'list'>('canvas');
   const [selectedBranchKey, setSelectedBranchKey] = useState<string>('own');
+  const [isChartFullScreen, setIsChartFullScreen] = useState(false);
+  const chartViewportRef = useRef<ChartViewportSnapshot | null>(null);
+
+  useEffect(() => {
+    if (subView !== 'tree' || treeViewMode !== 'canvas') {
+      setIsChartFullScreen(false);
+      chartViewportRef.current = null;
+    }
+  }, [subView, treeViewMode]);
 
   // Data states
   const [treeData, setTreeData] = useState<FamilyTreeGraph | null>(null);
@@ -707,9 +723,45 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     return surname ? `${surname} branch` : 'Your branch';
   }, [treeData?.self.lastName, userOverview?.profile.lastName]);
 
+  const connectedTreeBundle = useMemo(() => {
+    if (!treeData || !currentUser?.uid) return null;
+    return buildConnectedFamilyTree(treeData, sharedBranches, currentUser.uid);
+  }, [treeData, sharedBranches, currentUser?.uid]);
+
+  const perspectiveSharedBranchMap = useMemo(() => {
+    const map = new Map<string, PerspectiveSharedBranchResult>();
+    if (!currentUser?.uid) return map;
+    const viewerCtx = {
+      uid: currentUser.uid,
+      firstName: treeData?.self.firstName || userOverview?.profile.firstName || 'You',
+      lastName: treeData?.self.lastName || userOverview?.profile.lastName || '',
+      gender: treeData?.self.gender || userOverview?.profile.gender || 'unspecified',
+      avatarUrl: treeData?.self.avatarUrl || userOverview?.profile.avatarUrl || null,
+      placeOfOrigin: treeData?.self.placeOfOrigin || null,
+    };
+    for (const branch of sharedBranches) {
+      map.set(branch.branchKey, buildPerspectiveSharedBranchTree(branch, viewerCtx, treeData));
+    }
+    return map;
+  }, [
+    sharedBranches,
+    currentUser?.uid,
+    treeData,
+    userOverview?.profile.firstName,
+    userOverview?.profile.lastName,
+    userOverview?.profile.gender,
+    userOverview?.profile.avatarUrl,
+  ]);
+
+  const baseFamilyTree = useMemo(() => {
+    if (!treeData) return null;
+    if (selectedBranchKey === 'own_only') return treeData;
+    return connectedTreeBundle?.tree || treeData;
+  }, [treeData, connectedTreeBundle, selectedBranchKey]);
+
   const treeFilterOptions = useMemo(
-    () => (treeData ? getFamilyTreeFilterOptions(treeData) : []),
-    [treeData],
+    () => (baseFamilyTree ? getFamilyTreeFilterOptions(baseFamilyTree) : []),
+    [baseFamilyTree],
   );
 
   const lineageTreeFilterOptions = useMemo(
@@ -724,27 +776,43 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
 
   const activeSharedBranch = useMemo(
     () =>
-      selectedBranchKey !== 'own' && !selectedBranchKey.startsWith('group:')
+      selectedBranchKey !== 'own' &&
+      selectedBranchKey !== 'own_only' &&
+      !selectedBranchKey.startsWith('group:')
         ? sharedBranches.find((b) => b.branchKey === selectedBranchKey) || null
         : null,
     [selectedBranchKey, sharedBranches],
   );
 
+  const activeSharedBranchPerspective = useMemo(
+    () => (activeSharedBranch ? perspectiveSharedBranchMap.get(activeSharedBranch.branchKey) || null : null),
+    [activeSharedBranch, perspectiveSharedBranchMap],
+  );
+
   const effectiveTreeFilterKey = useMemo(() => {
     if (selectedBranchKey === 'own') return 'own';
+    if (selectedBranchKey === 'own_only' && (connectedTreeBundle?.addedSharedCount || 0) > 0) {
+      return 'own_only';
+    }
     if (activeSharedBranch) return selectedBranchKey;
     if (treeFilterOptions.some((o) => o.key === selectedBranchKey)) {
       return selectedBranchKey;
     }
     return 'own';
-  }, [selectedBranchKey, activeSharedBranch, treeFilterOptions]);
+  }, [selectedBranchKey, activeSharedBranch, treeFilterOptions, connectedTreeBundle?.addedSharedCount]);
 
-  const filteredTreeResult = useMemo(
-    () => (treeData ? filterFamilyTreeGraph(treeData, effectiveTreeFilterKey) : null),
-    [treeData, effectiveTreeFilterKey],
-  );
+  const filteredTreeResult = useMemo(() => {
+    if (!baseFamilyTree) return null;
+    const filterKey = effectiveTreeFilterKey === 'own_only' ? 'own' : effectiveTreeFilterKey;
+    return filterFamilyTreeGraph(baseFamilyTree, filterKey);
+  }, [baseFamilyTree, effectiveTreeFilterKey]);
 
-  const totalTreePeopleCount = treeData ? treeData.nodes.length : 0;
+  const totalTreePeopleCount = connectedTreeBundle
+    ? connectedTreeBundle.tree.nodes.length
+    : treeData
+    ? treeData.nodes.length
+    : 0;
+  const ownOnlyPeopleCount = treeData ? treeData.nodes.length : 0;
 
   const suggestedEditsBanner =
     pendingSuggestionsCount > 0 ? (
@@ -762,9 +830,26 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
 
   const tabsHeader = (
     <div className="space-y-3">
-      <h1 className="text-[22px] font-bold tracking-tight text-gs-text">
-        {t('family.title')}
-      </h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-[22px] font-bold tracking-tight text-gs-text">
+          {t('family.title')}
+        </h1>
+        {subView === 'overview' && (
+          <button
+            type="button"
+            onClick={openInvitations}
+            className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-[22px] border border-gs-border bg-gs-surface px-3.5 text-[13px] font-semibold text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+          >
+            <Mail className="w-4 h-4 text-gs-green shrink-0" aria-hidden="true" />
+            <span>{t('family.invitations')}</span>
+            {pendingCount > 0 && (
+              <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-gs-green-tint px-1.5 py-0.5 text-[11px] font-bold text-gs-green tabular-nums">
+                {pendingCount > 99 ? '99+' : pendingCount}
+              </span>
+            )}
+          </button>
+        )}
+      </div>
 
       <div
         role="tablist"
@@ -860,7 +945,32 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
               setSelectedNodeEditMode(false);
               openAddModalFor(anchorId, relType || 'parent');
             }}
-            onSelectPerson={(personId) => openMemberDetail(personId)}
+            onSelectPerson={(personId) => {
+              const fromConnected = connectedTreeBundle?.tree.nodes.find((n) => n.personId === personId);
+              if (fromConnected?.sharedBranchMeta) {
+                setSelectedNodeEditMode(false);
+                setSelectedNode(fromConnected);
+                return;
+              }
+              if (activeSharedBranchPerspective) {
+                const fromShared = activeSharedBranchPerspective.tree.nodes.find((n) => n.personId === personId);
+                if (fromShared) {
+                  setSelectedNodeEditMode(false);
+                  setSelectedNode(fromShared);
+                  return;
+                }
+              }
+              openMemberDetail(personId);
+            }}
+            onEditSharedBranchMember={(branchKey, memberId) => {
+              const targetBranch = sharedBranches.find((b) => b.branchKey === branchKey);
+              const targetMember = targetBranch?.members.find((m) => m.id === memberId);
+              if (targetBranch && targetMember) {
+                setSelectedNode(null);
+                setSelectedNodeEditMode(false);
+                openSharedBranchModal('edit', targetBranch, targetMember);
+              }
+            }}
             onUpdated={async () => {
               const nextTree = await loadFamilyData();
               if (nextTree) {
@@ -934,6 +1044,11 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                     All family · {ownBranchLabel}
                     {totalTreePeopleCount > 0 ? ` (${totalTreePeopleCount})` : ''}
                   </option>
+                  {(connectedTreeBundle?.addedSharedCount || 0) > 0 && (
+                    <option value="own_only">
+                      Only my own records ({ownOnlyPeopleCount})
+                    </option>
+                  )}
                   {lineageTreeFilterOptions.length > 0 && (
                     <optgroup label="Family groupings">
                       {lineageTreeFilterOptions.map((opt) => (
@@ -1015,73 +1130,37 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 </div>
               )}
 
+              {activeSharedBranch && activeSharedBranchPerspective && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gs-border bg-gs-surface px-4 py-3">
+                  <div className="min-w-0">
+                    <h2 className="text-[14px] font-bold text-gs-text truncate">
+                      {activeSharedBranch.branchLabel}
+                    </h2>
+                    <p className="text-[12px] text-gs-muted">
+                      Owner: {activeSharedBranch.ownerName} · {formatPermissionLabel(activeSharedBranch.myPermission)}
+                      {activeSharedBranchPerspective.perspectiveMode === 'viewer'
+                        ? ' · Shown from your place in the family'
+                        : ` · Shown relative to ${activeSharedBranch.ownerName}`}
+                    </p>
+                  </div>
+                  {(activeSharedBranch.myPermission === 'add' || activeSharedBranch.myPermission === 'edit') && (
+                    <button
+                      type="button"
+                      onClick={() => openSharedBranchModal('add', activeSharedBranch)}
+                      className="min-h-11 rounded-[22px] bg-gs-green px-4 text-xs font-bold text-white hover:opacity-95 transition shrink-0"
+                    >
+                      + Add relative
+                    </button>
+                  )}
+                </div>
+              )}
+
               {loading ? (
                 <div className="bg-gs-surface rounded-2xl border border-gs-border p-12 text-center space-y-2.5">
                   <div className="w-7 h-7 rounded-full border-2 border-gs-green border-t-transparent animate-spin mx-auto" />
                   <p className="text-xs font-medium text-gs-muted">Loading your family tree...</p>
                 </div>
-              ) : activeSharedBranch ? (
-                <div className="bg-gs-surface border border-gs-border rounded-2xl p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gs-border pb-3">
-                    <div className="min-w-0">
-                      <h2 className="text-[15px] font-bold text-gs-text truncate">
-                        {activeSharedBranch.branchLabel}
-                      </h2>
-                      <p className="text-[12px] text-gs-muted">
-                        Owner: {activeSharedBranch.ownerName} · {formatPermissionLabel(activeSharedBranch.myPermission)}
-                      </p>
-                    </div>
-                    {(activeSharedBranch.myPermission === 'add' || activeSharedBranch.myPermission === 'edit') && (
-                      <button
-                        type="button"
-                        onClick={() => openSharedBranchModal('add', activeSharedBranch)}
-                        className="min-h-11 rounded-[22px] bg-gs-green px-4 text-xs font-bold text-white hover:opacity-95 transition"
-                      >
-                        + Add relative
-                      </button>
-                    )}
-                  </div>
-                  {activeSharedBranch.members.length === 0 ? (
-                    <p className="py-4 text-center text-xs text-gs-muted">
-                      No relatives recorded in this shared branch yet.
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-gs-border">
-                      {activeSharedBranch.members.map((bm) => (
-                        <div key={bm.id} className="flex min-h-[56px] items-center justify-between gap-3 py-2">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <UserAvatar
-                              firstName={bm.firstName}
-                              lastName={bm.lastName}
-                              size="md"
-                              fallbackClassName="bg-gs-green-tint text-gs-green font-bold"
-                            />
-                            <div className="min-w-0">
-                              <p className="text-[15px] font-semibold text-gs-text truncate">
-                                {bm.firstName} {bm.lastName}
-                              </p>
-                              <p className="text-[13px] text-gs-muted capitalize truncate">
-                                {getDisplayRelationshipLabel({ relationshipType: bm.relationshipType, gender: bm.gender })}
-                                {' · '}
-                                {bm.isLiving ? 'Living' : 'In Memory'}
-                              </p>
-                            </div>
-                          </div>
-                          {activeSharedBranch.myPermission === 'edit' && (
-                            <button
-                              type="button"
-                              onClick={() => openSharedBranchModal('edit', activeSharedBranch, bm)}
-                              className="min-h-10 rounded-[20px] border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-field"
-                            >
-                              Edit
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : treeData ? (
+              ) : activeSharedBranch && activeSharedBranchPerspective ? (
                 <Suspense
                   fallback={
                     <div className="bg-gs-surface rounded-2xl border border-gs-border p-12 text-center space-y-2">
@@ -1091,11 +1170,108 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                   }
                 >
                   <FamilyTreeCanvas
-                    tree={filteredTreeResult ? filteredTreeResult.tree : treeData}
-                    sourceTree={treeData}
+                    tree={activeSharedBranchPerspective.tree}
+                    sourceTree={activeSharedBranchPerspective.tree}
+                    activeFilterKey={activeSharedBranch.branchKey}
+                    activeFilterLabel={activeSharedBranch.branchLabel}
+                    layoutStyle={treeViewMode}
+                    isFullScreen={isChartFullScreen}
+                    onFullScreenChange={setIsChartFullScreen}
+                    savedViewportRef={chartViewportRef}
+                    fullScreenHeaderControl={
+                      <select
+                        aria-label="Filter family tree in full screen"
+                        value={effectiveTreeFilterKey}
+                        onChange={(e) => setSelectedBranchKey(e.target.value)}
+                        className="min-h-11 w-full max-w-xs rounded-full border border-gs-border bg-gs-surface px-3.5 py-2 text-[13px] font-semibold text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                      >
+                        <option value="own">
+                          All family · {ownBranchLabel}
+                          {totalTreePeopleCount > 0 ? ` (${totalTreePeopleCount})` : ''}
+                        </option>
+                        {(connectedTreeBundle?.addedSharedCount || 0) > 0 && (
+                          <option value="own_only">
+                            Only my own records ({ownOnlyPeopleCount})
+                          </option>
+                        )}
+                        {sharedBranches.length > 0 && (
+                          <optgroup label="Shared with you">
+                            {sharedBranches.map((b) => (
+                              <option key={b.branchKey} value={b.branchKey}>
+                                {b.branchLabel}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    }
+                    externalSearchQuery={externalSearchQuery}
+                    onSelectNode={(node) => setSelectedNode(node)}
+                  />
+                </Suspense>
+              ) : baseFamilyTree ? (
+                <Suspense
+                  fallback={
+                    <div className="bg-gs-surface rounded-2xl border border-gs-border p-12 text-center space-y-2">
+                      <div className="w-7 h-7 rounded-full border-2 border-gs-green border-t-transparent animate-spin mx-auto" />
+                      <p className="text-xs font-medium text-gs-muted">{t('app.loadingView')}</p>
+                    </div>
+                  }
+                >
+                  <FamilyTreeCanvas
+                    tree={filteredTreeResult ? filteredTreeResult.tree : baseFamilyTree}
+                    sourceTree={baseFamilyTree}
                     activeFilterKey={effectiveTreeFilterKey}
                     activeFilterLabel={filteredTreeResult?.activeOption?.label || null}
                     layoutStyle={treeViewMode}
+                    isFullScreen={isChartFullScreen}
+                    onFullScreenChange={setIsChartFullScreen}
+                    savedViewportRef={chartViewportRef}
+                    fullScreenHeaderControl={
+                      <select
+                        aria-label="Filter family tree in full screen"
+                        value={effectiveTreeFilterKey}
+                        onChange={(e) => setSelectedBranchKey(e.target.value)}
+                        className="min-h-11 w-full max-w-xs rounded-full border border-gs-border bg-gs-surface px-3.5 py-2 text-[13px] font-semibold text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                      >
+                        <option value="own">
+                          All family · {ownBranchLabel}
+                          {totalTreePeopleCount > 0 ? ` (${totalTreePeopleCount})` : ''}
+                        </option>
+                        {(connectedTreeBundle?.addedSharedCount || 0) > 0 && (
+                          <option value="own_only">
+                            Only my own records ({ownOnlyPeopleCount})
+                          </option>
+                        )}
+                        {lineageTreeFilterOptions.length > 0 && (
+                          <optgroup label="Family groupings">
+                            {lineageTreeFilterOptions.map((opt) => (
+                              <option key={opt.key} value={opt.key}>
+                                {opt.label} ({opt.count})
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {statusTreeFilterOptions.length > 0 && (
+                          <optgroup label="By status">
+                            {statusTreeFilterOptions.map((opt) => (
+                              <option key={opt.key} value={opt.key}>
+                                {opt.label} ({opt.count})
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {sharedBranches.length > 0 && (
+                          <optgroup label="Shared with you">
+                            {sharedBranches.map((b) => (
+                              <option key={b.branchKey} value={b.branchKey}>
+                                {b.branchLabel}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    }
                     externalSearchQuery={externalSearchQuery}
                     onSelectNode={(node) => setSelectedNode(node)}
                   />
@@ -1294,6 +1470,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                     {sharedBranches.map((branch) => {
                       const canAdd = branch.myPermission === 'add' || branch.myPermission === 'edit';
                       const canEdit = branch.myPermission === 'edit';
+                      const perspective = perspectiveSharedBranchMap.get(branch.branchKey);
                       return (
                         <div key={branch.branchKey} className="rounded-xl border border-gs-border bg-gs-bg p-3.5 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1303,44 +1480,80 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                                 Owner: {branch.ownerName} · {formatPermissionLabel(branch.myPermission)}
                               </p>
                             </div>
-                            {canAdd && (
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => openSharedBranchModal('add', branch)}
-                                className="min-h-10 rounded-[20px] border border-gs-border bg-gs-surface px-3.5 text-xs font-semibold text-gs-text hover:bg-gs-field"
+                                onClick={() => {
+                                  setSelectedBranchKey(branch.branchKey);
+                                  setSubView('tree');
+                                }}
+                                className="min-h-11 rounded-[22px] bg-gs-green px-3.5 text-xs font-bold text-white hover:opacity-95 transition"
                               >
-                                + Add relative
+                                View in tree
                               </button>
-                            )}
+                              {canAdd && (
+                                <button
+                                  type="button"
+                                  onClick={() => openSharedBranchModal('add', branch)}
+                                  className="min-h-11 rounded-[22px] border border-gs-border bg-gs-surface px-3.5 text-xs font-semibold text-gs-text hover:bg-gs-field"
+                                >
+                                  + Add relative
+                                </button>
+                              )}
+                            </div>
                           </div>
                           {branch.members.length > 0 && (
                             <div className="divide-y divide-gs-border rounded-xl border border-gs-border bg-gs-surface px-3">
-                              {branch.members.map((bm) => (
-                                <div key={bm.id} className="flex min-h-[48px] items-center justify-between gap-2 py-2">
-                                  <div className="min-w-0">
-                                    <p className="text-[14px] font-semibold text-gs-text truncate">
-                                      {bm.firstName} {bm.lastName}
-                                    </p>
-                                    <p className="text-[12px] text-gs-muted capitalize truncate">
-                                      {getDisplayRelationshipLabel({
-                                        relationshipType: bm.relationshipType,
-                                        gender: bm.gender,
-                                      })}{' '}
-                                      · {bm.isLiving ? 'Living' : 'In Memory'}
-                                    </p>
-                                  </div>
-                                  {canEdit && (
+                              {branch.members.map((bm) => {
+                                const info = perspective?.memberInfoById.get(bm.id);
+                                const targetNode = perspective?.nodeByMemberId.get(bm.id) || null;
+                                const primaryLabel =
+                                  info?.displayLabel ||
+                                  `${getDisplayRelationshipLabel({
+                                    relationshipType: bm.relationshipType,
+                                    gender: bm.gender,
+                                  })} of ${branch.ownerName.split(/\s+/)[0] || branch.ownerName}`;
+                                const secondaryContext =
+                                  info &&
+                                  info.contextLabel &&
+                                  info.contextLabel.toLowerCase() !== primaryLabel.toLowerCase()
+                                    ? info.contextLabel
+                                    : '';
+                                return (
+                                  <div key={bm.id} className="flex min-h-[52px] items-center justify-between gap-2 py-2">
                                     <button
                                       type="button"
-                                      onClick={() => openSharedBranchModal('edit', branch, bm)}
-                                      className="min-h-9 rounded-2xl border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-field inline-flex items-center gap-1"
+                                      onClick={() => {
+                                        if (targetNode) {
+                                          setSelectedNodeEditMode(false);
+                                          setSelectedNode(targetNode);
+                                        }
+                                      }}
+                                      className="min-w-0 flex-1 text-left py-1 rounded-lg hover:bg-gs-field/60 px-1 -mx-1 transition"
                                     >
-                                      <Pencil className="w-3 h-3" />
-                                      <span>Edit</span>
+                                      <p className="text-[14px] font-semibold text-gs-text truncate">
+                                        {bm.firstName} {bm.lastName}
+                                      </p>
+                                      <p className="text-[12px] text-gs-muted truncate">
+                                        <span className="font-medium text-gs-text">{primaryLabel}</span>
+                                        {secondaryContext ? ` · ${secondaryContext}` : ''}
+                                        {' · '}
+                                        {bm.isLiving ? 'Living' : 'In Memory'}
+                                      </p>
                                     </button>
-                                  )}
-                                </div>
-                              ))}
+                                    {canEdit && (
+                                      <button
+                                        type="button"
+                                        onClick={() => openSharedBranchModal('edit', branch, bm)}
+                                        className="min-h-10 rounded-[20px] border border-gs-border bg-gs-bg px-3 text-xs font-semibold text-gs-text hover:bg-gs-field inline-flex items-center gap-1 shrink-0"
+                                      >
+                                        <Pencil className="w-3 h-3" />
+                                        <span>Edit</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -1434,43 +1647,13 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 </section>
               )}
 
-              {/* Secondary links row: Invitations & Child profile */}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={openInvitations}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-[22px] border border-gs-border bg-gs-surface px-4 text-[13px] font-semibold text-gs-text hover:bg-gs-field transition"
-                >
-                  <Mail className="w-4 h-4 text-gs-green shrink-0" aria-hidden="true" />
-                  <span>{t('family.invitations')}</span>
-                  {pendingCount > 0 && (
-                    <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-gs-green-tint px-1.5 py-0.5 text-[11px] font-bold text-gs-green tabular-nums">
-                      {pendingCount > 99 ? '99+' : pendingCount}
-                    </span>
-                  )}
-                </button>
-
-                {!isCurrentUserMinor && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingChild(null);
-                      setShowChildModal(true);
-                    }}
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-[22px] border border-gs-border bg-gs-surface px-4 text-[13px] font-semibold text-gs-text hover:bg-gs-field transition"
-                  >
-                    <Shield className="w-4 h-4 text-gs-green shrink-0" aria-hidden="true" />
-                    <span>Add child profile (&lt;18)</span>
-                  </button>
-                )}
-              </div>
             </div>
           )}
         </div>
       )}
 
       {/* Floating CTA ONLY on Members and Tree — compact rounded square on mobile, labeled pill on desktop */}
-      {!selectedNode && (subView === 'overview' || subView === 'tree') && (
+      {!selectedNode && !isChartFullScreen && (subView === 'overview' || subView === 'tree') && (
         <button
           type="button"
           aria-label="Add family member"
@@ -1827,6 +2010,32 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 <div className="rounded-xl border border-gs-border bg-gs-bg p-3 text-xs text-gs-text">
                   <p className="leading-relaxed font-medium">{activePromptHint}</p>
                 </div>
+              )}
+
+              {!isCurrentUserMinor && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddModal(false);
+                    resetAddForm();
+                    setEditingChild(null);
+                    setShowChildModal(true);
+                  }}
+                  className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-gs-green/25 bg-gs-green-tint/50 px-3.5 py-2.5 text-left hover:bg-gs-green-tint transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Shield className="w-4 h-4 text-gs-green shrink-0" aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-bold text-gs-text leading-snug">
+                        Adding a child under 18?
+                      </span>
+                      <span className="block text-[11px] text-gs-muted leading-snug">
+                        Create a protected child profile with guardian controls
+                      </span>
+                    </span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-gs-green shrink-0" aria-hidden="true" />
+                </button>
               )}
 
               <div>

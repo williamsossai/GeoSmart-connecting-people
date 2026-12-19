@@ -1267,6 +1267,7 @@ const MainAppContent: React.FC = () => {
         onSearchChange={handleSearchChange}
         onSearchSubmit={handleSearchSubmit}
         onBack={handleBack}
+        onNavigateHome={() => navigateTo('overview')}
         onNavigateProfile={() => {
           setProfilePreviewMode('owner');
           navigateTo('profile');
