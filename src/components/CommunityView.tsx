@@ -491,17 +491,14 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   };
 
   const openStartModal = () => {
-    const place = primaryHomePlace?.place;
-    setStartName(
-      place?.villageOrTown?.trim()
-        ? `${place.villageOrTown.trim()} Community`
-        : '',
-    );
+    const place = primaryHomePlace;
+    const villageOrTown = place?.villageLocality?.trim() || place?.townCity?.trim() || '';
+    setStartName(villageOrTown ? `${villageOrTown} Community` : '');
     setStartKind('village');
     setStartCountry(place?.country?.trim() || '');
-    setStartRegion(place?.region?.trim() || '');
-    setStartDistrict(place?.district?.trim() || '');
-    setStartVillage(place?.villageOrTown?.trim() || '');
+    setStartRegion(place?.stateRegion?.trim() || '');
+    setStartDistrict(place?.districtLga?.trim() || '');
+    setStartVillage(villageOrTown);
     setStartMemberType('resident');
     setStartStewardGroup('general');
     setStartDescription('');
