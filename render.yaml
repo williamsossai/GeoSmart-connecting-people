@@ -7,7 +7,7 @@ services:
     runtime: node
     plan: free
     # Temporarily allow pnpm to reconcile the existing lockfile with package.json during deployment.
-    buildCommand: corepack enable && pnpm install --no-frozen-lockfile && pnpm run lint && pnpm run build
+    buildCommand: corepack enable && pnpm install --no-frozen-lockfile --prod=false && pnpm run lint && pnpm run build
     startCommand: pnpm start
     healthCheckPath: /api/health
     envVars:
