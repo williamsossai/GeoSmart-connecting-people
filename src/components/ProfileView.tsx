@@ -191,7 +191,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       };
     }
     const primary = userPlaces.find(
-      (p) => p.connectionType === 'origin' || p.connectionType === 'ancestral_home',
+      (p) => p.connectionType === 'origin' || p.connectionType === 'family_ancestral',
     );
     if (primary) {
       return {
@@ -1426,7 +1426,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           <div className="flex flex-wrap gap-2">
                             {communities.map((c) => (
                               <span
-                                key={c.connectionId || c.communityId}
+                                key={c.connectionId || c.id}
                                 className="inline-flex items-center rounded-2xl bg-gs-green-tint px-3 py-1 text-[13px] font-semibold text-gs-green"
                               >
                                 {c.name}
@@ -1749,8 +1749,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             isOpen={showAvatarStudio}
             firstName={firstName}
             lastName={lastName}
-            currentAvatarUrl={avatarUrl}
-            currentAvatarStyle={avatarStyle}
+            initialAvatarUrl={avatarUrl}
+            initialAvatarStyle={avatarStyle}
             onClose={() => setShowAvatarStudio(false)}
             onSave={handleSaveAvatar}
           />
