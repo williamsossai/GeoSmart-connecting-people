@@ -799,10 +799,10 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
   const ownBranchLabel = useMemo(() => {
     const surname =
       treeData?.self.lastName?.trim() ||
-      userOverview?.profile.lastName?.trim() ||
+      userOverview?.person.lastName?.trim() ||
       '';
     return surname ? `${surname} branch` : 'Your branch';
-  }, [treeData?.self.lastName, userOverview?.profile.lastName]);
+  }, [treeData?.self.lastName, userOverview?.person.lastName]);
 
   const connectedTreeBundle = useMemo(() => {
     if (!treeData || !currentUser?.uid) return null;
@@ -812,7 +812,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     }
     const ownerName =
       `${treeData.self.firstName || ''} ${treeData.self.lastName || ''}`.trim() ||
-      userOverview?.profile.firstName ||
+      userOverview?.person.firstName ||
       'You';
     const merged = mergeOwnedContributionsIntoTree(
       connected.tree,
@@ -826,16 +826,16 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
       addedSharedCount: connected.addedSharedCount + ownedBranchContributions.length,
       contributionNodeByKey: merged.nodeByContributionKey,
     };
-  }, [treeData, sharedBranches, ownedBranchContributions, currentUser?.uid, userOverview?.profile.firstName]);
+  }, [treeData, sharedBranches, ownedBranchContributions, currentUser?.uid, userOverview?.person.firstName]);
 
   const perspectiveSharedBranchMap = useMemo(() => {
     const map = new Map<string, PerspectiveSharedBranchResult>();
     if (!currentUser?.uid) return map;
     const viewerCtx = {
       uid: currentUser.uid,
-      firstName: treeData?.self.firstName || userOverview?.profile.firstName || 'You',
-      lastName: treeData?.self.lastName || userOverview?.profile.lastName || '',
-      gender: treeData?.self.gender || userOverview?.profile.gender || 'unspecified',
+      firstName: treeData?.self.firstName || userOverview?.person.firstName || 'You',
+      lastName: treeData?.self.lastName || userOverview?.person.lastName || '',
+      gender: treeData?.self.gender || userOverview?.person.gender || 'unspecified',
       avatarUrl: treeData?.self.avatarUrl || userOverview?.profile.avatarUrl || null,
       placeOfOrigin: treeData?.self.placeOfOrigin || null,
     };
@@ -847,9 +847,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     sharedBranches,
     currentUser?.uid,
     treeData,
-    userOverview?.profile.firstName,
-    userOverview?.profile.lastName,
-    userOverview?.profile.gender,
+    userOverview?.person.firstName,
+    userOverview?.person.lastName,
+    userOverview?.person.gender,
     userOverview?.profile.avatarUrl,
   ]);
 

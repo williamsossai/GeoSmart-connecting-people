@@ -274,13 +274,13 @@ export const PersonProfileView: React.FC<PersonProfileViewProps> = ({
         {
           id: 'change-label',
           label: 'Change label',
-          onSelect: handleOpenChangeLabelFlow,
+          onClick: handleOpenChangeLabelFlow,
         },
         {
           id: 'remove-connection',
           label: 'Remove connection',
           danger: true,
-          onSelect: () => {
+          onClick: () => {
             setConfirmRelativeOpen(false);
             setConfirmRemove(true);
           },
@@ -292,7 +292,7 @@ export const PersonProfileView: React.FC<PersonProfileViewProps> = ({
         {
           id: 'confirm-relative',
           label: 'This person is a relative',
-          onSelect: () => {
+          onClick: () => {
             setConfirmRemove(false);
             setConfirmRelativeOpen(true);
           },

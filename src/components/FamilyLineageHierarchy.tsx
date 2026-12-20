@@ -98,7 +98,6 @@ export const FamilyLineageHierarchy: React.FC<FamilyLineageHierarchyProps> = ({
             n.generation === gen &&
             (n.relationshipType === 'parent' ||
               n.relationshipType === 'grandparent' ||
-              n.relationshipType === 'great_grandparent' ||
               n.anchorRelationshipType === 'parent'),
         );
         const rawNodes = directInTier.length > 0

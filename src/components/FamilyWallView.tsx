@@ -1132,8 +1132,8 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
     [posts, selectedBranch?.accessRole],
   );
 
-  const userFirstName = userOverview?.profile.firstName || currentUser?.displayName?.split(' ')[0] || 'You';
-  const userLastName = userOverview?.profile.lastName || '';
+  const userFirstName = userOverview?.person.firstName || currentUser?.displayName?.split(' ')[0] || 'You';
+  const userLastName = userOverview?.person.lastName || '';
   const userAvatarUrl = userOverview?.profile.avatarUrl || undefined;
   const userAvatarStyle = userOverview?.profile.avatarStyle || undefined;
 
@@ -2000,7 +2000,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                               <h3 className="text-[16px] font-bold text-gs-text break-words">
                                 {story.title}
                               </h3>
-                              {story.narratorMode === 'elder' && story.narratorName && (
+                              {story.narratorMode === 'elder_dictation' && story.narratorName && (
                                 <p className="text-[12px] font-medium text-gs-green">
                                   Told by {story.narratorName}
                                 </p>

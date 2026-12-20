@@ -267,7 +267,7 @@ export const AdminPlatformConfigPanel: React.FC<AdminPlatformConfigPanelProps> =
               max={500}
               required
               value={thresholdInput}
-              onChange={(e) => setThresholdInput(e.target.value)}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setThresholdInput(e.target.value)}
               className="w-full min-h-11 px-3 py-2 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green tabular-nums"
             />
           </div>
