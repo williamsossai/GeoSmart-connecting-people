@@ -1,0 +1,58 @@
+name: Prepare Render deployment PR
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: prepare-render-deployment-pr
+  cancel-in-progress: false
+
+jobs:
+  open-deployment-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check deployment branch
+        id: changes
+        shell: bash
+        run: |
+          git fetch origin feat/render-deployment-blueprint:refs/remotes/origin/feat/render-deployment-blueprint
+          if git diff --quiet origin/feat/render-deployment-blueprint...origin/main; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create pull request if one is not already open
+        if: steps.changes.outputs.has_changes == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          existing_pr=$(gh pr list \
+            --base feat/render-deployment-blueprint \
+            --head main \
+            --state open \
+            --json number \
+            --jq '.[0].number // empty')
+
+          if [ -z "$existing_pr" ]; then
+            gh pr create \
+              --base feat/render-deployment-blueprint \
+              --head main \
+              --title "Deploy tested changes from main to Render" \
+              --body "This pull request was created automatically after changes were pushed to main. Review the changes and merge only when they are ready for production. Merging updates the Render deployment branch."
+          else
+            echo "Deployment PR #$existing_pr is already open; GitHub will update it with the latest main commits."
+          fi
