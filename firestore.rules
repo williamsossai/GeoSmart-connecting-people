@@ -993,22 +993,20 @@ service cloud.firestore {
 
     function _b0(cid, uid) {
       let p = _f1(cid, uid);
-      let d = gd(p);
-      return exists(p) && d.status == 'active' && d.role != 'field_agent';
+      return exists(p) && gd(p).status == 'active' && gd(p).role != 'field_agent';
     }
     function _b2(cid) { return _a8(cid, myUid()); }
     function _b4(cid) { return _b0(cid, myUid()); }
 
     function _p4(cid, inA) {
       let p = _f1(cid, myUid());
-      let d = gd(p);
       return (_a1() && inA.status == 'executed'
           && inA.actionType in ['grant_steward', 'remove_steward', 'handover_steward', 'activate_community', 'approve_opportunity', 'publish_leader'])
         || (_b5(cid) && inA.status == 'executed'
           && inA.actionType == 'grant_steward' && inA.targetCollection == 'stewards' && inA.targetId == myUid())
-        || (exists(p) && d.status == 'active'
+        || (exists(p) && gd(p).status == 'active'
           && (
-            (d.role != 'field_agent'
+            (gd(p).role != 'field_agent'
               && (inA.status == 'proposed' || (inA.status == 'executed' && _p8(cid, inA))))
             || (inA.actionType == 'approve_verification' && inA.status == 'executed'
               && inA.targetCollection in ['memberships', 'verifications', 'directoryEntries'])
@@ -1042,10 +1040,9 @@ service cloud.firestore {
 
     function _g0(cid, tCol, tId, inc) {
       let sp = _f1(cid, myUid());
-      let sd = gd(sp);
       let p = r2Act(cid, inc.stewardActionId);
-      return exists(sp) && sd.status == 'active'
-        && inc.verifiedByUid == myUid() && inc.verifiedByRole == sd.role
+      return exists(sp) && gd(sp).status == 'active'
+        && inc.verifiedByUid == myUid() && inc.verifiedByRole == gd(sp).role
         && isSid(inc.verifiedAtIso) && existsAfter(p)
         && _e7(ga(p), 'approve_verification', tCol, tId);
     }
@@ -1068,19 +1065,16 @@ service cloud.firestore {
 
     function _i7(cid, aid, aType, tCol, tId) {
       let p = r2Act(cid, aid);
-      let act = ga(p);
       return isSid(aid) && exists(p) && gd(p).status == 'approved'
-        && _e7(act, aType, tCol, tId) && act.approverStewardUids.size() >= 2;
+        && _e7(ga(p), aType, tCol, tId) && ga(p).approverStewardUids.size() >= 2;
     }
 
     function _q7(cid, invId, adminUid, role) {
       let ip = p1('stewardInvites', invId);
-      let inv = gd(ip);
-      let invAfter = ga(ip);
       return _a3(invId) && exists(ip)
-        && inv.communityId == cid && inv.status == 'pending'
-        && _b6(inv.inviteeEmail) && inv.invitedByUid == adminUid && inv.role == role
-        && invAfter.status == 'accepted' && invAfter.acceptedByUid == myUid();
+        && gd(ip).communityId == cid && gd(ip).status == 'pending'
+        && _b6(gd(ip).inviteeEmail) && gd(ip).invitedByUid == adminUid && gd(ip).role == role
+        && ga(ip).status == 'accepted' && ga(ip).acceptedByUid == myUid();
     }
 
     function _b5(cid) {
@@ -3020,8 +3014,6 @@ service cloud.firestore {
     function _v7(cid, stewardUid) {
       let d = nw();
       let me = myUid();
-      let isConfMe = _a8(cid, me);
-      let isStewMe = _b0(cid, me);
       return _a0() && uNow()
         && (
           resource == null
@@ -3034,13 +3026,12 @@ service cloud.firestore {
                   && d.role in ['founding_steward', 'steward', 'elder_advisor']
                   && _q7(cid, d.inviteId, d.vettedByAdminUid, d.role))
               ))
-            : _x9(cid, stewardUid, d, old(), me, isConfMe, isStewMe)
+            : _x9(cid, stewardUid, d, old(), me)
         );
     }
 
-    function _x9(cid, stewardUid, d, ex, me, isConfMe, isStewMe) {
+    function _x9(cid, stewardUid, d, ex, me) {
       let k = d.diff(ex).affectedKeys();
-      let c2 = gd(_c2(cid)).stewardCount >= 2;
       let dType = d.status == 'removed' ? 'remove_steward' : (d.status == 'stepped_down' ? 'handover_steward' : 'publish_leader');
       return (
         (_a1() && isSid(d.stewardActionId) && (
@@ -3057,11 +3048,11 @@ service cloud.firestore {
             || (d.showNameOnProfile == false && k.hasOnly(['showNameOnProfile', 'updatedAt']))
             || (d.status == 'stepped_down' && ex.role == 'field_agent' && k.hasOnly(['status', 'updatedAt']))
           ))
-          || (c2 && _i7(cid, d.stewardActionId, dType, 'stewards', stewardUid) && (
-            (((d.status == 'stepped_down' && (stewardUid == me || (isConfMe && isStewMe)))
-                || (d.status == 'removed' && isConfMe && isStewMe && stewardUid != me))
+          || (gd(_c2(cid)).stewardCount >= 2 && _i7(cid, d.stewardActionId, dType, 'stewards', stewardUid) && (
+            (((d.status == 'stepped_down' && (stewardUid == me || (_a8(cid, me) && _b0(cid, me))))
+                || (d.status == 'removed' && _a8(cid, me) && _b0(cid, me) && stewardUid != me))
               && k.hasOnly(['status', 'stewardActionId', 'updatedAt']))
-            || (isConfMe && isStewMe && d.status == 'active' && _m6(d.role)
+            || (_a8(cid, me) && _b0(cid, me) && d.status == 'active' && _m6(d.role)
               && r2S(d.get('roleTitle', ''), 60) && _o8(d.get('stewardGroup', 'general'))
               && k.hasOnly(['role', 'roleTitle', 'stewardGroup', 'showNameOnProfile', 'stewardActionId', 'updatedAt']))
           ))
