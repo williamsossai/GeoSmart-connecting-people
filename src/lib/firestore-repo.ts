@@ -23128,6 +23128,7 @@ export async function acceptStewardInviteFs(
       status: discData.status,
       hasVettedSteward: true,
       searchTerms: discData.searchTerms.length > 0 ? discData.searchTerms : buildCommunitySearchTerms(discData),
+      creatorUid: deleteField(),
       updatedAt: serverTimestamp(),
     });
   }

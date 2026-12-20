@@ -1004,7 +1004,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 pt-2 pb-6 sm:px-6 sm:py-6">
-      <h1 className="text-[22px] font-bold tracking-tight text-gs-text">Discovery</h1>
+      <h1 className="text-[22px] font-bold tracking-tight text-gs-text">Discover</h1>
 
       {/* Body search bar — searches places, communities, people and opportunities */}
       <label className="flex h-12 w-full items-center gap-2 rounded-[24px] bg-gs-field px-3.5 text-gs-muted focus-within:ring-2 focus-within:ring-gs-green">

@@ -2,6 +2,7 @@ import {
   collection,
   collectionGroup,
   deleteDoc,
+  deleteField,
   doc,
   getCountFromServer,
   getDoc,
@@ -1321,9 +1322,10 @@ export async function adminActivateCommunityFs(
   const commRef = doc(db, 'communities', cleanCid);
   const discRef = doc(db, 'communityDiscoveries', cleanCid);
   const cntRef = doc(db, 'communities', cleanCid, 'stewardCounters', 'summary');
-  const [commSnap, cntSnap] = await Promise.all([
+  const [commSnap, cntSnap, discSnap] = await Promise.all([
     getDoc(commRef).catch((err) => handleFirestoreError(err, OperationType.GET, commRef.path)),
     getDoc(cntRef).catch((err) => handleFirestoreError(err, OperationType.GET, cntRef.path)),
+    getDoc(discRef).catch(() => null),
   ]);
   if (!commSnap.exists()) throw new Error('Community not found.');
   const raw = commSnap.data() as Record<string, unknown>;
@@ -1369,22 +1371,27 @@ export async function adminActivateCommunityFs(
     lastGovernanceActionId: actionId,
     updatedAt: serverTimestamp(),
   });
-  batch.update(discRef, {
-    name,
-    region: String(raw.region || ''),
-    district: String(raw.district || ''),
-    village: String(raw.village || ''),
-    status: 'active',
-    hasVettedSteward: raw.hasVettedSteward === true,
-    searchTerms: buildCommunitySearchTerms({
+  if (discSnap && discSnap.exists()) {
+    batch.update(discRef, {
       name,
-      country: String(raw.country || ''),
       region: String(raw.region || ''),
       district: String(raw.district || ''),
       village: String(raw.village || ''),
-    }),
-    updatedAt: serverTimestamp(),
-  });
+      status: 'active',
+      hasVettedSteward: raw.hasVettedSteward === true,
+      photoUrl: String(raw.photoUrl || ''),
+      joinMode: raw.joinMode === 'invite_only' ? 'invite_only' : 'request',
+      searchTerms: buildCommunitySearchTerms({
+        name,
+        country: String(raw.country || ''),
+        region: String(raw.region || ''),
+        district: String(raw.district || ''),
+        village: String(raw.village || ''),
+      }),
+      creatorUid: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  }
 
   try {
     await batch.commit();
@@ -1421,11 +1428,12 @@ export async function adminGrantStewardRoleFs(input: {
   const memRef = doc(db, 'communities', cleanCid, 'memberships', cleanTargetUid);
   const stewRef = doc(db, 'communities', cleanCid, 'stewards', cleanTargetUid);
 
-  const [commSnap, cntSnap, memSnap, stewSnap] = await Promise.all([
+  const [commSnap, cntSnap, memSnap, stewSnap, discSnap] = await Promise.all([
     getDoc(commRef).catch((err) => handleFirestoreError(err, OperationType.GET, commRef.path)),
     getDoc(cntRef).catch((err) => handleFirestoreError(err, OperationType.GET, cntRef.path)),
     getDoc(memRef).catch(() => null),
     getDoc(stewRef).catch(() => null),
+    getDoc(discRef).catch(() => null),
   ]);
 
   if (!commSnap.exists()) throw new Error('Community not found.');
@@ -1565,32 +1573,40 @@ export async function adminGrantStewardRoleFs(input: {
     });
   }
 
-  batch.update(commRef, {
+  const commPatch: Record<string, unknown> = {
     stewardCount: curStewardCount + 1,
     hasVettedSteward: true,
-    residentDisplayCount: displayCounts.residentDisplayCount,
-    extendedDisplayCount: displayCounts.extendedDisplayCount,
-    activationProgressPercent: nextProgress,
     lastGovernanceActionId: actionId,
     updatedAt: serverTimestamp(),
-  });
+  };
+  if (cntSnap.exists()) {
+    commPatch.residentDisplayCount = displayCounts.residentDisplayCount;
+    commPatch.extendedDisplayCount = displayCounts.extendedDisplayCount;
+    commPatch.activationProgressPercent = nextProgress;
+  }
+  batch.update(commRef, commPatch);
 
-  batch.update(discRef, {
-    name: commName,
-    region: String(commRaw.region || ''),
-    district: String(commRaw.district || ''),
-    village: String(commRaw.village || ''),
-    status: commStatus,
-    hasVettedSteward: true,
-    searchTerms: buildCommunitySearchTerms({
+  if (discSnap && discSnap.exists()) {
+    batch.update(discRef, {
       name: commName,
-      country: String(commRaw.country || ''),
       region: String(commRaw.region || ''),
       district: String(commRaw.district || ''),
       village: String(commRaw.village || ''),
-    }),
-    updatedAt: serverTimestamp(),
-  });
+      status: commStatus,
+      hasVettedSteward: true,
+      photoUrl: String(commRaw.photoUrl || ''),
+      joinMode: commRaw.joinMode === 'invite_only' ? 'invite_only' : 'request',
+      searchTerms: buildCommunitySearchTerms({
+        name: commName,
+        country: String(commRaw.country || ''),
+        region: String(commRaw.region || ''),
+        district: String(commRaw.district || ''),
+        village: String(commRaw.village || ''),
+      }),
+      creatorUid: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  }
 
   try {
     await batch.commit();
@@ -1623,9 +1639,10 @@ export async function adminRemoveOrHandoverStewardFs(input: {
   const commRef = doc(db, 'communities', cleanCid);
   const discRef = doc(db, 'communityDiscoveries', cleanCid);
   const stewRef = doc(db, 'communities', cleanCid, 'stewards', cleanTargetUid);
-  const [commSnap, stewSnap] = await Promise.all([
+  const [commSnap, stewSnap, discSnap] = await Promise.all([
     getDoc(commRef).catch((err) => handleFirestoreError(err, OperationType.GET, commRef.path)),
     getDoc(stewRef).catch((err) => handleFirestoreError(err, OperationType.GET, stewRef.path)),
+    getDoc(discRef).catch(() => null),
   ]);
   if (!commSnap.exists() || !stewSnap.exists()) throw new Error('Steward record not found.');
   const commRaw = commSnap.data() as Record<string, unknown>;
@@ -1675,22 +1692,27 @@ export async function adminRemoveOrHandoverStewardFs(input: {
     lastGovernanceActionId: actionId,
     updatedAt: serverTimestamp(),
   });
-  batch.update(discRef, {
-    name: String(commRaw.name || cleanCid),
-    region: String(commRaw.region || ''),
-    district: String(commRaw.district || ''),
-    village: String(commRaw.village || ''),
-    status: commRaw.status === 'active' ? 'active' : 'forming',
-    hasVettedSteward: nextHasVetted,
-    searchTerms: buildCommunitySearchTerms({
+  if (discSnap && discSnap.exists()) {
+    batch.update(discRef, {
       name: String(commRaw.name || cleanCid),
-      country: String(commRaw.country || ''),
       region: String(commRaw.region || ''),
       district: String(commRaw.district || ''),
       village: String(commRaw.village || ''),
-    }),
-    updatedAt: serverTimestamp(),
-  });
+      status: commRaw.status === 'active' ? 'active' : 'forming',
+      hasVettedSteward: nextHasVetted,
+      photoUrl: String(commRaw.photoUrl || ''),
+      joinMode: commRaw.joinMode === 'invite_only' ? 'invite_only' : 'request',
+      searchTerms: buildCommunitySearchTerms({
+        name: String(commRaw.name || cleanCid),
+        country: String(commRaw.country || ''),
+        region: String(commRaw.region || ''),
+        district: String(commRaw.district || ''),
+        village: String(commRaw.village || ''),
+      }),
+      creatorUid: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  }
 
   try {
     await batch.commit();
