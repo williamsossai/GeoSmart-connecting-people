@@ -6104,8 +6104,8 @@ export async function getOwnedBranchContributionsFs(
           },
         });
       }
-    } catch {
-      // Skip transient branch member read errors
+    } catch (err) {
+      console.warn(`Could not read shared branch members for ${branchKey}:`, err);
     }
   }
 

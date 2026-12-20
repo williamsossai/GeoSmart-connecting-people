@@ -98,7 +98,8 @@ export const FamilyLineageHierarchy: React.FC<FamilyLineageHierarchyProps> = ({
             n.generation === gen &&
             (n.relationshipType === 'parent' ||
               n.relationshipType === 'grandparent' ||
-              n.anchorRelationshipType === 'parent'),
+              n.anchorRelationshipType === 'parent' ||
+              Boolean(n.sharedBranchMeta?.isOwnedContribution)),
         );
         const rawNodes = directInTier.length > 0
           ? directInTier
@@ -123,7 +124,11 @@ export const FamilyLineageHierarchy: React.FC<FamilyLineageHierarchyProps> = ({
       (n) => !n.isSelf && n.personId !== selfNode.personId && !n.isExtended && n.generation === 0,
     );
     for (const n of genZero) {
-      if (n.relationshipType === 'sibling' || n.relationshipType === 'spouse') {
+      if (
+        n.relationshipType === 'sibling' ||
+        n.relationshipType === 'spouse' ||
+        Boolean(n.sharedBranchMeta?.isOwnedContribution)
+      ) {
         rowNodes.push(n);
       }
     }
@@ -144,7 +149,9 @@ export const FamilyLineageHierarchy: React.FC<FamilyLineageHierarchyProps> = ({
           (n) =>
             !n.isExtended &&
             n.generation === gen &&
-            (n.relationshipType === 'child' || n.relationshipType === 'grandchild'),
+            (n.relationshipType === 'child' ||
+              n.relationshipType === 'grandchild' ||
+              Boolean(n.sharedBranchMeta?.isOwnedContribution)),
         );
         const rawNodes =
           directChildren.length > 0

@@ -2120,11 +2120,22 @@ service cloud.firestore {
     // ---------------------------------------------------------
     // Shared Branches & Members (Single Owner + Permissioned Access)
     // ---------------------------------------------------------
+    function _g4u(d, ex, branchKey, me) {
+      let k = d.diff(ex).affectedKeys();
+      return _d6(branchKey)
+        && k.hasOnly([
+          'linkedUid', 'firstName', 'lastName', 'gender', 'isLiving', 'birthDate', 'deathDate',
+          'relationshipType', 'relationshipConfidence', 'anchorPersonNumericId', 'anchorRelationshipType',
+          'coAnchorPersonNumericId', 'originPlaceName', 'originPlaceCountry', 'notes',
+          'updatedByUid', 'updatedByName', 'updatedAt'
+        ])
+        && (ex.ownerUid == me || (d.linkedUid == ex.linkedUid
+          && (ex.linkedUid == '' || !k.hasAny(['firstName', 'lastName', 'otherNames', 'gender', 'isLiving', 'birthDate', 'deathDate', 'originPlaceName', 'originPlaceCountry']))));
+    }
+
     function _g4(branchKey, memberId) {
       let d = nw();
-      let ex = old();
       let me = myUid();
-      let k = d.diff(ex).affectedKeys();
       return _a0() && d.updatedByUid == me && uNow()
         && isSid(d.firstName) && d.lastName is string
         && _c4(d.gender) && d.isLiving is bool
@@ -2135,15 +2146,7 @@ service cloud.firestore {
           ? (_a3(memberId) && _h5(d, branchKey, memberId)
             && d.ownerUid == ga(_d2(branchKey)).ownerUid
             && d.createdByUid == me && cNow() && _h1(ga(_d2(branchKey))))
-          : (_d6(branchKey)
-            && k.hasOnly([
-              'linkedUid', 'firstName', 'lastName', 'gender', 'isLiving', 'birthDate', 'deathDate',
-              'relationshipType', 'relationshipConfidence', 'anchorPersonNumericId', 'anchorRelationshipType',
-              'coAnchorPersonNumericId', 'originPlaceName', 'originPlaceCountry', 'notes',
-              'updatedByUid', 'updatedByName', 'updatedAt'
-            ])
-            && (ex.ownerUid == me || (d.linkedUid == ex.linkedUid
-              && (ex.linkedUid == '' || !k.hasAny(['firstName', 'lastName', 'otherNames', 'gender', 'isLiving', 'birthDate', 'deathDate', 'originPlaceName', 'originPlaceCountry'])))))
+          : _g4u(d, old(), branchKey, me)
       );
     }
 
