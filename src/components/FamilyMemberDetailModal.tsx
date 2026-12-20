@@ -35,6 +35,7 @@ import type {
   PlaceTarget,
   RelationshipConfidence,
   RelationshipType,
+  SharedBranchSummary,
 } from '../types.ts';
 import {
   familyGenderOptions,
@@ -106,6 +107,8 @@ interface FamilyMemberDetailModalProps {
   ) => Promise<void>;
   onAdoptOwnedContribution?: (branchKey: string, memberId: string) => Promise<void>;
   onDismissOwnedContribution?: (branchKey: string, memberId: string) => Promise<void>;
+  contributableBranches?: SharedBranchSummary[];
+  onShareExistingMemberToBranch?: (branchKey: string, memberNode: FamilyTreeNode) => void;
 }
 
 export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = ({
@@ -127,6 +130,8 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   onLeaveSharedBranch,
   onAdoptOwnedContribution,
   onDismissOwnedContribution,
+  contributableBranches = [],
+  onShareExistingMemberToBranch,
 }) => {
   const { currentUser } = useAuth();
   if (!node) return null;
@@ -261,6 +266,18 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   const [leavingSharedBranch, setLeavingSharedBranch] = useState(false);
   const [leaveSharedBranchError, setLeaveSharedBranchError] = useState<string | null>(null);
   const [handlingContribution, setHandlingContribution] = useState(false);
+  const ownerMatchedBranches = useMemo(
+    () =>
+      !isSharedBranchNode && node.linkedUid
+        ? contributableBranches.filter((b) => b.ownerUid === node.linkedUid)
+        : [],
+    [isSharedBranchNode, node.linkedUid, contributableBranches],
+  );
+  const defaultGrowTargetKey =
+    !isSharedBranchNode && ownerMatchedBranches.length > 0
+      ? ownerMatchedBranches[0].branchKey
+      : 'own';
+  const [growTargetKey, setGrowTargetKey] = useState<string>(defaultGrowTargetKey);
 
   const notesTextareaRef = useRef<HTMLTextAreaElement>(null);
   const firstDateInputRef = useRef<HTMLInputElement>(null);
@@ -714,9 +731,45 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
         setEditPopupMode(null);
         setConfirmDisconnect(false);
         setInvitePopupOpen(false);
+        setGrowTargetKey(defaultGrowTargetKey);
         setExtendPopupOpen(true);
       },
     });
+  }
+  if (
+    !isSelf &&
+    !isSharedBranchNode &&
+    !isMinorNode &&
+    !isBlockedRelative &&
+    contributableBranches.length > 0 &&
+    onShareExistingMemberToBranch
+  ) {
+    const nodeFirstLower = (node.firstName || '').trim().toLowerCase();
+    const nodeLastLower = (node.lastName || '').trim().toLowerCase();
+    for (const branch of contributableBranches) {
+      if (node.linkedUid && branch.ownerUid === node.linkedUid) continue;
+      const alreadyInBranch = branch.members.some((bm) => {
+        if (node.linkedUid && bm.linkedUid && bm.linkedUid === node.linkedUid) return true;
+        const bmFirst = (bm.firstName || '').trim().toLowerCase();
+        const bmLast = (bm.lastName || '').trim().toLowerCase();
+        return (
+          Boolean(nodeFirstLower) &&
+          bmFirst === nodeFirstLower &&
+          (bmLast === nodeLastLower ||
+            (nodeLastLower.length > 0 && bmLast === `${nodeLastLower.charAt(0)}.`))
+        );
+      });
+      if (alreadyInBranch) continue;
+      overflowItems.push({
+        id: `share-to-branch-${branch.branchKey}`,
+        label: `Add to ${branch.ownerName}'s branch`,
+        icon: <GitBranchPlus className="w-4 h-4" />,
+        onClick: () => {
+          onClose();
+          onShareExistingMemberToBranch(branch.branchKey, node);
+        },
+      });
+    }
   }
   if (!isSelf && !isSharedBranchNode && !node.hasAccount && node.isLiving && !isMinorNode && !isBlockedRelative) {
     overflowItems.push({
@@ -1471,6 +1524,65 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
               </button>
             </div>
             <div className="p-5 space-y-4">
+              {!isSharedBranchNode &&
+                contributableBranches.length > 0 &&
+                onAddRelativeInSharedBranch && (
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-semibold text-gs-muted">
+                      Where should this relative be added?
+                    </span>
+                    <div className="space-y-1.5">
+                      {contributableBranches.map((branch) => {
+                        const selected = growTargetKey === branch.branchKey;
+                        return (
+                          <button
+                            key={branch.branchKey}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => setGrowTargetKey(branch.branchKey)}
+                            className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition ${
+                              selected
+                                ? 'border-gs-green bg-gs-green-tint text-gs-text'
+                                : 'border-gs-border bg-gs-bg text-gs-text hover:bg-gs-field'
+                            }`}
+                          >
+                            <span className="min-w-0">
+                              <span className="block truncate text-xs font-bold">
+                                {branch.branchLabel} (shared with {branch.ownerName})
+                              </span>
+                              <span className="block truncate text-[11px] text-gs-muted">
+                                {branch.ownerName} sees them on their tree right away
+                              </span>
+                            </span>
+                            {selected && <Check className="w-4 h-4 text-gs-green shrink-0" />}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        aria-pressed={growTargetKey === 'own'}
+                        onClick={() => setGrowTargetKey('own')}
+                        className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition ${
+                          growTargetKey === 'own'
+                            ? 'border-gs-green bg-gs-green-tint text-gs-text'
+                            : 'border-gs-border bg-gs-bg text-gs-text hover:bg-gs-field'
+                        }`}
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-bold">
+                            My personal tree only
+                          </span>
+                          <span className="block truncate text-[11px] text-gs-muted">
+                            Private to you — not sent to {contributableBranches[0].ownerName}
+                          </span>
+                        </span>
+                        {growTargetKey === 'own' && (
+                          <Check className="w-4 h-4 text-gs-green shrink-0" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
               <p className="text-xs leading-relaxed text-gs-muted">
                 {canAddToSharedBranch && sharedMeta
                   ? `Choose how this new relative is connected to ${isSelf && sharedMeta.perspectiveMode === 'viewer' ? 'you' : node.firstName}.`
@@ -1499,6 +1611,41 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                           sharedMeta.isBranchOwnerNode ? null : sharedMeta.memberId || null,
                           item.rel,
                         );
+                      } else if (
+                        !isSharedBranchNode &&
+                        growTargetKey !== 'own' &&
+                        onAddRelativeInSharedBranch
+                      ) {
+                        const targetBranch = contributableBranches.find(
+                          (b) => b.branchKey === growTargetKey,
+                        );
+                        if (targetBranch) {
+                          let anchorMemberId: string | null = null;
+                          if (node.linkedUid && targetBranch.ownerUid === node.linkedUid) {
+                            anchorMemberId = null;
+                          } else if (isSelf && currentUser?.uid) {
+                            anchorMemberId =
+                              targetBranch.members.find((bm) => bm.linkedUid === currentUser.uid)
+                                ?.id || null;
+                          } else if (node.linkedUid) {
+                            anchorMemberId =
+                              targetBranch.members.find((bm) => bm.linkedUid === node.linkedUid)
+                                ?.id || null;
+                          } else {
+                            const fn = (node.firstName || '').trim().toLowerCase();
+                            anchorMemberId =
+                              targetBranch.members.find(
+                                (bm) => (bm.firstName || '').trim().toLowerCase() === fn,
+                              )?.id || null;
+                          }
+                          onAddRelativeInSharedBranch(
+                            targetBranch.branchKey,
+                            anchorMemberId,
+                            item.rel,
+                          );
+                          return;
+                        }
+                        onAddRelativeFor?.(isSelf ? 0 : node.personId, item.rel);
                       } else if (onAddRelativeFor) {
                         onAddRelativeFor(isSelf ? 0 : node.personId, item.rel);
                       }
