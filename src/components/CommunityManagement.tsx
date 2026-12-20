@@ -1916,7 +1916,7 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                       setVerifyRecordTarget({
                         targetCollection: 'verifications',
                         targetId: rec.id,
-                        title: rec.recordSummary,
+                        title: `${rec.recordType.replace(/_/g, ' ')} · ${rec.recordId}`,
                         subtitle: 'Community record',
                       });
                       setVerifyEvidenceNote('');

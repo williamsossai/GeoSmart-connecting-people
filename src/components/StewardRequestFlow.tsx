@@ -120,26 +120,9 @@ export const StewardRequestFlow: React.FC<StewardRequestFlowProps> = ({
   // Eligibility: verified email AND profile with a place of origin
   const emailVerified = Boolean(currentUser?.emailVerified && currentUser?.email);
   const originPlaceSummary = useMemo(() => {
-    const places = (userOverview?.places || []) as Array<{
-      isPrimaryHome?: boolean;
-      placeType?: string;
-      name?: string;
-      village?: string;
-      district?: string;
-      region?: string;
-      country?: string;
-    }>;
-    const primary =
-      places.find((p) => p.isPrimaryHome) ||
-      places.find((p) => p.placeType === 'origin') ||
-      places[0];
-    if (primary) {
-      const parts = [primary.name || primary.village, primary.district, primary.region, primary.country].filter(
-        Boolean,
-      );
-      if (parts.length > 0) return parts.join(', ');
-    }
-    const profileOrigin = (userOverview?.user as { originPlace?: string } | undefined)?.originPlace;
+    // GeoSmartOverview exposes the saved origin summary through the profile.
+    // The user's places collection is loaded separately by getUserPlacesFs.
+    const profileOrigin = userOverview?.profile?.originSummary;
     return typeof profileOrigin === 'string' ? profileOrigin.trim() : '';
   }, [userOverview]);
 
