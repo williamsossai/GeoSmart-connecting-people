@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BadgeCheck,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -14,14 +15,12 @@ import { useAuth } from './AuthContext.tsx';
 import { formatFirestoreUiError } from '../lib/firebase.ts';
 import type {
   CommunityDiscovery,
-  CommunityMemberType,
   CommunityMembershipSummary,
   CommunityNotice,
   CommunityNoticeCategory,
-  CommunityStewardGroup,
   PlaceTarget,
   PlaceWithConnection,
-  Release2CommunityKind,
+  StewardInviteRecord,
   WorkspaceTab,
 } from '../types.ts';
 import {
@@ -33,12 +32,12 @@ import {
   CommunityManagement,
   type CommunityManagementSection,
 } from './CommunityManagement.tsx';
+import type { StewardRequestPrefill } from './StewardRequestFlow.tsx';
 import {
   createCommunityNoticeFs,
   getCommunityWorkspaceFs,
   getUserPlacesFs,
   listMyCommunityMembershipsFs,
-  proposeCommunityFs,
   resolvePrimaryHomePlace,
   withdrawOrLeaveCommunityFs,
 } from '../lib/firestore-repo.ts';
@@ -64,6 +63,10 @@ interface CommunityViewProps {
   requestedJoinCommunity?: { community: CommunityDiscovery; nonce: number } | null;
   closeWorkspaceSignal?: number;
   onWorkspaceOpenChange?: (isOpen: boolean, communityName?: string, subtitle?: string) => void;
+  stewardRequestsEnabled?: boolean;
+  pendingStewardInvites?: StewardInviteRecord[];
+  onOpenStewardRequest?: (prefill: StewardRequestPrefill) => void;
+  onRefreshStewardInvites?: () => void;
 }
 
 interface CombinedNoticeItem {
@@ -165,6 +168,10 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   requestedJoinCommunity,
   closeWorkspaceSignal = 0,
   onWorkspaceOpenChange,
+  stewardRequestsEnabled = false,
+  pendingStewardInvites = [],
+  onOpenStewardRequest,
+  onRefreshStewardInvites,
 }) => {
   const { currentUser, userOverview, refreshOverview } = useAuth();
 
@@ -207,21 +214,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   const [composeEventLocation, setComposeEventLocation] = useState('');
   const [composeBusy, setComposeBusy] = useState(false);
   const [composeError, setComposeError] = useState<string | null>(null);
-
-  // Start a new community modal
-  const [showStartModal, setShowStartModal] = useState(false);
-  const [startName, setStartName] = useState('');
-  const [startKind, setStartKind] = useState<Release2CommunityKind>('village');
-  const [startCountry, setStartCountry] = useState('');
-  const [startRegion, setStartRegion] = useState('');
-  const [startDistrict, setStartDistrict] = useState('');
-  const [startVillage, setStartVillage] = useState('');
-  const [startMemberType, setStartMemberType] = useState<CommunityMemberType>('resident');
-  const [startStewardGroup, setStartStewardGroup] = useState<CommunityStewardGroup>('general');
-  const [startDescription, setStartDescription] = useState('');
-  const [startRulesText, setStartRulesText] = useState('');
-  const [startBusy, setStartBusy] = useState(false);
-  const [startError, setStartError] = useState<string | null>(null);
 
   const primaryHomePlace = useMemo(
     () => resolvePrimaryHomePlace(places, userOverview?.user?.primaryHomePlaceId || null),
@@ -490,61 +482,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
     setShowComposeModal(true);
   };
 
-  const openStartModal = () => {
-    const place = primaryHomePlace;
-    const villageOrTown = place?.villageLocality?.trim() || place?.townCity?.trim() || '';
-    setStartName(villageOrTown ? `${villageOrTown} Community` : '');
-    setStartKind('village');
-    setStartCountry(place?.country?.trim() || '');
-    setStartRegion(place?.stateRegion?.trim() || '');
-    setStartDistrict(place?.districtLga?.trim() || '');
-    setStartVillage(villageOrTown);
-    setStartMemberType('resident');
-    setStartStewardGroup('general');
-    setStartDescription('');
-    setStartRulesText(
-      'All members keep ownership of their own family and personal records. Residents and extended members are counted separately. Leaders act fairly under published community rules.',
-    );
-    setStartError(null);
-    setShowStartModal(true);
-  };
-
-  const handleSubmitStartCommunity = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentUser?.uid) return;
-    setStartBusy(true);
-    setStartError(null);
-    try {
-      const created = await proposeCommunityFs(currentUser.uid, {
-        name: startName.trim(),
-        communityKind: startKind,
-        country: startCountry.trim(),
-        region: startRegion.trim(),
-        district: startDistrict.trim(),
-        village: startVillage.trim(),
-        memberType: startMemberType,
-        stewardGroup: startStewardGroup,
-        description: startDescription.trim(),
-        rulesText: startRulesText.trim(),
-      });
-      setShowStartModal(false);
-      await fetchCommunityTabData();
-      await refreshOverview();
-      setPageSubHeader(null);
-      setOpenCommunity({
-        communityId: created.communityId,
-        initialTab: 'about',
-        manage: false,
-        title: startName.trim(),
-        nonce: Date.now(),
-      });
-    } catch (err) {
-      setStartError(formatFirestoreUiError(err, 'Could not start this community right now.'));
-    } finally {
-      setStartBusy(false);
-    }
-  };
-
   const handleSubmitCompose = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser?.uid || !composeCommunityId) return;
@@ -645,6 +582,12 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
               : prev,
           )
         }
+        stewardRequestsEnabled={stewardRequestsEnabled}
+        pendingStewardInvite={
+          pendingStewardInvites.find((inv) => inv.communityId === openCommunity.communityId) || null
+        }
+        onOpenStewardRequest={onOpenStewardRequest}
+        onRefreshStewardInvites={onRefreshStewardInvites}
       />
     );
   }
@@ -747,14 +690,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={openStartModal}
-            className="inline-flex min-h-11 items-center px-3 text-[14px] font-bold text-gs-green hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
-          >
-            Start a new community
-          </button>
-
           {pendingMemberships.length > 0 && (
             <section className="mt-4 w-full max-w-md rounded-2xl border border-gs-border bg-gs-surface p-3.5 text-left space-y-2.5">
               <h2 className="text-[14px] font-bold text-gs-text">
@@ -851,8 +786,11 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                       const latestLabel = latestNotice
                         ? latestNotice.title || latestNotice.text
                         : status === 'forming'
-                          ? 'Forming community'
+                          ? 'Pending activation'
                           : 'Active community';
+                      const hasVettedSteward = Boolean(
+                        item.community?.hasVettedSteward || item.discovery.hasVettedSteward,
+                      );
                       const subtitle = placeShort
                         ? `${placeShort} · ${latestLabel}`
                         : latestLabel;
@@ -886,8 +824,22 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                             </span>
                           )}
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate text-[16px] font-semibold text-gs-text">
-                              {commName}
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-[16px] font-semibold text-gs-text">
+                                {commName}
+                              </span>
+                              {hasVettedSteward && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-gs-green-tint px-2 py-0.5 text-[11px] font-bold text-gs-green">
+                                  <BadgeCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>Verified by GeoSmart</span>
+                                </span>
+                              )}
+                              {status !== 'active' && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-gs-warning-bg px-2 py-0.5 text-[11px] font-bold text-gs-warning-fg">
+                                  <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>Pending</span>
+                                </span>
+                              )}
                             </span>
                             <span className="block truncate text-[13px] text-gs-muted">
                               {subtitle}
@@ -985,9 +937,9 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
             </>
           )}
 
-          {/* Find more communities + Start a new community */}
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
-            {onSearchEverywhere && (
+          {/* Find more communities */}
+          {onSearchEverywhere && (
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
               <button
                 type="button"
                 onClick={() => onSearchEverywhere('')}
@@ -996,15 +948,8 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                 <span>Find more communities</span>
                 <ChevronRight className="h-[18px] w-[18px]" aria-hidden="true" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={openStartModal}
-              className="inline-flex min-h-11 items-center gap-1 text-[14px] font-bold text-gs-green hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
-            >
-              <span>Start a new community</span>
-            </button>
-          </div>
+            </div>
+          )}
 
           {/* Floating "+ Share an update" pill button */}
           <button
@@ -1205,285 +1150,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                     className="h-11 flex-1 rounded-[22px] bg-gs-green text-[14px] font-bold text-white disabled:opacity-50"
                   >
                     {composeBusy ? 'Posting…' : 'Post update'}
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: Start a new community */}
-      {showStartModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="start-community-modal-title"
-        >
-          <div className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-gs-border bg-gs-surface shadow-xl">
-            <div className="flex items-center justify-between border-b border-gs-border px-5 py-4 shrink-0">
-              <div>
-                <h3 id="start-community-modal-title" className="text-[17px] font-bold text-gs-text">
-                  Start a new community
-                </h3>
-                <p className="text-[12px] text-gs-muted mt-0.5">
-                  Creates a forming community for your place of origin
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => setShowStartModal(false)}
-                className="flex h-11 w-11 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field"
-              >
-                <X className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </div>
-
-            {!primaryHomePlace ? (
-              <div className="p-5 space-y-4">
-                <p className="text-[14px] leading-relaxed text-gs-muted">
-                  To start a community, add your primary place of origin first. New communities are linked to your home place so relatives and neighbours can find them.
-                </p>
-                <div className="flex flex-col-reverse gap-2 sm:flex-row">
-                  <button
-                    type="button"
-                    onClick={() => setShowStartModal(false)}
-                    className="h-11 flex-1 rounded-[22px] border border-gs-border bg-gs-surface text-[14px] font-bold text-gs-text"
-                  >
-                    Close
-                  </button>
-                  {onNavigateToPlaces && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowStartModal(false);
-                        onNavigateToPlaces();
-                      }}
-                      className="h-11 flex-1 rounded-[22px] bg-gs-green text-[14px] font-bold text-white"
-                    >
-                      Add place of origin
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={handleSubmitStartCommunity} className="space-y-3.5 overflow-y-auto p-5">
-                {startError && (
-                  <div
-                    role="alert"
-                    className="rounded-xl bg-gs-error-bg px-3 py-2.5 text-[13px] font-semibold text-gs-error-fg flex items-start gap-2"
-                  >
-                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-                    <span>{startError}</span>
-                  </div>
-                )}
-
-                <div>
-                  <label
-                    htmlFor="start-comm-name"
-                    className="mb-1 block text-[12px] font-semibold text-gs-muted"
-                  >
-                    Community name
-                  </label>
-                  <input
-                    id="start-comm-name"
-                    type="text"
-                    required
-                    minLength={2}
-                    maxLength={120}
-                    value={startName}
-                    onChange={(e) => setStartName(e.target.value)}
-                    placeholder="e.g. Umuagu Community"
-                    className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text focus:outline-2 focus:outline-gs-green"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="start-comm-kind"
-                      className="mb-1 block text-[12px] font-semibold text-gs-muted"
-                    >
-                      Type
-                    </label>
-                    <select
-                      id="start-comm-kind"
-                      value={startKind}
-                      onChange={(e) => setStartKind(e.target.value as Release2CommunityKind)}
-                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
-                    >
-                      <option value="village">Village or town</option>
-                      <option value="clan">Clan or kindred</option>
-                      <option value="association">Association</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="start-comm-member-type"
-                      className="mb-1 block text-[12px] font-semibold text-gs-muted"
-                    >
-                      Your connection
-                    </label>
-                    <select
-                      id="start-comm-member-type"
-                      value={startMemberType}
-                      onChange={(e) => setStartMemberType(e.target.value as CommunityMemberType)}
-                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
-                    >
-                      <option value="resident">Resident (live there now)</option>
-                      <option value="extended">Extended (roots or family there)</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="start-comm-country"
-                      className="mb-1 block text-[12px] font-semibold text-gs-muted"
-                    >
-                      Country
-                    </label>
-                    <input
-                      id="start-comm-country"
-                      type="text"
-                      required
-                      maxLength={100}
-                      value={startCountry}
-                      onChange={(e) => setStartCountry(e.target.value)}
-                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="start-comm-region"
-                      className="mb-1 block text-[12px] font-semibold text-gs-muted"
-                    >
-                      Region or state
-                    </label>
-                    <input
-                      id="start-comm-region"
-                      type="text"
-                      maxLength={120}
-                      value={startRegion}
-                      onChange={(e) => setStartRegion(e.target.value)}
-                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor="start-comm-district"
-                      className="mb-1 block text-[12px] font-semibold text-gs-muted"
-                    >
-                      District
-                    </label>
-                    <input
-                      id="start-comm-district"
-                      type="text"
-                      maxLength={120}
-                      value={startDistrict}
-                      onChange={(e) => setStartDistrict(e.target.value)}
-                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="start-comm-village"
-                      className="mb-1 block text-[12px] font-semibold text-gs-muted"
-                    >
-                      Village or town
-                    </label>
-                    <input
-                      id="start-comm-village"
-                      type="text"
-                      maxLength={120}
-                      value={startVillage}
-                      onChange={(e) => setStartVillage(e.target.value)}
-                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="start-comm-group"
-                    className="mb-1 block text-[12px] font-semibold text-gs-muted"
-                  >
-                    Community group you represent (optional)
-                  </label>
-                  <select
-                    id="start-comm-group"
-                    value={startStewardGroup}
-                    onChange={(e) => setStartStewardGroup(e.target.value as CommunityStewardGroup)}
-                    className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
-                  >
-                    <option value="general">General community</option>
-                    <option value="elders">Elders</option>
-                    <option value="women">Women</option>
-                    <option value="youth">Youth</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="start-comm-desc"
-                    className="mb-1 block text-[12px] font-semibold text-gs-muted"
-                  >
-                    Short description (optional)
-                  </label>
-                  <textarea
-                    id="start-comm-desc"
-                    rows={2}
-                    maxLength={1500}
-                    value={startDescription}
-                    onChange={(e) => setStartDescription(e.target.value)}
-                    placeholder="What brings people in this community together?"
-                    className="w-full rounded-xl border border-gs-border bg-gs-field px-3 py-2 text-[14px] text-gs-text"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="start-comm-rules"
-                    className="mb-1 block text-[12px] font-semibold text-gs-muted"
-                  >
-                    Community rules
-                  </label>
-                  <textarea
-                    id="start-comm-rules"
-                    rows={3}
-                    maxLength={5000}
-                    value={startRulesText}
-                    onChange={(e) => setStartRulesText(e.target.value)}
-                    className="w-full rounded-xl border border-gs-border bg-gs-field px-3 py-2 text-[13px] text-gs-text"
-                  />
-                </div>
-
-                <p className="rounded-xl border border-gs-border bg-gs-bg p-3 text-[12px] text-gs-muted">
-                  Your community starts in <span className="font-semibold text-gs-text">Forming</span> mode. Once enough members join and a second leader agrees, you can activate Updates, People, and member counts.
-                </p>
-
-                <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row">
-                  <button
-                    type="button"
-                    disabled={startBusy}
-                    onClick={() => setShowStartModal(false)}
-                    className="h-11 flex-1 rounded-[22px] border border-gs-border bg-gs-surface text-[14px] font-bold text-gs-text hover:bg-gs-field"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={startBusy || !startName.trim() || !startCountry.trim()}
-                    className="h-11 flex-1 rounded-[22px] bg-gs-green text-[14px] font-bold text-white disabled:opacity-50"
-                  >
-                    {startBusy ? 'Starting…' : 'Start community'}
                   </button>
                 </div>
               </form>

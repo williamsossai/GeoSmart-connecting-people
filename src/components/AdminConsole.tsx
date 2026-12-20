@@ -30,6 +30,7 @@ import {
 import {
   adminGetTopLevelCountsFs,
   adminListPaginatedLogsFs,
+  adminListStewardRequestsFs,
   getAdminSystemHealthFs,
 } from '../lib/admin-repo.ts';
 import {
@@ -53,8 +54,17 @@ import { AdminExtendedMetricsSection } from './admin/AdminExtendedMetricsSection
 import { AdminApprovalsPanel } from './admin/AdminApprovalsPanel.tsx';
 import { AdminCommunityOversightPanel } from './admin/AdminCommunityOversightPanel.tsx';
 import { AdminPlatformConfigPanel } from './admin/AdminPlatformConfigPanel.tsx';
+import { AdminStewardRequestsPanel } from './admin/AdminStewardRequestsPanel.tsx';
 
-export const AdminConsole: React.FC = () => {
+interface AdminConsoleProps {
+  initialTab?: 'overview' | 'stewards' | 'approvals' | 'oversight' | 'users' | 'communities' | 'traits' | 'config' | 'activity' | 'logs';
+  initialStewardRequestId?: string | null;
+}
+
+export const AdminConsole: React.FC<AdminConsoleProps> = ({
+  initialTab,
+  initialStewardRequestId = null,
+}) => {
   const { currentUser, userOverview } = useAuth();
   const { t } = useTranslation();
   const [metrics, setMetrics] = useState<any>(null);
@@ -111,8 +121,10 @@ export const AdminConsole: React.FC = () => {
   const [traitReviewNotice, setTraitReviewNotice] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [ratioFilter, setRatioFilter] = useState<'all' | 'above_min' | 'skewed'>('all');
+  const [pendingStewardRequestsCount, setPendingStewardRequestsCount] = useState(0);
   const [activeTab, setActiveTab] = useState<
     | 'overview'
+    | 'stewards'
     | 'approvals'
     | 'oversight'
     | 'users'
@@ -121,7 +133,7 @@ export const AdminConsole: React.FC = () => {
     | 'config'
     | 'activity'
     | 'logs'
-  >('overview');
+  >(initialTab || (initialStewardRequestId ? 'stewards' : 'overview'));
   const [, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -206,6 +218,15 @@ export const AdminConsole: React.FC = () => {
         setTraitCatalog(traitData.catalog);
       } catch (err) {
         console.error('Failed to fetch trait catalog suggestions:', err);
+      }
+
+      try {
+        const stewardReqs = await adminListStewardRequestsFs();
+        setPendingStewardRequestsCount(
+          stewardReqs.filter((r) => r.status === 'pending').length,
+        );
+      } catch {
+        // Non-fatal
       }
 
       const countsOverview = await getInternalMetricsFs(8);
@@ -405,6 +426,13 @@ export const AdminConsole: React.FC = () => {
       <div className="border-b border-gs-border flex flex-wrap gap-x-5 gap-y-1">
         {[
           { id: 'overview' as const, label: 'Platform & Health' },
+          {
+            id: 'stewards' as const,
+            label:
+              pendingStewardRequestsCount > 0
+                ? `Steward requests (${pendingStewardRequestsCount})`
+                : 'Steward requests',
+          },
           {
             id: 'approvals' as const,
             label:
@@ -1372,6 +1400,13 @@ export const AdminConsole: React.FC = () => {
       {activeTab === 'oversight' && <AdminCommunityOversightPanel />}
 
       {/* Slice 4: Platform Policy & Role Configuration */}
+      {activeTab === 'stewards' && (
+        <AdminStewardRequestsPanel
+          initialRequestId={initialStewardRequestId}
+          onChanged={fetchAllAdminData}
+        />
+      )}
+
       {activeTab === 'config' && (
         <AdminPlatformConfigPanel usersList={usersList} onChanged={fetchAllAdminData} />
       )}

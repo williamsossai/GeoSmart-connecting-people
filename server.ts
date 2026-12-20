@@ -46,6 +46,7 @@ import { CountryStateCity } from '@tansuasici/country-state-city';
 import firebaseConfig from './firebase-applet-config.json';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import {
+  ALLOWED_EVIDENCE_MIME_TYPES,
   ALLOWED_STORY_AUDIO_MIME_TYPES,
   ALLOWED_STORY_PHOTO_MIME_TYPES,
   deleteAllUserStoryObjects,
@@ -66,6 +67,7 @@ import {
   saveMessageMedia,
   saveProfileAvatar,
 } from './src/lib/avatar-storage.ts';
+import { sendWelcomeEmailForVerifiedUser } from './src/lib/welcome-email.ts';
 
 function resolveListenPort(): number {
   const portArgIndex = process.argv.indexOf('--port');
@@ -112,6 +114,7 @@ function createIpRateLimit(limit: number, windowMs: number) {
 const loginRateLimit = createIpRateLimit(10, 15 * 60 * 1000);
 const registrationRateLimit = createIpRateLimit(5, 60 * 60 * 1000);
 const invitationRateLimit = createIpRateLimit(5, 15 * 60 * 1000);
+const welcomeEmailRateLimit = createIpRateLimit(20, 15 * 60 * 1000);
 
 // Public health check
 app.get('/api/health', async (req, res) => {
@@ -553,6 +556,7 @@ interface FirebaseAuthRequest extends express.Request {
   firebaseUid?: string;
   firebaseToken?: string;
   firebaseEmail?: string;
+  firebaseName?: string;
 }
 
 function drainAndRespondJson(
@@ -584,17 +588,45 @@ async function requireFirebaseVerifiedAuth(
   try {
     const decoded = await adminAuth.verifyIdToken(token);
     if (!decoded.email || decoded.email_verified !== true || !SAFE_DOC_ID_RE.test(decoded.uid)) {
-      return drainAndRespondJson(req, res, 403, { error: 'A verified email address is required for family stories.' });
+      return drainAndRespondJson(req, res, 403, { error: 'A verified email address is required.' });
     }
     req.firebaseUid = decoded.uid;
     req.firebaseToken = token;
     req.firebaseEmail = decoded.email;
+    req.firebaseName = typeof decoded.name === 'string' ? decoded.name : undefined;
     return next();
   } catch (error) {
-    console.error('Firebase token verification error for story media:', error);
+    console.error('Firebase token verification error:', error);
     return drainAndRespondJson(req, res, 401, { error: 'Your session expired. Sign in again and retry.' });
   }
 }
+
+app.post(
+  '/api/auth/welcome-email',
+  welcomeEmailRateLimit,
+  requireFirebaseVerifiedAuth,
+  async (req: FirebaseAuthRequest, res) => {
+    try {
+      const result = await sendWelcomeEmailForVerifiedUser({
+        uid: req.firebaseUid!,
+        email: req.firebaseEmail!,
+        tokenDisplayName: req.firebaseName,
+        idToken: req.firebaseToken!,
+      });
+      if (result.status === 'failed') {
+        return res.status(502).json(result);
+      }
+      return res.json(result);
+    } catch (error) {
+      console.error('Error in POST /api/auth/welcome-email:', error);
+      return res.status(500).json({
+        status: 'failed',
+        retryable: true,
+        error: 'Could not process welcome email right now.',
+      });
+    }
+  },
+);
 
 type FirestoreRestDoc = {
   fields?: {
@@ -608,6 +640,7 @@ type FirestoreRestDoc = {
     contentType?: { stringValue?: string };
     avatarUrl?: { stringValue?: string };
     status?: { stringValue?: string };
+    stewardRequestsEnabled?: { booleanValue?: boolean };
     fieldVisibility?: {
       mapValue?: {
         fields?: {
@@ -1209,6 +1242,204 @@ app.delete('/api/branch-wall/posts/:branchKey/:postId/media', requireFirebaseVer
     res.status(500).json({ error: 'Could not delete post media.' });
   }
 });
+
+// ---------------------------------------------------------------------------
+// Private Steward Request Evidence Files (applicant, platform admin, or
+// target community active stewards only — enforced by Firestore rules)
+// ---------------------------------------------------------------------------
+
+function isPdfBuffer(buf: Buffer): boolean {
+  return buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-';
+}
+
+function sanitizeEvidenceFileName(raw: string, contentType: string): string {
+  const cleaned = raw
+    .replace(/[\r\n"\\/:*?<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+  if (cleaned) return cleaned;
+  if (contentType === 'application/pdf') return 'proof-document.pdf';
+  if (contentType === 'image/png') return 'proof-document.png';
+  if (contentType === 'image/webp') return 'proof-document.webp';
+  return 'proof-document.jpg';
+}
+
+app.post(
+  '/api/steward-requests/evidence',
+  requireFirebaseVerifiedAuth,
+  express.raw({ type: ['application/pdf', 'image/*', 'application/octet-stream'], limit: '10mb' }),
+  async (req: FirebaseAuthRequest, res) => {
+    let storagePath: string | null = null;
+    try {
+      const callerToken = req.firebaseToken!;
+      const configRes = await fetchFirestoreDocAsCaller('platformConfig/defaults', callerToken);
+      const switchEnabled = Boolean(configRes.doc?.fields?.stewardRequestsEnabled?.booleanValue);
+      if (!switchEnabled) {
+        return res.status(403).json({
+          error: 'Community steward requests are currently closed.',
+        });
+      }
+
+      const storage = await getFamilyStoryStorageStatus();
+      if (!storage.ready) {
+        return res.status(503).json({ error: 'Private document storage is temporarily unavailable.' });
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return res.status(400).json({ error: 'Choose a PDF or image file to upload.' });
+      }
+      if (req.body.length > 10 * 1024 * 1024) {
+        return res.status(400).json({ error: 'Proof documents must be 10 MB or smaller.' });
+      }
+
+      const rawContentType = String(req.header('content-type') || '').split(';')[0].trim().toLowerCase();
+      const detectedImageMime = detectImageMimeFromMagic(req.body);
+      const detectedPdf = isPdfBuffer(req.body);
+      let contentType = rawContentType;
+      if (!contentType || contentType === 'application/octet-stream') {
+        if (detectedPdf) contentType = 'application/pdf';
+        else if (detectedImageMime) contentType = detectedImageMime;
+      }
+
+      if (!ALLOWED_EVIDENCE_MIME_TYPES.has(contentType)) {
+        return res.status(400).json({ error: 'Upload a PDF, JPEG, PNG, or WebP document.' });
+      }
+      if (contentType === 'application/pdf' && !detectedPdf) {
+        return res.status(400).json({ error: 'This file does not appear to be a valid PDF document.' });
+      }
+      if (contentType !== 'application/pdf' && (!detectedImageMime || detectedImageMime !== contentType)) {
+        return res.status(400).json({ error: 'Please upload a valid JPEG, PNG, or WebP image.' });
+      }
+
+      const rawNameHeader = req.header('x-evidence-filename') || '';
+      let decodedName = '';
+      try {
+        decodedName = decodeURIComponent(rawNameHeader);
+      } catch {
+        decodedName = rawNameHeader;
+      }
+      const fileName = sanitizeEvidenceFileName(decodedName, contentType);
+      const uid = req.firebaseUid!;
+      const fileId = `ev_${randomUUID().replace(/-/g, '')}`;
+      storagePath = `${uid}/${fileId}`;
+      if (!SAFE_STORAGE_PATH_RE.test(storagePath)) {
+        return res.status(400).json({ error: 'Invalid document path.' });
+      }
+
+      await uploadFamilyStoryObject(storagePath, contentType, req.body);
+      res.status(201).json({
+        id: fileId,
+        fileName,
+        contentType,
+        sizeBytes: req.body.length,
+        storagePath,
+        uploadedAtIso: new Date().toISOString(),
+      });
+    } catch (error) {
+      if (storagePath) {
+        await deleteFamilyStoryObject(storagePath).catch(() => {});
+      }
+      console.error('Error in POST /api/steward-requests/evidence:', error);
+      res.status(500).json({ error: 'Could not upload this proof document. Please try again.' });
+    }
+  },
+);
+
+app.delete('/api/steward-requests/evidence', requireFirebaseVerifiedAuth, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const rawPath =
+      typeof req.body?.storagePath === 'string'
+        ? req.body.storagePath
+        : typeof req.query?.storagePath === 'string'
+          ? req.query.storagePath
+          : '';
+    const storagePath = rawPath.trim();
+    if (!SAFE_STORAGE_PATH_RE.test(storagePath) || !storagePath.startsWith(`${req.firebaseUid}/ev_`)) {
+      return res.status(403).json({ error: 'You can only remove your own draft proof document.' });
+    }
+    await deleteFamilyStoryObject(storagePath);
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Error in DELETE /api/steward-requests/evidence:', error);
+    res.status(500).json({ error: 'Could not remove proof document.' });
+  }
+});
+
+app.get(
+  '/api/steward-requests/:requestId/evidence/:fileId',
+  requireFirebaseVerifiedAuth,
+  async (req: FirebaseAuthRequest, res) => {
+    try {
+      const requestId = String(req.params.requestId || '').trim();
+      const fileId = String(req.params.fileId || '').trim();
+      if (!SAFE_DOC_ID_RE.test(requestId) || !SAFE_DOC_ID_RE.test(fileId)) {
+        return res.status(400).json({ error: 'Invalid request document reference.' });
+      }
+
+      const callerToken = req.firebaseToken!;
+      // Firestore rules enforce that only the applicant, platform admins, or
+      // target community active stewards (for join_steward) can read this request.
+      const firestoreResult = await fetchFirestoreDocAsCaller(`stewardRequests/${requestId}`, callerToken);
+      if (!firestoreResult.doc) {
+        const status = firestoreResult.status === 403 ? 403 : 404;
+        return res.status(status).json({ error: 'Document not found or you do not have access.' });
+      }
+
+      const fields = firestoreResult.doc.fields as Record<string, any> | undefined;
+      const applicantUid = fields?.applicantUid?.stringValue?.trim() || '';
+      const rawEvidenceValues = Array.isArray(fields?.evidenceFiles?.arrayValue?.values)
+        ? fields!.evidenceFiles.arrayValue.values
+        : [];
+      const match = rawEvidenceValues.find(
+        (entry: any) => entry?.mapValue?.fields?.id?.stringValue?.trim() === fileId,
+      );
+      if (!match?.mapValue?.fields) {
+        return res.status(404).json({ error: 'Proof document not found on this request.' });
+      }
+      const fileFields = match.mapValue.fields;
+      const storagePath = fileFields?.storagePath?.stringValue?.trim() || '';
+      const contentType = fileFields?.contentType?.stringValue?.trim() || '';
+      const fileName = sanitizeEvidenceFileName(
+        fileFields?.fileName?.stringValue?.trim() || 'proof-document',
+        contentType,
+      );
+
+      if (
+        !SAFE_DOC_ID_RE.test(applicantUid) ||
+        !SAFE_STORAGE_PATH_RE.test(storagePath) ||
+        !storagePath.startsWith(`${applicantUid}/ev_`) ||
+        !ALLOWED_EVIDENCE_MIME_TYPES.has(contentType)
+      ) {
+        return res.status(404).json({ error: 'Proof document is unavailable.' });
+      }
+
+      const media = await fetchFamilyStoryObject(storagePath);
+      if (!media.ok && media.status !== 206) {
+        const status = media.status === 404 ? 404 : 502;
+        return res.status(status).json({
+          error: status === 404 ? 'Document file not found.' : 'Document file could not be loaded.',
+        });
+      }
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Disposition', `inline; filename="${fileName.replace(/"/g, '')}"`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (media.contentLength) res.setHeader('content-length', media.contentLength);
+      res.status(media.status);
+      if (media.stream) {
+        media.stream.pipe(res);
+      } else if (media.webBody) {
+        Readable.fromWeb(media.webBody as any).pipe(res);
+      } else {
+        res.end();
+      }
+    } catch (error) {
+      console.error('Error in GET /api/steward-requests/:requestId/evidence/:fileId:', error);
+      res.status(500).json({ error: 'Proof document could not be loaded.' });
+    }
+  },
+);
 
 app.delete('/api/account/media', requireFirebaseVerifiedAuth, async (req: FirebaseAuthRequest, res) => {
   try {

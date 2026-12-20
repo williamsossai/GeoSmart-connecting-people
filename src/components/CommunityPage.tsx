@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BadgeCheck,
   BookOpen,
   Building2,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   Compass,
   ExternalLink,
   EyeOff,
@@ -32,11 +34,13 @@ import { CommunityHeritageMap } from './CommunityHeritageMap.tsx';
 import { CommunityDisputeTools, type DisputePrefillTarget } from './CommunityDisputeTools.tsx';
 import { formatFirestoreUiError } from '../lib/firebase.ts';
 import {
+  acceptStewardInviteFs,
   approveProposedLeaderFs,
   castCommunityPollVoteFs,
   communityConfirmVerificationFs,
   createCommunityNoticeFs,
   declineProposedLeaderFs,
+  declineStewardInviteFs,
   deleteOwnCommunityNoticeFs,
   doesPrimaryHomePlaceMatchCommunity,
   formatHomePlaceSummary,
@@ -80,7 +84,9 @@ import type {
   FamilyMemberWithPerson,
   PlaceTarget,
   PlaceWithConnection,
+  StewardInviteRecord,
 } from '../types.ts';
+import type { StewardRequestPrefill } from './StewardRequestFlow.tsx';
 
 export type CommunityPageTab = 'updates' | 'people' | 'resources' | 'about';
 export type CommunityPageSubscreen = 'heritage_map' | 'disputes' | 'records' | 'vouching';
@@ -104,6 +110,10 @@ interface CommunityPageProps {
   onOpenManageCommunity?: (communityId: string) => void;
   onChanged?: () => Promise<void> | void;
   onTitleResolved?: (name: string) => void;
+  stewardRequestsEnabled?: boolean;
+  pendingStewardInvite?: StewardInviteRecord | null;
+  onOpenStewardRequest?: (prefill: StewardRequestPrefill) => void;
+  onRefreshStewardInvites?: () => void;
 }
 
 function getInitials(name: string): string {
@@ -209,6 +219,10 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
   onOpenManageCommunity,
   onChanged,
   onTitleResolved,
+  stewardRequestsEnabled = false,
+  pendingStewardInvite = null,
+  onOpenStewardRequest,
+  onRefreshStewardInvites,
 }) => {
   const { userOverview } = useAuth();
 
@@ -216,6 +230,7 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [actionErrorMsg, setActionErrorMsg] = useState<string | null>(null);
+  const [stewardInviteBusy, setStewardInviteBusy] = useState(false);
 
   // Member workspace data (populated only for confirmed members)
   const [workspace, setWorkspace] = useState<CommunityWorkspaceData | null>(null);
@@ -428,6 +443,10 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
 
   const communityStatus =
     workspace?.community.status || discovery?.status || publicProfile?.communityStatus || 'forming';
+  const hasVettedSteward = Boolean(
+    workspace?.community.hasVettedSteward || discovery?.hasVettedSteward,
+  );
+  const isCommunityActive = communityStatus === 'active';
 
   const placeSource = workspace?.community ||
     discovery ||
@@ -641,6 +660,7 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
           uid: s.personUid,
           displayName: s.personDisplayName,
           role: formatLeaderRole(s.role, s.roleTitle),
+          isVetted: Boolean(s.vettedByAdminUid),
         }));
     }
     if (publicProfile?.enabled && publicProfile.visibility.showNamedStewards) {
@@ -648,15 +668,41 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
         uid: s.uid,
         displayName: s.displayName,
         role: formatLeaderRole(s.role),
+        isVetted: hasVettedSteward,
       }));
     }
     return [];
-  }, [workspace, publicProfile]);
+  }, [workspace, publicProfile, hasVettedSteward]);
 
   const userFullName =
     userOverview?.person?.firstName
       ? `${userOverview.person.firstName} ${userOverview.person.lastName || ''}`.trim()
       : userOverview?.user.displayName || 'Member';
+
+  const handleStewardInviteDecision = async (accept: boolean) => {
+    if (!pendingStewardInvite) return;
+    setStewardInviteBusy(true);
+    setActionErrorMsg(null);
+    setFeedbackMsg(null);
+    try {
+      if (accept) {
+        await acceptStewardInviteFs(uid, userFullName, pendingStewardInvite.id);
+        setFeedbackMsg(`You are now a vetted steward of ${communityName}.`);
+      } else {
+        await declineStewardInviteFs(pendingStewardInvite.id);
+        setFeedbackMsg('You declined the steward invitation.');
+      }
+      await loadPage();
+      await onChanged?.();
+      onRefreshStewardInvites?.();
+    } catch (err) {
+      setActionErrorMsg(
+        formatFirestoreUiError(err, 'Could not update your steward invitation right now.'),
+      );
+    } finally {
+      setStewardInviteBusy(false);
+    }
+  };
 
   const joinEligibility = useMemo(() => {
     if (!discovery) return { matches: false, reason: 'Add your place of origin first.' };
@@ -1556,9 +1602,23 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
             </div>
           )}
           <div className="min-w-0 flex-1">
-            <h1 className="m-0 break-words text-[20px] font-bold leading-snug text-gs-text">
-              {communityName}
-            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="m-0 break-words text-[20px] font-bold leading-snug text-gs-text">
+                {communityName}
+              </h1>
+              {hasVettedSteward && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-gs-green-tint px-2.5 py-0.5 text-[12px] font-bold text-gs-green">
+                  <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Verified by GeoSmart</span>
+                </span>
+              )}
+              {!isCommunityActive && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-gs-warning-bg px-2.5 py-0.5 text-[12px] font-bold text-gs-warning-fg">
+                  <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Pending</span>
+                </span>
+              )}
+            </div>
             {placeShortLabel && (
               <div className="mt-1.5">
                 <button
@@ -1644,6 +1704,48 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
           )}
         </div>
       </section>
+
+      {/* Platform admin steward invitation banner (becomes steward only after accepting) */}
+      {pendingStewardInvite && pendingStewardInvite.status === 'pending' && (
+        <section className="rounded-2xl border border-gs-green/40 bg-gs-surface p-4 space-y-2.5">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-xl bg-gs-green-tint px-2.5 py-0.5 text-[11px] font-bold text-gs-green">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Steward invitation</span>
+            </span>
+          </div>
+          <p className="text-[15px] font-bold text-gs-text">
+            You&apos;ve been invited to steward {communityName}
+          </p>
+          <p className="text-[13px] leading-relaxed text-gs-muted">
+            Invited by {pendingStewardInvite.invitedByName || 'GeoSmart'} as{' '}
+            {formatLeaderRole(pendingStewardInvite.role)}. You only become a steward if you accept below.
+          </p>
+          {pendingStewardInvite.message && (
+            <p className="rounded-xl bg-gs-bg px-3 py-2 text-[13px] text-gs-text break-words">
+              &ldquo;{pendingStewardInvite.message}&rdquo;
+            </p>
+          )}
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <button
+              type="button"
+              disabled={stewardInviteBusy}
+              onClick={() => void handleStewardInviteDecision(true)}
+              className="min-h-11 flex-1 rounded-[22px] bg-gs-green px-4 text-[14px] font-bold text-white disabled:opacity-50"
+            >
+              {stewardInviteBusy ? 'Saving…' : 'Accept steward role'}
+            </button>
+            <button
+              type="button"
+              disabled={stewardInviteBusy}
+              onClick={() => void handleStewardInviteDecision(false)}
+              className="min-h-11 flex-1 rounded-[22px] border-[1.5px] border-gs-green bg-gs-surface px-4 text-[14px] font-bold text-gs-green disabled:opacity-50"
+            >
+              Decline
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Nominee leader invitation banner (when proposed as a leader and awaiting acceptance) */}
       {myNomineeLeaderProposal && (
@@ -2515,8 +2617,16 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
                       {getInitials(leader.displayName)}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[15px] font-semibold text-gs-text">
-                        {leader.displayName}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-[15px] font-semibold text-gs-text">
+                          {leader.displayName}
+                        </span>
+                        {leader.isVetted && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-gs-green-tint px-2 py-0.5 text-[11px] font-bold text-gs-green">
+                            <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>Vetted steward</span>
+                          </span>
+                        )}
                       </div>
                       <div className="text-[12px] text-gs-muted">{leader.role}</div>
                     </div>
@@ -2721,6 +2831,42 @@ export const CommunityPage: React.FC<CommunityPageProps> = ({
               </span>
               <ChevronRight className="h-5 w-5 shrink-0 text-gs-muted" aria-hidden="true" />
             </button>
+          )}
+
+          {stewardRequestsEnabled && !isGovSteward && onOpenStewardRequest && (
+            <section className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-2.5">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gs-green-tint text-gs-green">
+                  <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <h2 className="text-[15px] font-bold text-gs-text">
+                    Are you a steward of this community?
+                  </h2>
+                  <p className="text-[13px] leading-relaxed text-gs-muted">
+                    Your request goes to {communityName}&apos;s current stewards and GeoSmart administrators for verification.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenStewardRequest({
+                    requestKind: 'join_steward',
+                    communityId,
+                    communityName,
+                    placeName: placeShortLabel,
+                    country: placeSource.country,
+                    region: placeSource.region,
+                    district: placeSource.district,
+                    village: placeSource.village,
+                  })
+                }
+                className="min-h-11 w-full rounded-[22px] border-[1.5px] border-gs-green bg-gs-surface px-4 text-[14px] font-bold text-gs-green hover:bg-gs-green-tint"
+              >
+                Request steward role
+              </button>
+            </section>
           )}
         </div>
       )}

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BadgeCheck,
   BookOpen,
   Briefcase,
   Building2,
@@ -41,6 +42,7 @@ import type {
   PublicOpportunityRecord,
 } from '../types.ts';
 import type { PersonProfileTarget } from './PersonProfileView.tsx';
+import type { StewardRequestPrefill } from './StewardRequestFlow.tsx';
 
 interface PlacePageProps {
   target: PlaceTarget;
@@ -48,6 +50,8 @@ interface PlacePageProps {
   onJoinCommunity: (community: CommunityDiscovery) => void;
   onManageMyPlaces: () => void;
   onOpenPerson?: (target: PersonProfileTarget) => void;
+  stewardRequestsEnabled?: boolean;
+  onOpenStewardRequest?: (prefill: StewardRequestPrefill) => void;
 }
 
 const TRUST_LABELS: Record<CommunityTrustLabel, string> = {
@@ -191,6 +195,8 @@ export const PlacePage: React.FC<PlacePageProps> = ({
   onJoinCommunity,
   onManageMyPlaces,
   onOpenPerson,
+  stewardRequestsEnabled = false,
+  onOpenStewardRequest,
 }) => {
   const { currentUser, userOverview, refreshOverview } = useAuth();
   const [data, setData] = useState<PlacePageData | null>(null);
@@ -807,21 +813,35 @@ export const PlacePage: React.FC<PlacePageProps> = ({
       )}
 
       {/* 6. ONE COMMUNITY CARD (links to community; never repeats community activity) */}
-      {data.community && (
+      {data.community ? (
         <section
           aria-label="Community"
           className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-3"
         >
-          <div className="flex items-center gap-3">
+          <div className="flex items-start gap-3">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gs-green-tint text-gs-green">
               <Users className="h-5 w-5" aria-hidden="true" />
             </span>
-            <div className="min-w-0 flex-1">
-              <h2 className="truncate text-[15px] font-bold text-gs-text">
-                {data.community.name}
-              </h2>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="text-[15px] font-bold text-gs-text break-words">
+                  {data.community.name}
+                </h2>
+                {data.community.hasVettedSteward && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-gs-green-tint px-2 py-0.5 text-[11px] font-bold text-gs-green">
+                    <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Verified by GeoSmart</span>
+                  </span>
+                )}
+                {data.community.status !== 'active' && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-gs-warning-bg px-2 py-0.5 text-[11px] font-bold text-gs-warning-fg">
+                    <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>Pending</span>
+                  </span>
+                )}
+              </div>
               <p className="text-[13px] text-gs-muted">
-                {data.community.status === 'active' ? 'Active community' : 'Forming community'}
+                {data.community.status === 'active' ? 'Active community' : 'Pending activation'}
               </p>
             </div>
           </div>
@@ -837,7 +857,44 @@ export const PlacePage: React.FC<PlacePageProps> = ({
                 : `Join ${data.community.name}`}
           </button>
         </section>
-      )}
+      ) : stewardRequestsEnabled && onOpenStewardRequest ? (
+        <section
+          aria-label="Start a community"
+          className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-3"
+        >
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gs-green-tint text-gs-green">
+              <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <h2 className="text-[15px] font-bold text-gs-text">
+                No community for {data.displayName} yet
+              </h2>
+              <p className="text-[13px] leading-relaxed text-gs-muted">
+                If you are a recognised representative of {data.displayName}, you can ask GeoSmart to start a community and vet you as a steward.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onOpenStewardRequest({
+                requestKind: 'start_new',
+                placeId: data.place?.id || target.placeId,
+                placeName: data.displayName,
+                communityName: `${data.displayName} Community`,
+                country: data.country,
+                region: data.region,
+                district: data.district,
+                village: data.displayName,
+              })
+            }
+            className="min-h-11 w-full rounded-[22px] border-[1.5px] border-gs-green bg-gs-surface px-4 text-[14px] font-bold text-gs-green hover:bg-gs-green-tint"
+          >
+            Start or steward a community
+          </button>
+        </section>
+      ) : null}
 
       {/* 7. WHAT IS HERE (services and infrastructure) */}
       {hasServicesSection && (

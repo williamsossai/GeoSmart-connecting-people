@@ -12,6 +12,7 @@ import {
   Eye,
   EyeOff,
   FileCheck2,
+  FileText,
   Flag,
   Link2,
   Lock,
@@ -42,13 +43,15 @@ import {
   declineJoinRequestSilentFs,
   declineProposedLeaderFs,
   editLeaderRoleFs,
+  fetchStewardEvidenceBlobUrlFs,
   getCommunityWorkspaceFs,
-  proposeNewLeaderFs,
+  listCommunityJoinStewardRequestsFs,
+  proposeApproveOpportunityFs,
+  proposePublishLeaderFs,
   proposeStewardActionFs,
+  proposeStewardHandoverFs,
   rejectStewardActionFs,
   removeCommunityResourceFs,
-  removeConfirmedMemberDirectFs,
-  removeLeaderDirectFs,
   sendBackCommunityResourceFs,
   stepDownAsStewardFs,
   stewardCreateAnnouncementFs,
@@ -85,6 +88,7 @@ import type {
   CommunityStewardRole,
   CommunityTrustLabel,
   CommunityVerificationTier,
+  StewardRequestRecord,
 } from '../types.ts';
 
 export type CommunityManagementSection =
@@ -237,9 +241,16 @@ function formatActionTypeLabel(actionType: CommunityStewardAction['actionType'])
     case 'cross_community_share':
       return 'Public visibility change';
     case 'appoint_steward':
-      return 'Add leader';
+    case 'grant_steward':
+      return 'Grant steward role';
     case 'remove_steward':
-      return 'Remove leader';
+      return 'Remove steward';
+    case 'handover_steward':
+      return 'Hand over stewardship';
+    case 'publish_leader':
+      return 'Publish leader';
+    case 'approve_opportunity':
+      return 'Approve opportunity';
     case 'confirm_member':
       return 'Approve member';
     case 'remove_member':
@@ -381,16 +392,17 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
   const [orgNextEvidenceNote, setOrgNextEvidenceNote] = useState('');
 
   // Leadership, polls & audit log state
-  const [showAddLeaderModal, setShowAddLeaderModal] = useState(false);
-  const [leaderCandidateUid, setLeaderCandidateUid] = useState('');
-  const [leaderRole, setLeaderRole] = useState<'steward' | 'elder_advisor' | 'field_agent'>('steward');
-  const [leaderRoleTitle, setLeaderRoleTitle] = useState('');
-  const [leaderGroup, setLeaderGroup] = useState<CommunityStewardGroup>('general');
   const [editLeaderTarget, setEditLeaderTarget] = useState<CommunitySteward | null>(null);
   const [editLeaderRole, setEditLeaderRole] = useState<CommunityStewardRole>('steward');
   const [editLeaderTitle, setEditLeaderTitle] = useState('');
   const [editLeaderGroup, setEditLeaderGroup] = useState<CommunityStewardGroup>('general');
   const [leaderActionReason, setLeaderActionReason] = useState('');
+  const [joinStewardRequests, setJoinStewardRequests] = useState<StewardRequestRecord[]>([]);
+  const [evidencePreview, setEvidencePreview] = useState<{
+    title: string;
+    url: string;
+    contentType: string;
+  } | null>(null);
   const [showNewPollModal, setShowNewPollModal] = useState(false);
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollClosesNote, setPollClosesNote] = useState('');
@@ -416,6 +428,13 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
           data.publicProfile?.visibility ||
           DEFAULT_PUBLIC_VISIBILITY,
       );
+      if (data.mySteward && data.mySteward.status === 'active' && data.mySteward.role !== 'field_agent') {
+        listCommunityJoinStewardRequestsFs(communityId)
+          .then((reqs) => setJoinStewardRequests(reqs))
+          .catch(() => setJoinStewardRequests([]));
+      } else {
+        setJoinStewardRequests([]);
+      }
     } catch (err) {
       setLoadError(formatFirestoreUiError(err, 'We could not load management tools. Check your connection and try again.'));
     } finally {
@@ -546,11 +565,6 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
           (a.status === 'proposed' || a.status === 'approved'),
       ),
     [allActions],
-  );
-
-  const pendingActivationProposal = useMemo(
-    () => otherPendingDualActions.find((a) => a.actionType === 'activate_community') || null,
-    [otherPendingDualActions],
   );
 
   const pendingRulesProposal = useMemo(
@@ -747,57 +761,47 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
 
   const handleConfirmRemoveMember = async () => {
     if (!currentUser?.uid || !removeMemberTarget) return;
+    if (govStewards.length < 2) {
+      setBanner({
+        kind: 'error',
+        text: 'At least two vetted stewards are needed before removing members.',
+      });
+      return;
+    }
+    const reason = removeMemberReason.trim();
+    if (reason.length < 3) {
+      setBanner({
+        kind: 'error',
+        text: 'Add a short reason so a second steward can review and agree.',
+      });
+      return;
+    }
     setBusyKey(`remove-member-${removeMemberTarget.personUid}`);
     setBanner(null);
     try {
       const removedName = removeMemberTarget.personDisplayName;
-      if (govStewards.length >= 2) {
-        const reason = removeMemberReason.trim();
-        if (reason.length < 3) {
-          setBanner({
-            kind: 'error',
-            text: 'Add a short reason so a second community administrator can review and agree.',
-          });
-          setBusyKey(null);
-          return;
-        }
-        await proposeStewardActionFs(currentUser.uid, communityId, {
-          actionType: 'remove_member',
-          targetCollection: 'memberships',
-          targetId: removeMemberTarget.personUid,
-          summary: `Remove ${removedName} from the community: ${reason}`,
-          rulesClause: 'Community membership removal',
-          proposedData: {
-            targetName: removedName,
-          },
-        });
-        setRemoveMemberTarget(null);
-        setRemoveMemberReason('');
-        await loadWorkspace();
-        notifyChanged();
-        setBanner({
-          kind: 'success',
-          text: `Removal proposal for ${removedName} sent. A second administrator must agree in Leadership and decisions.`,
-        });
-      } else {
-        await removeConfirmedMemberDirectFs(
-          currentUser.uid,
-          communityId,
-          removeMemberTarget.personUid,
-        );
-        setRemoveMemberTarget(null);
-        setRemoveMemberReason('');
-        await loadWorkspace();
-        notifyChanged();
-        setBanner({
-          kind: 'success',
-          text: `${removedName} was removed from this community.`,
-        });
-      }
+      await proposeStewardActionFs(currentUser.uid, communityId, {
+        actionType: 'remove_member',
+        targetCollection: 'memberships',
+        targetId: removeMemberTarget.personUid,
+        summary: `Remove ${removedName} from the community: ${reason}`,
+        rulesClause: 'Two-steward membership removal',
+        proposedData: {
+          targetName: removedName,
+        },
+      });
+      setRemoveMemberTarget(null);
+      setRemoveMemberReason('');
+      await loadWorkspace();
+      notifyChanged();
+      setBanner({
+        kind: 'success',
+        text: `Removal proposal for ${removedName} sent. A second steward must agree in Leadership and decisions.`,
+      });
     } catch (err) {
       setBanner({
         kind: 'error',
-        text: formatFirestoreUiError(err, 'We could not remove that member. Try again.'),
+        text: formatFirestoreUiError(err, 'We could not propose removing that member. Try again.'),
       });
     } finally {
       setBusyKey(null);
@@ -1073,6 +1077,35 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
 
   const handleApproveResource = async (res: CommunityResource) => {
     if (!currentUser?.uid) return;
+    if (res.resourceKind === 'opportunity') {
+      if (govStewards.length < 2) {
+        setBanner({
+          kind: 'error',
+          text: 'At least two vetted stewards are needed before approving opportunities.',
+        });
+        return;
+      }
+      setBusyKey(`approve-res-${res.id}`);
+      setBanner(null);
+      try {
+        await proposeApproveOpportunityFs(currentUser.uid, communityId, res.id, res.title);
+        await loadWorkspace();
+        notifyChanged();
+        setBanner({
+          kind: 'success',
+          text: `Opportunity "${res.title}" proposed for approval. A second steward must agree in Leadership and decisions.`,
+        });
+      } catch (err) {
+        setBanner({
+          kind: 'error',
+          text: formatFirestoreUiError(err, 'Could not propose approving this opportunity.'),
+        });
+      } finally {
+        setBusyKey(null);
+      }
+      return;
+    }
+
     setBusyKey(`approve-res-${res.id}`);
     setBanner(null);
     try {
@@ -1132,43 +1165,96 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
     }
   };
 
-  const openAddLeaderModalForMember = (preselectUid?: string) => {
-    setLeaderCandidateUid(preselectUid || candidateMembersForLeadership[0]?.personUid || '');
-    setLeaderRole('steward');
-    setLeaderRoleTitle('');
-    setLeaderGroup('general');
-    setShowAddLeaderModal(true);
-  };
-
-  const handleProposeLeader = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleProposePublishLeader = async (leader: CommunitySteward) => {
     if (!currentUser?.uid) return;
-    const candidate = confirmedMembers.find((m) => m.personUid === leaderCandidateUid);
-    if (!candidate) {
-      setBanner({ kind: 'error', text: 'Choose a confirmed member first.' });
+    if (govStewards.length < 2) {
+      setBanner({
+        kind: 'error',
+        text: 'At least two vetted stewards are needed before publishing leaders on the community page.',
+      });
       return;
     }
-    setBusyKey('propose-leader');
+    setBusyKey(`publish-leader-${leader.personUid}`);
     setBanner(null);
     try {
-      await proposeNewLeaderFs(currentUser.uid, communityId, {
-        targetUid: candidate.personUid,
-        targetName: candidate.personDisplayName,
-        role: leaderRole,
-        roleTitle: leaderRoleTitle,
-        stewardGroup: leaderGroup,
-      });
-      setShowAddLeaderModal(false);
+      await proposePublishLeaderFs(
+        currentUser.uid,
+        communityId,
+        leader.personUid,
+        leader.personDisplayName,
+        leader.roleTitle,
+      );
       await loadWorkspace();
       notifyChanged();
       setBanner({
         kind: 'success',
-        text: `${candidate.personDisplayName} added as Waiting for approval.`,
+        text: `Proposal to publish ${leader.personDisplayName} sent. A second steward must agree.`,
       });
     } catch (err) {
       setBanner({
         kind: 'error',
-        text: formatFirestoreUiError(err, 'We could not propose that leader. Try again.'),
+        text: formatFirestoreUiError(err, 'Could not propose publishing this leader.'),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleProposeHandover = async (leader: CommunitySteward) => {
+    if (!currentUser?.uid) return;
+    if (govStewards.length < 2) {
+      setBanner({
+        kind: 'error',
+        text: 'At least two vetted stewards are needed before handing over stewardship.',
+      });
+      return;
+    }
+    const reason = leaderActionReason.trim();
+    if (reason.length < 3) {
+      setBanner({
+        kind: 'error',
+        text: 'Add a short handover note so a second steward can review and agree.',
+      });
+      return;
+    }
+    setBusyKey(`handover-leader-${leader.personUid}`);
+    setBanner(null);
+    try {
+      await proposeStewardHandoverFs(
+        currentUser.uid,
+        communityId,
+        leader.personUid,
+        leader.personDisplayName,
+        reason,
+      );
+      setEditLeaderTarget(null);
+      setLeaderActionReason('');
+      await loadWorkspace();
+      notifyChanged();
+      setBanner({
+        kind: 'success',
+        text: `Handover proposal for ${leader.personDisplayName} sent. A second steward must agree.`,
+      });
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text: formatFirestoreUiError(err, 'Could not propose stewardship handover.'),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleOpenEvidencePreview = async (requestId: string, fileId: string, fileName: string) => {
+    setBusyKey(`evidence-${fileId}`);
+    setBanner(null);
+    try {
+      const { url, contentType } = await fetchStewardEvidenceBlobUrlFs(requestId, fileId);
+      setEvidencePreview({ title: fileName, url, contentType });
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text: formatFirestoreUiError(err, 'Could not open that proof document right now.'),
       });
     } finally {
       setBusyKey(null);
@@ -1265,48 +1351,48 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
         return;
       }
 
-      if (editLeaderTarget.role !== 'field_agent' && govStewards.length >= 2) {
-        const reason = leaderActionReason.trim();
-        if (reason.length < 3) {
-          setBanner({
-            kind: 'error',
-            text: 'Add a short reason so another community administrator can agree.',
-          });
-          setBusyKey(null);
-          return;
-        }
-        await proposeStewardActionFs(currentUser.uid, communityId, {
-          actionType: 'remove_steward',
-          targetCollection: 'stewards',
-          targetId: editLeaderTarget.personUid,
-          summary: `Remove ${editLeaderTarget.personDisplayName} from leadership: ${reason}`,
-          rulesClause: 'Community leadership change',
-          proposedData: {
-            targetName: editLeaderTarget.personDisplayName,
-          },
-        });
-        const targetName = editLeaderTarget.personDisplayName;
-        setEditLeaderTarget(null);
-        setLeaderActionReason('');
-        await loadWorkspace();
-        notifyChanged();
+      if (govStewards.length < 2) {
         setBanner({
-          kind: 'success',
-          text: `Proposal to remove ${targetName} from leadership sent for a second administrator to agree.`,
+          kind: 'error',
+          text: 'At least two vetted stewards are needed before removing a steward.',
         });
+        setBusyKey(null);
         return;
       }
 
-      await removeLeaderDirectFs(currentUser.uid, communityId, editLeaderTarget.personUid);
+      const reason = leaderActionReason.trim();
+      if (reason.length < 3) {
+        setBanner({
+          kind: 'error',
+          text: 'Add a short reason so another steward can review and agree.',
+        });
+        setBusyKey(null);
+        return;
+      }
+
+      await proposeStewardActionFs(currentUser.uid, communityId, {
+        actionType: 'remove_steward',
+        targetCollection: 'stewards',
+        targetId: editLeaderTarget.personUid,
+        summary: `Remove ${editLeaderTarget.personDisplayName} from leadership: ${reason}`,
+        rulesClause: 'Two-steward leadership change',
+        proposedData: {
+          targetName: editLeaderTarget.personDisplayName,
+        },
+      });
+      const targetName = editLeaderTarget.personDisplayName;
       setEditLeaderTarget(null);
       setLeaderActionReason('');
-      notifyChanged();
       await loadWorkspace();
-      setBanner({ kind: 'success', text: 'Leader role removed.' });
+      notifyChanged();
+      setBanner({
+        kind: 'success',
+        text: `Proposal to remove ${targetName} from leadership sent for a second steward to agree.`,
+      });
     } catch (err) {
       setBanner({
         kind: 'error',
-        text: formatFirestoreUiError(err, 'We could not remove that leader role. Try again.'),
+        text: formatFirestoreUiError(err, 'We could not propose removing that leader. Try again.'),
       });
     } finally {
       setBusyKey(null);
@@ -1380,35 +1466,6 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
       setBanner({
         kind: 'error',
         text: formatFirestoreUiError(err, 'We could not verify that record. Try again.'),
-      });
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleProposeActivation = async () => {
-    if (!currentUser?.uid || !community) return;
-    setBusyKey('propose-activation');
-    setBanner(null);
-    try {
-      await proposeStewardActionFs(currentUser.uid, communityId, {
-        actionType: 'activate_community',
-        targetCollection: 'communities',
-        targetId: communityId,
-        summary: `Activate ${community.name} now that ${confirmedMembers.length} of ${community.activationThreshold} members have joined`,
-        rulesClause: 'Community activation threshold',
-        proposedData: {},
-      });
-      await loadWorkspace();
-      notifyChanged();
-      setBanner({
-        kind: 'success',
-        text: 'Activation proposed. A second community administrator must agree to activate.',
-      });
-    } catch (err) {
-      setBanner({
-        kind: 'error',
-        text: formatFirestoreUiError(err, 'We could not propose community activation.'),
       });
     } finally {
       setBusyKey(null);
@@ -1859,7 +1916,7 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                       setVerifyRecordTarget({
                         targetCollection: 'verifications',
                         targetId: rec.id,
-                        title: `${rec.recordType.replace(/_/g, ' ')} · ${rec.recordId}`, 
+                        title: rec.recordSummary,
                         subtitle: 'Community record',
                       });
                       setVerifyEvidenceNote('');
@@ -1932,11 +1989,6 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
     );
   }
 
-  const readyToActivate =
-    isGovSteward &&
-    community.status === 'forming' &&
-    confirmedMembers.length >= community.activationThreshold;
-
   const totalWaitingItems =
     (isGovSteward
       ? pendingMembers.length +
@@ -1944,8 +1996,7 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
         otherPendingDualActions.length +
         reportedNotices.length +
         openDisputes.length +
-        vouchAnomalies.length +
-        (readyToActivate ? 1 : 0)
+        vouchAnomalies.length
       : 0) + waitingResources.length;
 
   const canShowInsights =
@@ -1998,24 +2049,6 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
               </div>
             ) : (
               <div className="divide-y divide-gs-border">
-                {readyToActivate && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBanner(null);
-                      setSection('info');
-                    }}
-                    className="flex min-h-[52px] w-full items-center gap-2 text-left transition hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
-                  >
-                    <span className="min-w-0 flex-1 text-[15px] font-semibold text-gs-text">
-                      Ready to activate community
-                    </span>
-                    <span className="flex h-[22px] shrink-0 items-center justify-center rounded-[11px] bg-gs-green px-2 text-[11px] font-bold text-white">
-                      Ready
-                    </span>
-                    <ChevronRight className="h-5 w-5 shrink-0 text-gs-muted" aria-hidden="true" />
-                  </button>
-                )}
 
                 {isGovSteward && pendingMembers.length > 0 && (
                   <button
@@ -2561,18 +2594,18 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
       {/* ===================================================================== */}
       {section === 'info' && isGovSteward && (
         <div className="flex flex-col gap-3">
-          {/* Activation progress card while forming (Rules 14 & 15) */}
+          {/* Activation progress card while pending (Rules 14 & 15; platform admin activates) */}
           {community.status === 'forming' && (
             <section className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <h2 className="text-[15px] font-bold text-gs-text">Activation progress</h2>
+                  <h2 className="text-[15px] font-bold text-gs-text">Pending activation</h2>
                   <p className="mt-0.5 text-[13px] text-gs-muted">
-                    Directory, notice board, and member counts unlock once {community.activationThreshold} confirmed members join and two leaders agree to activate.
+                    Directory, notice board, and member counts unlock once {community.activationThreshold} confirmed members join and a GeoSmart platform administrator activates this community.
                   </p>
                 </div>
                 <span className="shrink-0 rounded-xl bg-gs-warning-bg px-2.5 py-0.5 text-[11px] font-bold text-gs-warning-fg">
-                  Forming
+                  Pending
                 </span>
               </div>
 
@@ -2598,63 +2631,13 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                 </div>
               </div>
 
-              {confirmedMembers.length >= community.activationThreshold ? (
-                pendingActivationProposal ? (
-                  <div className="rounded-xl bg-gs-bg p-3 space-y-2">
-                    <p className="text-[13px] font-semibold text-gs-text">
-                      Activation has been proposed
-                    </p>
-                    {currentUser?.uid &&
-                    !pendingActivationProposal.approverStewardUids.includes(currentUser.uid) ? (
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          disabled={busyKey === `approve-dual-${pendingActivationProposal.id}`}
-                          onClick={() => void handleApproveDualAction(pendingActivationProposal)}
-                          className="h-11 flex-1 rounded-[22px] bg-gs-green text-[14px] font-bold text-white disabled:opacity-50"
-                        >
-                          {busyKey === `approve-dual-${pendingActivationProposal.id}`
-                            ? 'Activating…'
-                            : 'Agree & activate community'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyKey === `reject-dual-${pendingActivationProposal.id}`}
-                          onClick={() => void handleRejectDualAction(pendingActivationProposal)}
-                          className="h-11 rounded-[22px] border border-gs-border px-4 text-[13px] font-bold text-gs-error-fg disabled:opacity-50"
-                        >
-                          Decline
-                        </button>
-                      </div>
-                    ) : (
-                      <p className="text-[12px] text-gs-muted">
-                        Waiting for a second community administrator to agree.
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <button
-                      type="button"
-                      disabled={busyKey === 'propose-activation' || govStewards.length < 2}
-                      onClick={() => void handleProposeActivation()}
-                      className="h-11 w-full rounded-[22px] bg-gs-green text-[14px] font-bold text-white disabled:opacity-50"
-                    >
-                      {busyKey === 'propose-activation' ? 'Proposing…' : 'Propose activation'}
-                    </button>
-                    {govStewards.length < 2 && (
-                      <p className="text-[12px] text-gs-muted">
-                        Add and approve a second administrator in Leadership and decisions first—two leaders must agree to activate.
-                      </p>
-                    )}
-                  </div>
-                )
-              ) : (
-                <p className="text-[12px] text-gs-muted">
-                  {Math.max(0, community.activationThreshold - confirmedMembers.length)} more confirmed{' '}
-                  {community.activationThreshold - confirmedMembers.length === 1 ? 'member' : 'members'} needed before activation.
-                </p>
-              )}
+              <p className="text-[12px] text-gs-muted">
+                {confirmedMembers.length >= community.activationThreshold
+                  ? 'Threshold reached. A GeoSmart platform administrator can now activate this community once vetted stewards are in place.'
+                  : `${Math.max(0, community.activationThreshold - confirmedMembers.length)} more confirmed ${
+                      community.activationThreshold - confirmedMembers.length === 1 ? 'member' : 'members'
+                    } needed before activation.`}
+              </p>
             </section>
           )}
 
@@ -3303,33 +3286,49 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                       </div>
                     )}
 
-                    {isWaiting && isPlaceApprover && (
-                      <div className="mt-2.5 mb-1 flex gap-2.5">
-                        <button
-                          type="button"
-                          disabled={busyKey === `approve-res-${res.id}`}
-                          onClick={() => void handleApproveResource(res)}
-                          className="h-11 flex-1 rounded-[22px] bg-gs-green text-[15px] font-bold text-white disabled:opacity-50"
-                        >
-                          {busyKey === `approve-res-${res.id}` ? 'Approving…' : 'Approve'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyKey === `approve-res-${res.id}`}
-                          onClick={() => {
-                            setSendBackTarget(res);
-                            setSendBackNote('');
-                          }}
-                          className="h-11 flex-1 rounded-[22px] border-[1.5px] border-gs-green bg-gs-surface text-[15px] font-bold text-gs-green disabled:opacity-50"
-                        >
-                          Send back
-                        </button>
+                    {isWaiting && (res.resourceKind === 'opportunity' ? isGovSteward : isPlaceApprover) && (
+                      <div className="mt-2.5 mb-1 space-y-1.5">
+                        <div className="flex gap-2.5">
+                          <button
+                            type="button"
+                            disabled={
+                              busyKey === `approve-res-${res.id}` ||
+                              (res.resourceKind === 'opportunity' && govStewards.length < 2)
+                            }
+                            onClick={() => void handleApproveResource(res)}
+                            className="h-11 flex-1 rounded-[22px] bg-gs-green text-[15px] font-bold text-white disabled:opacity-50"
+                          >
+                            {busyKey === `approve-res-${res.id}`
+                              ? 'Saving…'
+                              : res.resourceKind === 'opportunity'
+                                ? 'Propose approval'
+                                : 'Approve'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyKey === `approve-res-${res.id}`}
+                            onClick={() => {
+                              setSendBackTarget(res);
+                              setSendBackNote('');
+                            }}
+                            className="h-11 flex-1 rounded-[22px] border-[1.5px] border-gs-green bg-gs-surface text-[15px] font-bold text-gs-green disabled:opacity-50"
+                          >
+                            Send back
+                          </button>
+                        </div>
+                        {res.resourceKind === 'opportunity' && govStewards.length < 2 && (
+                          <p className="text-[12px] text-gs-muted">
+                            At least two vetted stewards are needed before approving opportunities.
+                          </p>
+                        )}
                       </div>
                     )}
 
-                    {isWaiting && !isPlaceApprover && (
+                    {isWaiting && !(res.resourceKind === 'opportunity' ? isGovSteward : isPlaceApprover) && (
                       <p className="mt-2 text-[12px] text-gs-muted">
-                        Waiting for the place approver to review before publishing.
+                        {res.resourceKind === 'opportunity'
+                          ? 'Waiting for two vetted stewards to approve before publishing.'
+                          : 'Waiting for the place approver to review before publishing.'}
                       </p>
                     )}
 
@@ -3476,8 +3475,19 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
       {/* ===================================================================== */}
       {section === 'leadership' && isGovSteward && (
         <>
+          {/* Two-steward safety banner when fewer than 2 vetted stewards */}
+          {govStewards.length < 2 && (
+            <div className="flex items-start gap-2.5 rounded-2xl bg-gs-warning-bg px-3.5 py-3 text-[13px] text-gs-warning-fg">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                This community has {govStewards.length}{' '}
+                {govStewards.length === 1 ? 'vetted steward' : 'vetted stewards'}. At least two vetted stewards are required before approving opportunities, publishing leaders, removing members, or handing over stewardship.
+              </span>
+            </div>
+          )}
+
           {/* Leaders card */}
-          <section className="rounded-2xl border border-gs-border bg-gs-surface px-3.5 pt-3">
+          <section className="rounded-2xl border border-gs-border bg-gs-surface px-3.5 pt-3 pb-3">
             <h2 className="text-[15px] font-bold text-gs-text">Leaders</h2>
             {missingStewardGroups.length > 0 && (
               <p className="mt-1 text-[12px] text-gs-muted">
@@ -3488,7 +3498,7 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
               {activeStewards.map((leader) => (
                 <div
                   key={leader.personUid}
-                  className="flex min-h-[60px] items-center gap-3 py-2"
+                  className="flex min-h-[60px] flex-wrap items-center gap-3 py-2.5"
                 >
                   <div
                     aria-hidden="true"
@@ -3497,8 +3507,16 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                     {getInitials(leader.personDisplayName)}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[15px] font-semibold text-gs-text">
-                      {leader.personDisplayName}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-[15px] font-semibold text-gs-text">
+                        {leader.personDisplayName}
+                      </span>
+                      {leader.vettedByAdminUid && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-gs-green-tint px-2 py-0.5 text-[11px] font-bold text-gs-green">
+                          <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>Vetted steward</span>
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-gs-muted">
                       <span>{formatLeaderRoleLabel(leader.role, leader.roleTitle)}</span>
@@ -3509,13 +3527,29 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                       )}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => openEditLeader(leader)}
-                    className="h-11 shrink-0 px-2 text-[14px] font-bold text-gs-green"
-                  >
-                    Edit
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {leader.role !== 'field_agent' && !leader.showNameOnProfile && (
+                      <button
+                        type="button"
+                        disabled={
+                          govStewards.length < 2 || busyKey === `publish-leader-${leader.personUid}`
+                        }
+                        onClick={() => void handleProposePublishLeader(leader)}
+                        className="min-h-11 rounded-[20px] border border-gs-border px-3 text-[12px] font-bold text-gs-text hover:bg-gs-bg disabled:opacity-50"
+                      >
+                        {busyKey === `publish-leader-${leader.personUid}`
+                          ? 'Proposing…'
+                          : 'Publish on page'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openEditLeader(leader)}
+                      className="h-11 shrink-0 px-2 text-[14px] font-bold text-gs-green"
+                    >
+                      Edit
+                    </button>
+                  </div>
                 </div>
               ))}
 
@@ -3587,18 +3621,65 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                 );
               })}
 
-              <div>
-                <button
-                  type="button"
-                  onClick={() => openAddLeaderModalForMember()}
-                  className="flex h-12 w-full items-center gap-1.5 text-left text-[14px] font-bold text-gs-green"
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  <span>Add leader</span>
-                </button>
+              <div className="pt-3 text-[12px] leading-relaxed text-gs-muted">
+                GeoSmart platform administrators vet and grant steward roles so nobody can grant stewardship to themselves.
               </div>
             </div>
           </section>
+
+          {/* Incoming steward requests for this community */}
+          {joinStewardRequests.length > 0 && (
+            <section className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[15px] font-bold text-gs-text">Steward requests</h2>
+                <span className="flex h-[22px] min-w-[22px] items-center justify-center rounded-[11px] bg-gs-ochre px-1.5 text-[12px] font-bold text-white tabular-nums">
+                  {joinStewardRequests.length}
+                </span>
+              </div>
+              <p className="text-[12px] text-gs-muted">
+                People asking to join as stewards of {community.name}. GeoSmart administrators make the final vetting decision.
+              </p>
+              <div className="divide-y divide-gs-border">
+                {joinStewardRequests.map((req) => (
+                  <div key={req.id} className="py-2.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[14px] font-bold text-gs-text">
+                        {req.applicantName}
+                      </span>
+                      <span className="rounded-xl bg-gs-warning-bg px-2 py-0.5 text-[11px] font-bold text-gs-warning-fg">
+                        {req.status === 'needs_info'
+                          ? 'More info needed'
+                          : req.status === 'pending'
+                            ? 'Pending review'
+                            : req.status}
+                      </span>
+                    </div>
+                    <p className="text-[13px] leading-relaxed text-gs-text break-words">
+                      {req.reason}
+                    </p>
+                    {req.evidenceFiles.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {req.evidenceFiles.map((file) => (
+                          <button
+                            key={file.id}
+                            type="button"
+                            disabled={busyKey === `evidence-${file.id}`}
+                            onClick={() =>
+                              void handleOpenEvidencePreview(req.id, file.id, file.fileName)
+                            }
+                            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-gs-border bg-gs-bg px-3 text-[12px] font-semibold text-gs-green hover:bg-gs-green-tint disabled:opacity-50"
+                          >
+                            <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="max-w-[180px] truncate">{file.fileName}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Polls card */}
           <section className="rounded-2xl border border-gs-border bg-gs-surface px-3.5 pt-3 pb-2 space-y-2">
@@ -3962,22 +4043,22 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                const target = memberActionTarget;
-                setMemberActionTarget(null);
-                const existingSteward = stewardByUid.get(target.personUid);
-                if (existingSteward) {
-                  openEditLeader(existingSteward);
-                } else {
-                  openAddLeaderModalForMember(target.personUid);
-                }
-              }}
-              className="flex min-h-12 w-full items-center rounded-xl px-3 text-left text-[15px] font-semibold text-gs-text hover:bg-gs-bg"
-            >
-              {stewardByUid.has(memberActionTarget.personUid) ? 'Edit leader role' : 'Set a role'}
-            </button>
+            {stewardByUid.has(memberActionTarget.personUid) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = memberActionTarget;
+                  setMemberActionTarget(null);
+                  const existingSteward = stewardByUid.get(target.personUid);
+                  if (existingSteward) {
+                    openEditLeader(existingSteward);
+                  }
+                }}
+                className="flex min-h-12 w-full items-center rounded-xl px-3 text-left text-[15px] font-semibold text-gs-text hover:bg-gs-bg"
+              >
+                Edit leader role
+              </button>
+            )}
 
             {memberActionTarget.personUid !== currentUser?.uid && (
               <button
@@ -4018,14 +4099,18 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
             </h2>
             <p className="text-[14px] leading-relaxed text-gs-muted">
               Removing someone takes them out of {community.name}. It does not delete their GeoSmart account or family records.
-              {govStewards.length >= 2
-                ? ' Because this community has multiple administrators, a second leader must agree before removal takes effect.'
-                : ''}
             </p>
-            {govStewards.length >= 2 && (
+            {govStewards.length < 2 ? (
+              <div className="flex items-start gap-2 rounded-xl bg-gs-warning-bg px-3 py-2.5 text-[13px] text-gs-warning-fg">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  At least two vetted stewards are needed before removing members.
+                </span>
+              </div>
+            ) : (
               <div>
                 <label className="mb-1 block text-[13px] font-bold text-gs-text">
-                  Short reason (shown to the second administrator)
+                  Short reason (shown to the second steward)
                 </label>
                 <input
                   type="text"
@@ -4051,15 +4136,11 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
               </button>
               <button
                 type="button"
-                disabled={Boolean(busyKey)}
+                disabled={Boolean(busyKey) || govStewards.length < 2}
                 onClick={() => void handleConfirmRemoveMember()}
                 className="min-h-11 flex-1 rounded-[22px] bg-gs-error-fg px-4 text-[14px] font-bold text-white disabled:opacity-50"
               >
-                {busyKey
-                  ? 'Saving…'
-                  : govStewards.length >= 2
-                    ? 'Propose removal'
-                    : 'Remove'}
+                {busyKey ? 'Saving…' : 'Propose removal'}
               </button>
             </div>
           </div>
@@ -4658,126 +4739,6 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* MODAL: Add Leader                                                     */}
-      {/* ===================================================================== */}
-      {showAddLeaderModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="add-leader-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !busyKey) setShowAddLeaderModal(false);
-          }}
-        >
-          <div className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-gs-border bg-gs-surface shadow-xl">
-            <div className="flex items-center justify-between border-b border-gs-border px-5 py-4">
-              <h2 id="add-leader-title" className="text-[17px] font-bold text-gs-text">
-                Add leader
-              </h2>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => setShowAddLeaderModal(false)}
-                className="flex h-11 w-11 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field"
-              >
-                <X className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </div>
-            <form onSubmit={handleProposeLeader} className="space-y-3.5 overflow-y-auto p-5">
-              {candidateMembersForLeadership.length === 0 ? (
-                <p className="text-[14px] text-gs-muted">
-                  All confirmed members already have a role or are waiting for approval.
-                </p>
-              ) : (
-                <>
-                  <div>
-                    <label className="mb-1 block text-[13px] font-bold text-gs-text">Member</label>
-                    <select
-                      required
-                      value={leaderCandidateUid}
-                      onChange={(e) => setLeaderCandidateUid(e.target.value)}
-                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
-                    >
-                      {candidateMembersForLeadership.map((m) => (
-                        <option key={m.personUid} value={m.personUid}>
-                          {m.personDisplayName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[13px] font-bold text-gs-text">
-                      Permission level
-                    </label>
-                    <select
-                      value={leaderRole}
-                      onChange={(e) =>
-                        setLeaderRole(e.target.value as 'steward' | 'elder_advisor' | 'field_agent')
-                      }
-                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
-                    >
-                      <option value="steward">Community admin</option>
-                      <option value="elder_advisor">Elder advisor (admin)</option>
-                      <option value="field_agent">Field helper</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[13px] font-bold text-gs-text">
-                      Community group (optional)
-                    </label>
-                    <select
-                      value={leaderGroup}
-                      onChange={(e) => setLeaderGroup(e.target.value as CommunityStewardGroup)}
-                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
-                    >
-                      <option value="general">General</option>
-                      <option value="elders">Elders</option>
-                      <option value="women">Women</option>
-                      <option value="youth">Youth</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[13px] font-bold text-gs-text">
-                      Role title shown to members (optional)
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={60}
-                      value={leaderRoleTitle}
-                      onChange={(e) => setLeaderRoleTitle(e.target.value)}
-                      placeholder="e.g. Chairperson, Secretary, Treasurer"
-                      className="h-11 w-full rounded-xl border border-gs-border bg-gs-field px-3 text-[14px] text-gs-text"
-                    />
-                  </div>
-                  <p className="text-[12px] leading-relaxed text-gs-muted">
-                    New leaders start as Waiting for approval and appear on the community page only after approval.
-                  </p>
-                  <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row">
-                    <button
-                      type="button"
-                      disabled={Boolean(busyKey)}
-                      onClick={() => setShowAddLeaderModal(false)}
-                      className="min-h-11 rounded-[22px] border border-gs-border px-5 text-[14px] font-bold text-gs-text"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={busyKey === 'propose-leader'}
-                      className="min-h-11 flex-1 rounded-[22px] bg-gs-green px-5 text-[15px] font-bold text-white disabled:opacity-50"
-                    >
-                      {busyKey === 'propose-leader' ? 'Saving…' : 'Propose leader'}
-                    </button>
-                  </div>
-                </>
-              )}
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================== */}
       {/* MODAL: Edit Leader Role                                               */}
       {/* ===================================================================== */}
       {editLeaderTarget && (
@@ -4870,15 +4831,13 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                 </button>
               </div>
 
-              {(editLeaderTarget.role === 'field_agent' || community.stewardCount >= 2) ? (
+              {govStewards.length >= 2 ? (
                 <div className="space-y-2.5 border-t border-gs-border pt-3">
                   <div>
                     <label className="mb-1 block text-[12px] font-bold text-gs-text">
                       {editLeaderTarget.personUid === currentUser?.uid
-                        ? 'Short note for stepping down (optional)'
-                        : editLeaderTarget.role !== 'field_agent' && govStewards.length >= 2
-                          ? 'Reason for removal (required for a 2nd leader to agree)'
-                          : 'Short note (optional)'}
+                        ? 'Handover or step-down note (required for two-steward handover)'
+                        : 'Reason for handover or removal (required for a 2nd steward to agree)'}
                     </label>
                     <input
                       type="text"
@@ -4892,19 +4851,25 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                   <button
                     type="button"
                     disabled={Boolean(busyKey)}
+                    onClick={() => void handleProposeHandover(editLeaderTarget)}
+                    className="h-11 w-full rounded-[22px] border border-gs-border bg-gs-surface text-[14px] font-bold text-gs-text hover:bg-gs-bg disabled:opacity-50"
+                  >
+                    Propose stewardship handover
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyKey)}
                     onClick={() => void handleRemoveLeader()}
                     className="h-11 w-full rounded-[22px] border border-gs-error-fg/40 text-[14px] font-bold text-gs-error-fg hover:bg-gs-error-bg/50 disabled:opacity-50"
                   >
                     {editLeaderTarget.personUid === currentUser?.uid
-                      ? 'Step down as leader'
-                      : editLeaderTarget.role !== 'field_agent' && govStewards.length >= 2
-                        ? 'Propose removing leader'
-                        : 'Remove from leadership'}
+                      ? 'Step down as steward'
+                      : 'Propose removing steward'}
                   </button>
                 </div>
               ) : (
                 <p className="border-t border-gs-border pt-3 text-[12px] text-gs-muted">
-                  Add and approve another administrator before stepping down, so the community always has a leader.
+                  At least two vetted stewards are needed before handing over stewardship or removing a steward.
                 </p>
               )}
             </form>
@@ -5495,6 +5460,59 @@ export const CommunityManagement: React.FC<CommunityManagementProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Private Proof Document Preview */}
+      {evidencePreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="steward-evidence-preview-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              URL.revokeObjectURL(evidencePreview.url);
+              setEvidencePreview(null);
+            }
+          }}
+        >
+          <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-gs-border bg-gs-surface shadow-xl">
+            <div className="flex items-center justify-between border-b border-gs-border px-4 py-3">
+              <h2
+                id="steward-evidence-preview-title"
+                className="truncate text-[16px] font-bold text-gs-text"
+              >
+                {evidencePreview.title}
+              </h2>
+              <button
+                type="button"
+                aria-label="Close preview"
+                onClick={() => {
+                  URL.revokeObjectURL(evidencePreview.url);
+                  setEvidencePreview(null);
+                }}
+                className="flex h-11 w-11 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto bg-gs-bg p-4">
+              {evidencePreview.contentType.startsWith('image/') ? (
+                <img
+                  src={evidencePreview.url}
+                  alt={evidencePreview.title}
+                  className="mx-auto max-h-[72dvh] w-auto rounded-xl border border-gs-border object-contain"
+                />
+              ) : (
+                <iframe
+                  title={evidencePreview.title}
+                  src={evidencePreview.url}
+                  className="h-[72dvh] w-full rounded-xl border border-gs-border bg-gs-surface"
+                />
+              )}
+            </div>
           </div>
         </div>
       )}

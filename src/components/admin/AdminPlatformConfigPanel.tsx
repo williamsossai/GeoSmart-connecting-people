@@ -47,6 +47,7 @@ export const AdminPlatformConfigPanel: React.FC<AdminPlatformConfigPanelProps> =
 
   const [minGroupInput, setMinGroupInput] = useState('5');
   const [thresholdInput, setThresholdInput] = useState('20');
+  const [stewardRequestsEnabled, setStewardRequestsEnabled] = useState(false);
   const [configReason, setConfigReason] = useState('');
   const [savingConfig, setSavingConfig] = useState(false);
 
@@ -73,6 +74,7 @@ export const AdminPlatformConfigPanel: React.FC<AdminPlatformConfigPanelProps> =
       setConfig(cfgRes);
       setMinGroupInput(String(cfgRes.defaultMinGroupSize));
       setThresholdInput(String(cfgRes.defaultActivationThreshold));
+      setStewardRequestsEnabled(cfgRes.stewardRequestsEnabled === true);
     } catch {
       setErrorMsg("We couldn't load platform configuration right now. Check your connection and try again.");
     } finally {
@@ -93,12 +95,14 @@ export const AdminPlatformConfigPanel: React.FC<AdminPlatformConfigPanelProps> =
       const saved = await adminUpdatePlatformConfigDefaultsFs({
         defaultMinGroupSize: Number(minGroupInput),
         defaultActivationThreshold: Number(thresholdInput),
+        stewardRequestsEnabled,
         reason: configReason,
       });
       setConfig(saved);
+      setStewardRequestsEnabled(saved.stewardRequestsEnabled === true);
       setConfigReason('');
       setNoticeMsg(
-        `Saved policy defaults: minimum group size ${saved.defaultMinGroupSize}, activation threshold ${saved.defaultActivationThreshold}.`,
+        `Saved platform settings: minimum group size ${saved.defaultMinGroupSize}, activation threshold ${saved.defaultActivationThreshold}, steward requests ${saved.stewardRequestsEnabled ? 'ON' : 'OFF'}.`,
       );
       await onChanged?.();
     } catch (err) {
@@ -267,6 +271,31 @@ export const AdminPlatformConfigPanel: React.FC<AdminPlatformConfigPanelProps> =
               className="w-full min-h-11 px-3 py-2 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green tabular-nums"
             />
           </div>
+        </div>
+
+        {/* Feature switch: Steward requests (OFF for pilot) */}
+        <div className="rounded-xl border border-gs-border bg-gs-bg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-gs-text">
+              Allow community steward requests
+            </p>
+            <p className="text-xs text-gs-muted mt-0.5">
+              Keep OFF during the pilot. While OFF, the “Start or steward a community” form and every entry point stay hidden, and only platform administrators can create communities and invite stewards directly.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={stewardRequestsEnabled}
+            onClick={() => setStewardRequestsEnabled((prev) => !prev)}
+            className={`min-h-11 px-4 py-2 rounded-full text-xs font-semibold border transition shrink-0 ${
+              stewardRequestsEnabled
+                ? 'bg-gs-green text-gs-surface border-gs-green'
+                : 'bg-gs-surface text-gs-text border-gs-border'
+            }`}
+          >
+            {stewardRequestsEnabled ? 'ON (accepting requests)' : 'OFF (pilot mode)'}
+          </button>
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center gap-2">

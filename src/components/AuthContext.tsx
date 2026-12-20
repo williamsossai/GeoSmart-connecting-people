@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   User,
   createUserWithEmailAndPassword,
@@ -11,7 +11,11 @@ import {
   updateProfile,
 } from 'firebase/auth';
 import { auth, formatFirestoreUiError, googleAuthProvider } from '../lib/firebase.ts';
-import { ensureUserDocumentFs, getUserOverviewFs } from '../lib/firestore-repo.ts';
+import {
+  ensureUserDocumentFs,
+  getUserOverviewFs,
+  shouldTriggerWelcomeEmailFs,
+} from '../lib/firestore-repo.ts';
 import type { GeoSmartOverview } from '../types.ts';
 import { getOfflineOverview, saveOfflineOverview, setOfflineUserScope } from '../lib/offline-vault.ts';
 
@@ -52,10 +56,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [emailVerificationRequired, setEmailVerificationRequired] = useState(false);
   const [serviceError, setServiceError] = useState<string | null>(null);
   const [userOverview, setUserOverview] = useState<GeoSmartOverview | null>(null);
+  const welcomeEmailCheckedRef = useRef<Set<string>>(new Set());
+
+  const triggerWelcomeEmailIfEligible = async (user: User): Promise<void> => {
+    if (!user.emailVerified || !navigator.onLine) return;
+    if (welcomeEmailCheckedRef.current.has(user.uid)) return;
+    welcomeEmailCheckedRef.current.add(user.uid);
+    try {
+      const eligible = await shouldTriggerWelcomeEmailFs(user.uid);
+      if (!eligible) return;
+      const token = await user.getIdToken();
+      const response = await fetch('/api/auth/welcome-email', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        console.warn('Welcome email request returned non-OK status:', response.status, body?.status || '');
+      }
+    } catch (err) {
+      console.warn('Welcome email request failed (will retry on next verified session):', err);
+    }
+  };
 
   const loadVerifiedUserOverview = async (user: User): Promise<boolean> => {
     try {
       await ensureUserDocumentFs(user);
+      void triggerWelcomeEmailIfEligible(user);
       const data = await getUserOverviewFs(user.uid);
       setServiceError(null);
       setUserOverview(data);
@@ -193,6 +223,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.warn('Firebase signout skipped:', err);
     }
+    welcomeEmailCheckedRef.current.clear();
     setCurrentUser(null);
     setOfflineUserScope(null);
     setIdToken(null);

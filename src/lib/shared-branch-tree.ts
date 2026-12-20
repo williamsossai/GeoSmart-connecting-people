@@ -1,6 +1,7 @@
 import type {
   FamilyTreeGraph,
   FamilyTreeNode,
+  OwnedBranchContribution,
   RelationshipType,
   SharedBranchMemberRecord,
   SharedBranchNodeMeta,
@@ -10,6 +11,7 @@ import {
   getDisplayRelationshipLabel,
   getGenerationTitle,
   getReciprocalRelationshipType,
+  getRelationshipGenerationDelta,
   getRelationshipLabel,
   resolveKinshipForChain,
 } from './family-relationships.ts';
@@ -758,5 +760,149 @@ export function buildConnectedFamilyTree(
     },
     addedSharedCount,
     connectedBranchKeys,
+  };
+}
+
+/**
+ * Merges contributor-added members (`bm_*` docs in the owner's own sharedBranches)
+ * directly into the owner's FamilyTreeGraph so the branch owner immediately sees
+ * relatives added by family members with Add or Edit permission.
+ */
+export function mergeOwnedContributionsIntoTree(
+  baseTree: FamilyTreeGraph,
+  contributions: OwnedBranchContribution[],
+  ownerUid: string,
+  ownerName: string,
+): { tree: FamilyTreeGraph; nodeByContributionKey: Map<string, FamilyTreeNode> } {
+  const nodeByContributionKey = new Map<string, FamilyTreeNode>();
+  if (contributions.length === 0) {
+    return { tree: baseTree, nodeByContributionKey };
+  }
+
+  const usedPersonIds = new Set<number>([0]);
+  const nodeByPersonId = new Map<number, FamilyTreeNode>();
+  nodeByPersonId.set(0, baseTree.self);
+  for (const n of baseTree.nodes) {
+    usedPersonIds.add(n.personId);
+    nodeByPersonId.set(n.personId, n);
+  }
+
+  // Pre-assign deterministic personIds for every contribution so chained anchors resolve
+  const contribKey = (c: OwnedBranchContribution) => `${c.branchKey}::${c.member.id}`;
+  const assignedIdByKey = new Map<string, number>();
+  const assignedIdByNumeric = new Map<number, number>();
+  for (const c of contributions) {
+    const key = contribKey(c);
+    const assigned = stableSharedPersonId(c.branchKey, `contrib_${c.member.id}`, usedPersonIds);
+    assignedIdByKey.set(key, assigned);
+    if (c.member.numericId > 0) {
+      assignedIdByNumeric.set(c.member.numericId, assigned);
+    }
+  }
+
+  const mergedNodes: FamilyTreeNode[] = [...baseTree.nodes];
+
+  // Resolve generations iteratively (up to 4 passes handles chained additions like spouse -> child)
+  const pending = [...contributions];
+  const addedNodesByKey = new Map<string, FamilyTreeNode>();
+
+  for (let pass = 0; pass < 4 && pending.length > 0; pass++) {
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const c = pending[i];
+      const m = c.member;
+      const key = contribKey(c);
+      const rawAnchor = m.anchorPersonNumericId || 0;
+      const resolvedAnchorId =
+        rawAnchor === 0
+          ? 0
+          : nodeByPersonId.has(rawAnchor)
+            ? rawAnchor
+            : assignedIdByNumeric.get(rawAnchor) ?? 0;
+
+      const anchorNode = nodeByPersonId.get(resolvedAnchorId);
+      if (!anchorNode && pass < 3) {
+        continue;
+      }
+
+      const effAnchorId = anchorNode ? resolvedAnchorId : 0;
+      const effAnchor = anchorNode || baseTree.self;
+      const anchorRel = normalizeRelType(m.anchorRelationshipType || m.relationshipType);
+      const delta = getRelationshipGenerationDelta(anchorRel) ?? 0;
+      const generation = (effAnchor.generation ?? 0) + delta;
+
+      const relToAnchorLabel = getDisplayRelationshipLabel({
+        relationshipType: anchorRel,
+        gender: m.gender,
+      });
+      const anchorDisplayName = effAnchor.isSelf
+        ? 'You'
+        : `${effAnchor.firstName || ''} ${effAnchor.lastName || ''}`.trim() || 'Relative';
+      const displayRelationshipLabel = effAnchor.isSelf
+        ? relToAnchorLabel
+        : `${relToAnchorLabel} of ${anchorDisplayName}`;
+
+      const personId = assignedIdByKey.get(key)!;
+      const node: FamilyTreeNode = {
+        personId,
+        relationshipId: null,
+        firstName: m.firstName || 'Relative',
+        lastName: m.lastName || '',
+        otherNames: null,
+        gender: m.gender || 'unspecified',
+        isLiving: m.isLiving !== false,
+        birthDate: m.birthDate || null,
+        deathDate: m.deathDate || null,
+        notes: m.notes || null,
+        relationshipType: effAnchor.isSelf ? anchorRel : 'relative',
+        relationshipConfidence: m.relationshipConfidence || 'confirmed',
+        anchorPersonNumericId: effAnchorId,
+        anchorRelationshipType: anchorRel,
+        coAnchorPersonNumericId: 0,
+        displayRelationshipLabel,
+        generation,
+        generationLabel: getGenerationTitle(generation),
+        isSelf: false,
+        hasAccount: Boolean(m.linkedUid),
+        linkedUid: m.linkedUid || null,
+        placeOfOrigin: formatPlaceOfOrigin(m.originPlaceName, m.originPlaceCountry),
+        placesCount: m.originPlaceName || m.originPlaceCountry ? 1 : 0,
+        visibility: 'shared',
+        sharedBranchMeta: {
+          branchKey: c.branchKey,
+          ownerUid,
+          ownerName,
+          branchLabel: c.branchLabel,
+          myPermission: 'edit',
+          permissionId: '',
+          memberId: m.id,
+          sourceMemberNumericId: 0,
+          sourceMemberId: '',
+          createdByUid: m.createdByUid,
+          createdByName: m.createdByName || 'Relative',
+          isOwnedContribution: true,
+          isBranchOwnerNode: false,
+          ownerPerspectiveLabel: displayRelationshipLabel,
+          structuralContextLabel: `Added by ${m.createdByName || 'a relative'} in ${c.branchLabel}`,
+          perspectiveMode: 'owner',
+        },
+      };
+
+      nodeByPersonId.set(personId, node);
+      addedNodesByKey.set(key, node);
+      nodeByContributionKey.set(key, node);
+      mergedNodes.push(node);
+      pending.splice(i, 1);
+    }
+  }
+
+  const { generations, summary } = recomputeGenerationsAndSummary(baseTree.self, mergedNodes);
+  return {
+    tree: {
+      self: baseTree.self,
+      nodes: mergedNodes,
+      generations,
+      summary,
+    },
+    nodeByContributionKey,
   };
 }
