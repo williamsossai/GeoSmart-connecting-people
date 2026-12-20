@@ -1270,8 +1270,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                               uid: person.uid,
                               displayName: person.displayName,
                               avatarUrl: person.avatarUrl,
-                              placeName: person.primaryPlaceName,
-                              suggestionReasons: person.reason ? [person.reason] : undefined,
+                                suggestionReasons: person.reason ? [person.reason] : undefined,
                             })
                           }
                           className="flex min-h-11 w-full items-center gap-3 rounded-xl text-left transition hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
@@ -1922,7 +1921,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                             uid: person.uid,
                             displayName: person.displayName,
                             avatarUrl: person.avatarUrl,
-                            placeName: person.primaryPlaceName,
                             suggestionReasons: person.reason ? [person.reason] : undefined,
                           })
                         }
