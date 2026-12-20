@@ -162,7 +162,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
       return { name: saved, country: sectionsMap.places?.originCountry?.trim() || '' };
     }
     const primary = userPlaces.find(
-      (p) => p.connectionType === 'origin' || p.connectionType === 'ancestral_home',
+      (p) => p.connectionType === 'origin' || p.connectionType === 'family_ancestral',
     );
     if (primary) return { name: primary.name || '', country: primary.country || '' };
     const parsed = originSummary ? parsePlaceTargetFromLabel(originSummary) : null;
