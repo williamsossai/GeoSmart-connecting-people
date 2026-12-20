@@ -7,6 +7,7 @@ import {
   FileEdit,
   MapPin,
   Megaphone,
+  ShieldCheck,
   UserCheck,
   UserPlus,
   Users,
@@ -63,6 +64,17 @@ function getNotificationIcon(kind: AppNotificationKind): {
       return {
         icon: <Megaphone className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />,
         toneClass: 'bg-gs-green-tint text-gs-green',
+      };
+    case 'steward_invite':
+    case 'steward_request_update':
+      return {
+        icon: <ShieldCheck className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />,
+        toneClass: 'bg-gs-green-tint text-gs-green',
+      };
+    case 'admin_steward_request':
+      return {
+        icon: <ShieldCheck className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />,
+        toneClass: 'bg-gs-warning-bg text-gs-warning-fg',
       };
     case 'admin_join_request':
       return {

@@ -3484,6 +3484,81 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["lastReadCount", "muted", "updatedAt"]
+    },
+    "EmailDeliveryRecord": {
+      "title": "EmailDeliveryRecord",
+      "description": "Owner-only transactional email delivery tracking and idempotency lock (e.g. welcome email after first verified account creation).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["welcome"], "maxLength": 32 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "sending", "sent", "failed"], "maxLength": 16 },
+        "attemptCount": { "type": "integer" },
+        "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "providerMessageId": { "type": "string", "maxLength": 160 },
+        "lastError": { "type": "string", "maxLength": 300 },
+        "lastAttemptAt": { "type": "string", "format": "date-time" },
+        "sentAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "status", "attemptCount", "idempotencyKey", "providerMessageId", "lastError", "createdAt", "updatedAt"]
+    },
+    "StewardRequest": {
+      "title": "StewardRequest",
+      "description": "Private application to start a new community or join an existing community as a vetted steward. Visible strictly to the applicant, platform administrators, and (for join_steward) active stewards of the target community.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requestKind": { "type": "string", "enum": ["start_new", "join_steward"] },
+        "communityKind": { "type": "string", "enum": ["community", "clan", "association", "other"] },
+        "communityId": { "type": "string", "maxLength": 128 },
+        "communityName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "placeId": { "type": "string", "maxLength": 128 },
+        "placeName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "country": { "type": "string", "maxLength": 100 },
+        "region": { "type": "string", "maxLength": 120 },
+        "district": { "type": "string", "maxLength": 120 },
+        "village": { "type": "string", "maxLength": 120 },
+        "reason": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "evidenceFiles": { "type": "array" },
+        "referees": { "type": "array" },
+        "declarationAccepted": { "type": "boolean" },
+        "applicantUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "applicantName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "applicantEmail": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "applicantOriginPlace": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["pending", "needs_info", "approved", "declined", "withdrawn"] },
+        "reviewerMessage": { "type": "string", "maxLength": 1000 },
+        "reviewerUid": { "type": "string", "maxLength": 128 },
+        "decidedAtIso": { "type": "string", "maxLength": 40 },
+        "timeline": { "type": "array" },
+        "duplicateWarningCommunityId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requestKind", "communityKind", "communityId", "communityName", "placeId", "placeName", "country", "region", "district", "village", "reason", "evidenceFiles", "referees", "declarationAccepted", "applicantUid", "applicantName", "applicantEmail", "applicantOriginPlace", "status", "reviewerMessage", "reviewerUid", "decidedAtIso", "timeline", "duplicateWarningCommunityId", "createdAt", "updatedAt"]
+    },
+    "StewardInvite": {
+      "title": "StewardInvite",
+      "description": "Platform administrator invitation to become a vetted steward of a community. Becomes active only after the invited person explicitly accepts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "communityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "communityName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "inviteeEmail": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "role": { "type": "string", "enum": ["founding_steward", "steward", "elder_advisor"] },
+        "message": { "type": "string", "maxLength": 600 },
+        "invitedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "invitedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined", "revoked"] },
+        "acceptedByUid": { "type": "string", "maxLength": 128 },
+        "respondedAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "communityId", "communityName", "inviteeEmail", "role", "message", "invitedByUid", "invitedByName", "status", "acceptedByUid", "respondedAtIso", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -3806,6 +3881,18 @@
     "/users/{uid}/conversationStates/{convId}": {
       "schema": { "$ref": "#/entities/ConversationState" },
       "description": "Owner-only private read cursors and mute settings for conversations."
+    },
+    "/users/{uid}/emailDeliveries/{deliveryId}": {
+      "schema": { "$ref": "#/entities/EmailDeliveryRecord" },
+      "description": "Owner-only transactional email delivery tracking (atomic create-with-account eligibility and idempotency lock for welcome email)."
+    },
+    "/stewardRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/StewardRequest" },
+      "description": "Private applications to start a community or join as a vetted steward; visible strictly to applicant, platform administrators, and target community stewards."
+    },
+    "/stewardInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StewardInvite" },
+      "description": "Platform administrator steward invitations; person becomes a steward only after accepting."
     }
   }
 }

@@ -11,7 +11,7 @@ import { describePermissionLevel, formatPermissionLabel } from '../lib/branch-sh
 
 interface KinshipDiscoveryBannerProps {
   idToken: string | null;
-  onClaimed: () => void;
+  onClaimed: (feedbackMessage?: string) => void;
 }
 
 export const KinshipDiscoveryBanner: React.FC<KinshipDiscoveryBannerProps> = ({
@@ -41,17 +41,18 @@ export const KinshipDiscoveryBanner: React.FC<KinshipDiscoveryBannerProps> = ({
     fetchDiscovery();
   }, [currentUser?.uid]);
 
-  const handleClaim = async (invitationId: number, relativeName: string) => {
+  const handleClaim = async (match: KinshipDiscoveryMatch) => {
     if (!currentUser?.uid) return;
-    setBusyId(invitationId);
+    setBusyId(match.invitationId);
     setErrorNotice(null);
 
     try {
-      await claimDiscoveredPersonFs(currentUser.uid, invitationId);
-      setSuccessNotice(`Accepted! You are now connected to ${relativeName}'s family branch.`);
+      await claimDiscoveredPersonFs(currentUser.uid, match.invitationId);
+      const msg = `Connected! You now have ${formatPermissionLabel(match.permissionLevel)} access to "${match.branchLabel || 'Whole Family Tree'}" shared by ${match.discoveredByName}.`;
+      setSuccessNotice(msg);
       await fetchDiscovery();
-      onClaimed();
-      setTimeout(() => setSuccessNotice(null), 5000);
+      onClaimed(msg);
+      setTimeout(() => setSuccessNotice(null), 6000);
     } catch (err: any) {
       console.error('Failed to accept kinship invitation:', err);
       setErrorNotice("We couldn't accept that invitation right now. Check your connection and try again.");
@@ -69,9 +70,10 @@ export const KinshipDiscoveryBanner: React.FC<KinshipDiscoveryBannerProps> = ({
         inviteId: match.inviteId,
         invitationNumericId: match.invitationId,
       });
-      setSuccessNotice(`Declined invitation from ${match.discoveredByName}.`);
+      const msg = `Declined invitation from ${match.discoveredByName}.`;
+      setSuccessNotice(msg);
       await fetchDiscovery();
-      onClaimed();
+      onClaimed(msg);
       setTimeout(() => setSuccessNotice(null), 4000);
     } catch (err: any) {
       console.error('Failed to decline kinship invitation:', err);
@@ -155,7 +157,7 @@ export const KinshipDiscoveryBanner: React.FC<KinshipDiscoveryBannerProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => handleClaim(match.invitationId, match.discoveredByName)}
+              onClick={() => handleClaim(match)}
               disabled={busyId === match.invitationId}
               className="min-h-11 px-4 py-2 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60 whitespace-nowrap"
             >

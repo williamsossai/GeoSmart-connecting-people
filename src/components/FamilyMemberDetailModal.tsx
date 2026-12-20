@@ -104,6 +104,8 @@ interface FamilyMemberDetailModalProps {
     branchLabel: string,
     ownerName: string,
   ) => Promise<void>;
+  onAdoptOwnedContribution?: (branchKey: string, memberId: string) => Promise<void>;
+  onDismissOwnedContribution?: (branchKey: string, memberId: string) => Promise<void>;
 }
 
 export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = ({
@@ -123,15 +125,19 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   onAddRelativeInSharedBranch,
   onRemoveSharedBranchMember,
   onLeaveSharedBranch,
+  onAdoptOwnedContribution,
+  onDismissOwnedContribution,
 }) => {
   const { currentUser } = useAuth();
   if (!node) return null;
 
   const isSelf = Boolean(node.isSelf);
   const sharedMeta = node.sharedBranchMeta || null;
+  const isOwnedContribution = Boolean(sharedMeta?.isOwnedContribution);
   const isSharedBranchNode = Boolean(sharedMeta && !isSelf);
   const canAddToSharedBranch = Boolean(
     sharedMeta &&
+      !isOwnedContribution &&
       (sharedMeta.myPermission === 'add' || sharedMeta.myPermission === 'edit') &&
       onAddRelativeInSharedBranch,
   );
@@ -164,7 +170,10 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       }),
     [existingMembers, node.personId, node.firstName, node.lastName],
   );
-  const [shareMode, setShareMode] = useState<InvitationShareMode>('link');
+  const isSignedUserNode = Boolean(node.hasAccount || node.linkedUid);
+  const [shareMode, setShareMode] = useState<InvitationShareMode>(() =>
+    isSignedUserNode ? 'email' : 'link',
+  );
   const [selectedBranchId, setSelectedBranchId] = useState<string>(
     () => branchOptions[0]?.branchId || `person_${node.personId}`,
   );
@@ -175,6 +184,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
     inviteId: string;
     inviteUrl: string;
     shareMode: InvitationShareMode;
+    inviteeEmail?: string;
     branchId: string;
     branchLabel: string;
     permissionLevel: BranchPermissionLevel;
@@ -250,6 +260,7 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
   const [confirmLeaveSharedBranch, setConfirmLeaveSharedBranch] = useState(false);
   const [leavingSharedBranch, setLeavingSharedBranch] = useState(false);
   const [leaveSharedBranchError, setLeaveSharedBranchError] = useState<string | null>(null);
+  const [handlingContribution, setHandlingContribution] = useState(false);
 
   const notesTextareaRef = useRef<HTMLTextAreaElement>(null);
   const firstDateInputRef = useRef<HTMLInputElement>(null);
@@ -461,18 +472,20 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
     try {
       const selectedBranch =
         branchOptions.find((option) => option.branchId === selectedBranchId) || branchOptions[0];
+      const effectiveShareMode: InvitationShareMode = isSignedUserNode ? 'email' : shareMode;
+      const submittedEmail = effectiveShareMode === 'email' ? inviteeEmail.trim() : '';
       const data = await createFamilyInvitationFs(currentUser.uid, {
         personId: node.personId,
-        inviteeEmail: shareMode === 'email' ? inviteeEmail.trim() : '',
+        inviteeEmail: submittedEmail,
         relationshipType: node.relationshipType,
-        shareMode,
+        shareMode: effectiveShareMode,
         branchId: selectedBranch?.branchId || `person_${node.personId}`,
         branchScope: selectedBranch?.branchScope || 'person',
         branchRootPersonId: selectedBranch?.branchRootPersonId ?? node.personId,
         branchLabel: selectedBranch?.branchLabel || `${node.firstName}'s Branch`,
         permissionLevel,
       });
-      setInviteResult(data);
+      setInviteResult({ ...data, inviteeEmail: data.inviteeEmail || submittedEmail });
       setCopiedField(null);
       onUpdated();
     } catch (err: any) {
@@ -608,7 +621,12 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
 
   const overflowItems: OverflowMenuItem[] = [];
   if (isSharedBranchNode && sharedMeta) {
-    if (sharedMeta.myPermission === 'edit' && sharedMeta.memberId && onEditSharedBranchMember) {
+    if (
+      !isOwnedContribution &&
+      sharedMeta.myPermission === 'edit' &&
+      sharedMeta.memberId &&
+      onEditSharedBranchMember
+    ) {
       overflowItems.push({
         id: 'edit-shared-member',
         label: 'Edit details',
@@ -1036,11 +1054,56 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
       )}
 
       {/* Quiet status banners */}
+      {isOwnedContribution && sharedMeta?.memberId && (
+        <div className="rounded-2xl border border-gs-border bg-gs-surface px-4 py-3.5 flex flex-col gap-2.5 text-[13px] text-gs-text">
+          <p className="leading-[1.45]">
+            Added by <strong>{sharedMeta.createdByName || 'a family member'}</strong> in your shared branch{' '}
+            <strong>{sharedMeta.branchLabel}</strong>. Save them to your personal family tree to edit details or invite them.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {onAdoptOwnedContribution && (
+              <button
+                type="button"
+                disabled={handlingContribution}
+                onClick={async () => {
+                  setHandlingContribution(true);
+                  try {
+                    await onAdoptOwnedContribution(sharedMeta.branchKey, sharedMeta.memberId!);
+                  } finally {
+                    setHandlingContribution(false);
+                  }
+                }}
+                className="min-h-10 px-4 rounded-xl bg-gs-green text-white text-[13px] font-semibold hover:opacity-95 transition disabled:opacity-50"
+              >
+                {handlingContribution ? 'Saving…' : 'Save to my tree'}
+              </button>
+            )}
+            {onDismissOwnedContribution && (
+              <button
+                type="button"
+                disabled={handlingContribution}
+                onClick={async () => {
+                  setHandlingContribution(true);
+                  try {
+                    await onDismissOwnedContribution(sharedMeta.branchKey, sharedMeta.memberId!);
+                  } finally {
+                    setHandlingContribution(false);
+                  }
+                }}
+                className="min-h-10 px-4 rounded-xl border border-gs-border bg-gs-surface text-gs-muted text-[13px] font-semibold hover:text-gs-danger-fg hover:border-gs-danger-border transition disabled:opacity-50"
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {!isSelf && node.relationshipConfidence === 'unconfirmed' && (
         <div className="rounded-xl border border-gs-warning-border bg-gs-warning-bg px-3.5 py-2.5 flex items-center gap-2 text-[13px] font-medium text-gs-warning-fg">
           <HelpCircle className="w-4 h-4 shrink-0" />
           <span>
-            {isSharedBranchNode
+            {isSharedBranchNode && !isOwnedContribution
               ? 'Relationship marked as unconfirmed by the branch owner.'
               : 'Relationship marked as unconfirmed — confirm from the menu when verified.'}
           </span>
@@ -1500,7 +1563,9 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gs-border pb-2">
                     <div>
                       <span className="text-xs font-semibold text-gs-muted block">
-                        Invitation ready to share
+                        {inviteResult.shareMode === 'email'
+                          ? 'Email invitation sent'
+                          : 'Invitation ready to share'}
                       </span>
                       <p className="text-xs font-bold text-gs-text">
                         {inviteResult.branchLabel} · Permission: {formatPermissionLabel(inviteResult.permissionLevel)}
@@ -1518,108 +1583,122 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     </button>
                   </div>
 
-                  <div className="space-y-1">
-                    <span className="text-xs font-semibold text-gs-muted block">
-                      Invite link
-                    </span>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        readOnly
-                        value={inviteResult.inviteUrl}
-                        aria-label="Invitation link"
-                        className="flex-1 px-2.5 py-2 text-xs bg-gs-surface border border-gs-border rounded-lg text-gs-text font-mono"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => copyInviteValue('link', inviteResult.inviteUrl)}
-                        className="min-h-11 px-3.5 bg-gs-green text-white rounded-[22px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition shrink-0 whitespace-nowrap"
-                      >
-                        {copiedField === 'link' ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
-                        <span>{copiedField === 'link' ? 'Link copied' : 'Copy link'}</span>
-                      </button>
+                  {inviteResult.shareMode === 'email' ? (
+                    <div className="rounded-xl border border-gs-success-fg/25 bg-gs-success-bg p-3.5 space-y-1.5 text-xs text-gs-success-fg">
+                      <p className="font-semibold">
+                        Sent directly to{' '}
+                        <strong className="font-bold">{inviteResult.inviteeEmail || 'their account email'}</strong>
+                      </p>
+                      <p className="text-gs-text/85 leading-relaxed">
+                        {node.firstName} will see this invitation directly inside GeoSmart when signed in with that email — no share link or code needed.
+                      </p>
                     </div>
-                  </div>
+                  ) : (
+                    <>
+                      <div className="space-y-1">
+                        <span className="text-xs font-semibold text-gs-muted block">
+                          Invite link
+                        </span>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            readOnly
+                            value={inviteResult.inviteUrl}
+                            aria-label="Invitation link"
+                            className="flex-1 px-2.5 py-2 text-xs bg-gs-surface border border-gs-border rounded-lg text-gs-text font-mono"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => copyInviteValue('link', inviteResult.inviteUrl)}
+                            className="min-h-11 px-3.5 bg-gs-green text-white rounded-[22px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 transition shrink-0 whitespace-nowrap"
+                          >
+                            {copiedField === 'link' ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+                            <span>{copiedField === 'link' ? 'Link copied' : 'Copy link'}</span>
+                          </button>
+                        </div>
+                      </div>
 
-                  <div className="space-y-1.5">
-                    <span className="text-xs font-semibold text-gs-muted block">
-                      Share via SMS or WhatsApp
-                    </span>
-                    <textarea
-                      readOnly
-                      rows={3}
-                      value={shareMessageText}
-                      aria-label="SMS and WhatsApp share message"
-                      className="w-full px-2.5 py-2 text-xs bg-gs-surface border border-gs-border rounded-lg text-gs-text resize-none"
-                    />
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => copyInviteValue('text', shareMessageText)}
-                        className="min-h-11 px-3 rounded-[22px] border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
-                      >
-                        {copiedField === 'text' ? <Check className="w-3.5 h-3.5 text-gs-green" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedField === 'text' ? 'Copied text' : 'Copy text'}</span>
-                      </button>
-                      <a
-                        href={buildWhatsAppShareHref(shareMessageText)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => {
-                          if (currentUser?.uid) {
-                            void recordBranchShareChannelFs(currentUser.uid, {
-                              channel: 'whatsapp',
-                              invitationId: inviteResult.inviteId,
-                              branchId: inviteResult.branchId,
-                              branchLabel: inviteResult.branchLabel,
-                              permissionLevel: inviteResult.permissionLevel,
-                              targetName: inviteResult.personName,
-                            });
-                          }
-                        }}
-                        className="min-h-11 px-3 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        <span>WhatsApp</span>
-                      </a>
-                      <a
-                        href={buildSmsShareHref(shareMessageText)}
-                        onClick={() => {
-                          if (currentUser?.uid) {
-                            void recordBranchShareChannelFs(currentUser.uid, {
-                              channel: 'sms',
-                              invitationId: inviteResult.inviteId,
-                              branchId: inviteResult.branchId,
-                              branchLabel: inviteResult.branchLabel,
-                              permissionLevel: inviteResult.permissionLevel,
-                              targetName: inviteResult.personName,
-                            });
-                          }
-                        }}
-                        className="min-h-11 px-3 rounded-[22px] border border-gs-border bg-gs-green-tint hover:opacity-90 text-gs-green text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        <span>SMS message</span>
-                      </a>
-                    </div>
-                  </div>
+                      <div className="space-y-1.5">
+                        <span className="text-xs font-semibold text-gs-muted block">
+                          Share via SMS or WhatsApp
+                        </span>
+                        <textarea
+                          readOnly
+                          rows={3}
+                          value={shareMessageText}
+                          aria-label="SMS and WhatsApp share message"
+                          className="w-full px-2.5 py-2 text-xs bg-gs-surface border border-gs-border rounded-lg text-gs-text resize-none"
+                        />
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => copyInviteValue('text', shareMessageText)}
+                            className="min-h-11 px-3 rounded-[22px] border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-text inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                          >
+                            {copiedField === 'text' ? <Check className="w-3.5 h-3.5 text-gs-green" /> : <Copy className="w-3.5 h-3.5" />}
+                            <span>{copiedField === 'text' ? 'Copied text' : 'Copy text'}</span>
+                          </button>
+                          <a
+                            href={buildWhatsAppShareHref(shareMessageText)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => {
+                              if (currentUser?.uid) {
+                                void recordBranchShareChannelFs(currentUser.uid, {
+                                  channel: 'whatsapp',
+                                  invitationId: inviteResult.inviteId,
+                                  branchId: inviteResult.branchId,
+                                  branchLabel: inviteResult.branchLabel,
+                                  permissionLevel: inviteResult.permissionLevel,
+                                  targetName: inviteResult.personName,
+                                });
+                              }
+                            }}
+                            className="min-h-11 px-3 rounded-[22px] bg-gs-green hover:opacity-95 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>WhatsApp</span>
+                          </a>
+                          <a
+                            href={buildSmsShareHref(shareMessageText)}
+                            onClick={() => {
+                              if (currentUser?.uid) {
+                                void recordBranchShareChannelFs(currentUser.uid, {
+                                  channel: 'sms',
+                                  invitationId: inviteResult.inviteId,
+                                  branchId: inviteResult.branchId,
+                                  branchLabel: inviteResult.branchLabel,
+                                  permissionLevel: inviteResult.permissionLevel,
+                                  targetName: inviteResult.personName,
+                                });
+                              }
+                            }}
+                            className="min-h-11 px-3 rounded-[22px] border border-gs-border bg-gs-green-tint hover:opacity-90 text-gs-green text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>SMS message</span>
+                          </a>
+                        </div>
+                      </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-gs-border gap-2">
-                    <div>
-                      <span className="text-xs font-medium text-gs-muted block">One-time code</span>
-                      <span className="font-mono text-sm font-bold text-gs-text tracking-wider">
-                        {inviteResult.inviteCode}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => copyInviteValue('code', inviteResult.inviteCode)}
-                      className="min-h-11 px-3 rounded-[22px] border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-medium text-gs-text inline-flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      {copiedField === 'code' ? <Check className="w-3.5 h-3.5 text-gs-green" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedField === 'code' ? 'Copied' : 'Copy code'}</span>
-                    </button>
-                  </div>
+                      <div className="flex items-center justify-between pt-2 border-t border-gs-border gap-2">
+                        <div>
+                          <span className="text-xs font-medium text-gs-muted block">One-time code</span>
+                          <span className="font-mono text-sm font-bold text-gs-text tracking-wider">
+                            {inviteResult.inviteCode}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => copyInviteValue('code', inviteResult.inviteCode)}
+                          className="min-h-11 px-3 rounded-[22px] border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-medium text-gs-text inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          {copiedField === 'code' ? <Check className="w-3.5 h-3.5 text-gs-green" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedField === 'code' ? 'Copied' : 'Copy code'}</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               ) : (
                 <form onSubmit={handleCreateInvite} className="space-y-3">
@@ -1666,48 +1745,57 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                     </p>
                   </div>
 
-                  <div>
-                    <span className="block text-xs font-semibold text-gs-text mb-1">
-                      How to send
-                    </span>
-                    <div className="grid grid-cols-2 items-stretch gap-1 rounded-[22px] bg-gs-field p-1">
-                      <button
-                        type="button"
-                        aria-pressed={shareMode === 'link'}
-                        onClick={() => setShareMode('link')}
-                        className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
-                          shareMode === 'link'
-                            ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
-                            : 'text-gs-muted hover:text-gs-text'
-                        }`}
-                      >
-                        Link / SMS / WhatsApp
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={shareMode === 'email'}
-                        onClick={() => setShareMode('email')}
-                        className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
-                          shareMode === 'email'
-                            ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
-                            : 'text-gs-muted hover:text-gs-text'
-                        }`}
-                      >
-                        Email only
-                      </button>
+                  {!isSignedUserNode && (
+                    <div>
+                      <span className="block text-xs font-semibold text-gs-text mb-1">
+                        How to send
+                      </span>
+                      <div className="grid grid-cols-2 items-stretch gap-1 rounded-[22px] bg-gs-field p-1">
+                        <button
+                          type="button"
+                          aria-pressed={shareMode === 'link'}
+                          onClick={() => setShareMode('link')}
+                          className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
+                            shareMode === 'link'
+                              ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
+                              : 'text-gs-muted hover:text-gs-text'
+                          }`}
+                        >
+                          Link / SMS / WhatsApp
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={shareMode === 'email'}
+                          onClick={() => setShareMode('email')}
+                          className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
+                            shareMode === 'email'
+                              ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
+                              : 'text-gs-muted hover:text-gs-text'
+                          }`}
+                        >
+                          Email only
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )}
 
-                  {shareMode === 'email' && (
-                    <input
-                      type="email"
-                      value={inviteeEmail}
-                      onChange={(e) => setInviteeEmail(e.target.value)}
-                      required
-                      maxLength={254}
-                      placeholder="Enter their verified email"
-                      className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green bg-gs-surface text-gs-text"
-                    />
+                  {(shareMode === 'email' || isSignedUserNode) && (
+                    <div className="space-y-1">
+                      <input
+                        type="email"
+                        value={inviteeEmail}
+                        onChange={(e) => setInviteeEmail(e.target.value)}
+                        required
+                        maxLength={254}
+                        placeholder="Enter their verified email"
+                        className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green bg-gs-surface text-gs-text"
+                      />
+                      <p className="text-[11px] text-gs-muted">
+                        {isSignedUserNode
+                          ? `${node.firstName} already has a GeoSmart account — enter their email and they will see the invitation directly in GeoSmart (no code or link needed).`
+                          : 'Email-only invitations appear directly in their GeoSmart account — no share code or link is generated.'}
+                      </p>
+                    </div>
                   )}
 
                   {inviteError && <p className="text-xs text-gs-error-fg">{inviteError}</p>}

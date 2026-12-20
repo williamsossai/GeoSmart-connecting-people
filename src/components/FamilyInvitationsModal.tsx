@@ -71,7 +71,7 @@ interface FamilyInvitationsModalProps {
   isOpen: boolean;
   onClose: () => void;
   idToken: string | null;
-  onSuccess?: () => void;
+  onSuccess?: (feedbackMessage?: string) => void | Promise<void>;
   onOpened?: () => void;
   embedded?: boolean;
   existingMembers?: FamilyMemberWithPerson[];
@@ -154,12 +154,14 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
     inviteId: string;
     inviteUrl: string;
     shareMode: InvitationShareMode;
+    inviteeEmail?: string;
     branchId: string;
     branchLabel: string;
     permissionLevel: BranchPermissionLevel;
     inviterName: string;
     personName: string;
   } | null>(null);
+  const contentContainerRef = React.useRef<HTMLDivElement | null>(null);
 
   // Permission management states
   const [updatingPermId, setUpdatingPermId] = useState<string | null>(null);
@@ -285,12 +287,12 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       await acceptFamilyInvitationByCodeFs(currentUser.uid, pendingCodePreview.inviteCode);
       clearPendingInviteCode();
       cleanInviteQueryParam();
-      setRedeemSuccess(
-        `Invitation accepted! You now have ${formatPermissionLabel(pendingCodePreview.permissionLevel)} access to "${pendingCodePreview.branchLabel || 'Whole Family Tree'}".`,
-      );
+      const msg = `Connected! You now have ${formatPermissionLabel(pendingCodePreview.permissionLevel)} access to "${pendingCodePreview.branchLabel || 'Whole Family Tree'}" shared by ${pendingCodePreview.discoveredByName}.`;
+      setRedeemSuccess(msg);
       setPendingCodePreview(null);
+      contentContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       await loadAllInvitationData();
-      await onSuccess?.();
+      await onSuccess?.(msg);
     } catch (err: any) {
       console.error('Failed to accept invitation:', err);
       setPendingCodeError("We couldn't accept that invitation right now. Check your connection and try again.");
@@ -310,10 +312,12 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       });
       clearPendingInviteCode();
       cleanInviteQueryParam();
+      const msg = `Invitation declined. ${pendingCodePreview.discoveredByName} will see this update in their audit trail.`;
       setPendingCodePreview(null);
-      setRedeemSuccess(`Invitation declined. ${pendingCodePreview.discoveredByName} will see this update in their audit trail.`);
+      setRedeemSuccess(msg);
+      contentContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       await loadAllInvitationData();
-      await onSuccess?.();
+      await onSuccess?.(msg);
     } catch (err: any) {
       console.error('Failed to decline invitation:', err);
       setPendingCodeError("We couldn't decline that invitation right now. Check your connection and try again.");
@@ -329,16 +333,20 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
     setPendingCodeError(null);
   };
 
-  const handleClaimInvitation = async (invitationId: number) => {
+  const handleClaimInvitation = async (invitation: KinshipDiscoveryMatch) => {
     if (!currentUser?.uid) return;
-    setBusyInvitationId(invitationId);
+    setBusyInvitationId(invitation.invitationId);
     setRedeemError(null);
     try {
-      await claimDiscoveredPersonFs(currentUser.uid, invitationId);
-      setReceivedInvitations((current) => current.filter((invitation) => invitation.invitationId !== invitationId));
-      setRedeemSuccess('Invitation accepted! Branch access is now active.');
+      await claimDiscoveredPersonFs(currentUser.uid, invitation.invitationId);
+      setReceivedInvitations((current) =>
+        current.filter((item) => item.invitationId !== invitation.invitationId),
+      );
+      const msg = `Connected! You now have ${formatPermissionLabel(invitation.permissionLevel)} access to "${invitation.branchLabel || 'Whole Family Tree'}" shared by ${invitation.discoveredByName}.`;
+      setRedeemSuccess(msg);
+      contentContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       await loadAllInvitationData();
-      await onSuccess?.();
+      await onSuccess?.(msg);
     } catch (error: any) {
       console.error('Failed to accept received invitation:', error);
       setRedeemError("We couldn't accept that invitation right now. Check your connection and try again.");
@@ -501,10 +509,11 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       if (member?.linkedUid && createShareMode !== 'email') {
         throw new Error('This relative already has a GeoSmart account. Choose Email only and use the email address on that account.');
       }
+      const submittedEmail = createShareMode === 'email' ? createInviteeEmail.trim() : '';
       const data = await createFamilyInvitationFs(currentUser.uid, {
         personId: member ? member.personId : undefined,
         relationshipType: member ? member.relationshipType : 'relative',
-        inviteeEmail: createShareMode === 'email' ? createInviteeEmail.trim() : '',
+        inviteeEmail: submittedEmail,
         shareMode: createShareMode,
         branchId: branch?.branchId || 'all',
         branchScope: branch?.branchScope || 'all',
@@ -512,7 +521,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
         branchLabel: branch?.branchLabel || 'Whole Family Tree',
         permissionLevel: createPermission,
       });
-      setCreatedResult(data);
+      setCreatedResult({ ...data, inviteeEmail: data.inviteeEmail || submittedEmail });
       setCreateInviteeEmail('');
       await loadAllInvitationData();
       await onSuccess?.();
@@ -581,16 +590,19 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
     }
   };
 
-  const createdShareText = createdResult
-    ? buildInvitationShareText({
-        inviterName: createdResult.inviterName,
-        personName: createdResult.personName,
-        branchLabel: createdResult.branchLabel,
-        permissionLevel: createdResult.permissionLevel,
-        inviteUrl: createdResult.inviteUrl,
-        inviteCode: createdResult.inviteCode,
-      })
-    : '';
+  const createdShareText =
+    createdResult && createdResult.shareMode !== 'email'
+      ? buildInvitationShareText({
+          inviterName: createdResult.inviterName,
+          personName: createdResult.personName,
+          branchLabel: createdResult.branchLabel,
+          permissionLevel: createdResult.permissionLevel,
+          inviteUrl: createdResult.inviteUrl,
+          inviteCode: createdResult.inviteCode,
+        })
+      : '';
+  const selectedCreateMember = shareableLivingMembers.find((m) => m.personId === createMemberPersonId);
+  const selectedMemberIsSignedUser = Boolean(selectedCreateMember?.linkedUid);
 
   return (
     <div className={embedded ? 'w-full' : 'fixed inset-0 z-50 bg-gs-text/50 backdrop-blur-xs flex items-center justify-center p-4'}>
@@ -641,7 +653,31 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
         </div>
 
         {/* Content */}
-        <div className={embedded ? 'space-y-6' : 'flex-1 space-y-6 overflow-y-auto p-5 sm:p-6'}>
+        <div
+          ref={contentContainerRef}
+          className={embedded ? 'space-y-6' : 'flex-1 space-y-6 overflow-y-auto p-5 sm:p-6'}
+        >
+          {/* Top-level acceptance / action feedback banner */}
+          {redeemSuccess && (
+            <div
+              role="status"
+              className="flex items-start justify-between gap-3 rounded-xl border border-gs-success-fg/25 bg-gs-success-bg p-3.5 text-xs text-gs-success-fg"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span className="font-semibold leading-relaxed">{redeemSuccess}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss confirmation"
+                onClick={() => setRedeemSuccess(null)}
+                className="min-h-8 min-w-8 inline-flex items-center justify-center rounded-full text-gs-success-fg hover:bg-gs-surface/60 transition shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Pending Link Invitation Review Card */}
           {(pendingCodePreview || pendingCodeError) && (
             <div className="rounded-2xl border-2 border-gs-green bg-gs-green-tint p-4 sm:p-5 space-y-3 shadow-xs">
@@ -744,7 +780,9 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                 <div className="rounded-xl border border-gs-border bg-gs-surface p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2 border-b border-gs-border pb-2">
                     <div>
-                      <p className="text-[11px] font-semibold uppercase text-gs-muted">Invitation Created</p>
+                      <p className="text-[11px] font-semibold uppercase text-gs-muted">
+                        {createdResult.shareMode === 'email' ? 'Email Invitation Sent' : 'Invitation Created'}
+                      </p>
                       <p className="text-xs font-bold text-gs-green">
                         {createdResult.branchLabel} · Permission: {formatPermissionLabel(createdResult.permissionLevel)}
                       </p>
@@ -758,6 +796,21 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                     </button>
                   </div>
 
+                  {createdResult.shareMode === 'email' ? (
+                    <div className="rounded-xl border border-gs-success-fg/25 bg-gs-success-bg p-3.5 space-y-1.5 text-xs text-gs-success-fg">
+                      <div className="flex items-center gap-2 font-semibold">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          Sent directly to{' '}
+                          <strong className="font-bold">{createdResult.inviteeEmail || 'their account email'}</strong>
+                        </span>
+                      </div>
+                      <p className="text-gs-text/85 leading-relaxed">
+                        They will see this invitation inside GeoSmart when signed in with that email address — no share code or link is needed.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="text"
@@ -856,6 +909,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                       </a>
                     </div>
                   </div>
+                    </>
+                  )}
                 </div>
               ) : (
                 <form onSubmit={handleCreateBranchInvite} className="space-y-3">
@@ -929,40 +984,45 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                     </p>
                   </div>
 
-                  <div>
-                    <span className="block text-xs font-semibold text-gs-text mb-1">
-                      Delivery Method
-                    </span>
-                    <div className="grid grid-cols-2 items-stretch gap-1 rounded-[22px] bg-gs-field p-1">
-                      <button
-                        type="button"
-                        aria-pressed={createShareMode === 'link'}
-                        onClick={() => setCreateShareMode('link')}
-                        className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
-                          createShareMode === 'link'
-                            ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
-                            : 'text-gs-muted hover:text-gs-text'
-                        }`}
-                      >
-                        Link / SMS / WhatsApp
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={createShareMode === 'email'}
-                        onClick={() => setCreateShareMode('email')}
-                        className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
-                          createShareMode === 'email'
-                            ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
-                            : 'text-gs-muted hover:text-gs-text'
-                        }`}
-                      >
-                        Email only
-                      </button>
+                  {!selectedMemberIsSignedUser && (
+                    <div>
+                      <span className="block text-xs font-semibold text-gs-text mb-1">
+                        Delivery Method
+                      </span>
+                      <div className="grid grid-cols-2 items-stretch gap-1 rounded-[22px] bg-gs-field p-1">
+                        <button
+                          type="button"
+                          aria-pressed={createShareMode === 'link'}
+                          onClick={() => setCreateShareMode('link')}
+                          className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
+                            createShareMode === 'link'
+                              ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
+                              : 'text-gs-muted hover:text-gs-text'
+                          }`}
+                        >
+                          Link / SMS / WhatsApp
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={createShareMode === 'email'}
+                          onClick={() => setCreateShareMode('email')}
+                          className={`min-h-11 rounded-[18px] px-2 py-2 text-center text-xs font-semibold leading-tight whitespace-normal transition ${
+                            createShareMode === 'email'
+                              ? 'border border-gs-border bg-gs-surface text-gs-text font-bold'
+                              : 'text-gs-muted hover:text-gs-text'
+                          }`}
+                        >
+                          Email only
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )}
 
-                  {createShareMode === 'email' && (
+                  {(createShareMode === 'email' || selectedMemberIsSignedUser) && (
                     <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-gs-text">
+                        Account Email
+                      </label>
                       <input
                         type="email"
                         required
@@ -972,9 +1032,13 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                         placeholder="Enter their verified email"
                         className="w-full min-h-11 px-3 py-2 text-xs border border-gs-border rounded-lg bg-gs-surface text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
                       />
-                      {shareableLivingMembers.find((m) => m.personId === createMemberPersonId)?.linkedUid && (
+                      {selectedMemberIsSignedUser ? (
                         <p className="text-[11px] text-gs-muted">
-                          This person already has a GeoSmart account. Enter the email address registered to that account; they will accept the access invitation without creating another family record.
+                          This relative already has a GeoSmart account — enter their email and they will see the invitation directly in GeoSmart (no code or link needed).
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-gs-muted">
+                          Email-only invitations appear directly in their GeoSmart account — no share code or link is generated.
                         </p>
                       )}
                     </div>
@@ -991,7 +1055,11 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                     disabled={creatingInvite}
                     className="w-full min-h-11 py-2 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold transition disabled:opacity-60"
                   >
-                    {creatingInvite ? 'Creating Invitation...' : 'Create Branch Invitation'}
+                    {creatingInvite
+                      ? 'Sending Invitation...'
+                      : createShareMode === 'email' || selectedMemberIsSignedUser
+                        ? 'Send Email Invitation'
+                        : 'Create Branch Invitation'}
                   </button>
                 </form>
               )}
@@ -1045,7 +1113,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleClaimInvitation(invitation.invitationId)}
+                    onClick={() => void handleClaimInvitation(invitation)}
                     disabled={busyInvitationId !== null}
                     className="min-h-11 rounded-full bg-gs-green px-4 text-xs font-semibold text-gs-surface hover:opacity-95 disabled:opacity-60"
                   >

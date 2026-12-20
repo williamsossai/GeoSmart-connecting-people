@@ -22,7 +22,7 @@ import {
   WorkspaceRoute,
   WorkspaceSection,
 } from './lib/workspace-routes.ts';
-import { ArrowLeft, MailCheck, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, MailCheck, ShieldCheck, X } from 'lucide-react';
 import {
   extractHandoverCodeFromLocation,
   extractInviteCodeFromLocation,
@@ -31,10 +31,15 @@ import {
   setPendingHandoverCode,
   setPendingInviteCode,
 } from './lib/branch-sharing.ts';
+import { formatFirestoreUiError } from './lib/firebase.ts';
 import {
+  acceptStewardInviteFs,
+  declineStewardInviteFs,
+  getStewardRequestsEnabledFs,
   listMyClaimedChildProfilesFs,
   listMyCommunityMembershipsFs,
   listMyConnectionRequestsFs,
+  listMyPendingStewardInvitesFs,
   validateCommunityInviteFs,
 } from './lib/firestore-repo.ts';
 import {
@@ -67,11 +72,13 @@ import type {
   OpenChatTarget,
   PlaceTarget,
   ProfileSectionKey,
+  StewardInviteRecord,
 } from './types.ts';
 import type { RequestedOpenCommunity } from './components/CommunityView.tsx';
 import type { PersonProfileTarget } from './components/PersonProfileView.tsx';
 import type { ConnectFlowTarget } from './components/HowDoYouKnowView.tsx';
 import type { ProfilePreviewViewer } from './components/ProfileView.tsx';
+import type { StewardRequestPrefill } from './components/StewardRequestFlow.tsx';
 import { ConnectionsView } from './components/ConnectionsView.tsx';
 
 import type { SettingsSubScreen } from './components/SettingsView.tsx';
@@ -135,6 +142,9 @@ const DeleteAccountModal = lazy(() =>
 );
 const ChildHandoverReviewModal = lazy(() =>
   import('./components/ChildHandoverReviewModal.tsx').then((m) => ({ default: m.ChildHandoverReviewModal })),
+);
+const StewardRequestFlow = lazy(() =>
+  import('./components/StewardRequestFlow.tsx').then((m) => ({ default: m.StewardRequestFlow })),
 );
 
 const SectionFallback: React.FC<{ label: string }> = ({ label }) => (
@@ -282,6 +292,18 @@ const MainAppContent: React.FC = () => {
   const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const [notificationsUnreadCount, setNotificationsUnreadCount] = useState(0);
   const [hasNotificationAdminRole, setHasNotificationAdminRole] = useState(false);
+
+  // Steward governance switch (OFF by default for pilot), requests & invites
+  const [stewardRequestsEnabled, setStewardRequestsEnabled] = useState(false);
+  const [pendingStewardInvites, setPendingStewardInvites] = useState<StewardInviteRecord[]>([]);
+  const [stewardRequestModal, setStewardRequestModal] = useState<StewardRequestPrefill | null>(null);
+  const [activeStewardInviteModal, setActiveStewardInviteModal] = useState<StewardInviteRecord | null>(null);
+  const [stewardInviteActionBusy, setStewardInviteActionBusy] = useState(false);
+  const [stewardInviteActionError, setStewardInviteActionError] = useState<string | null>(null);
+  const [adminLaunchState, setAdminLaunchState] = useState<{
+    tab?: 'stewards';
+    requestId?: string | null;
+  } | null>(null);
 
   // Apply saved device text size preference on mount
   useEffect(() => {
@@ -926,8 +948,139 @@ const MainAppContent: React.FC = () => {
     });
   }, [currentUser?.uid, notificationItems]);
 
+  const refreshStewardFeatureAndInvites = useCallback(async () => {
+    if (loading || !currentUser?.uid || emailVerificationRequired) {
+      setStewardRequestsEnabled(false);
+      setPendingStewardInvites([]);
+      return;
+    }
+    try {
+      const [enabled, invites] = await Promise.all([
+        getStewardRequestsEnabledFs(),
+        listMyPendingStewardInvitesFs(currentUser.email || ''),
+      ]);
+      setStewardRequestsEnabled(enabled === true);
+      setPendingStewardInvites(invites);
+    } catch {
+      // Preserve safe pilot default (false) on error
+    }
+  }, [loading, currentUser?.uid, currentUser?.email, emailVerificationRequired]);
+
+  useEffect(() => {
+    void refreshStewardFeatureAndInvites();
+  }, [refreshStewardFeatureAndInvites, locationState.isAdminRoute]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      void refreshStewardFeatureAndInvites();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refreshStewardFeatureAndInvites]);
+
+  const openStewardRequest = useCallback(
+    (prefill: StewardRequestPrefill) => {
+      if (!stewardRequestsEnabled && !prefill.existingRequestId) return;
+      setStewardRequestModal(prefill);
+    },
+    [stewardRequestsEnabled],
+  );
+
+  const handleRespondToStewardInviteModal = useCallback(
+    async (accept: boolean) => {
+      if (!currentUser?.uid || !activeStewardInviteModal) return;
+      setStewardInviteActionBusy(true);
+      setStewardInviteActionError(null);
+      try {
+        const displayName =
+          userOverview?.person?.firstName
+            ? `${userOverview.person.firstName} ${userOverview.person.lastName || ''}`.trim()
+            : userOverview?.user.displayName || currentUser.displayName || 'Member';
+        if (accept) {
+          const res = await acceptStewardInviteFs(
+            currentUser.uid,
+            displayName,
+            activeStewardInviteModal.id,
+          );
+          setActiveStewardInviteModal(null);
+          await Promise.all([
+            refreshStewardFeatureAndInvites(),
+            refreshNotifications(),
+            refreshOverview(),
+          ]);
+          navigateTo('community');
+          setRequestedOpenCommunity({
+            communityId: res.communityId,
+            tab: 'about',
+            nonce: Date.now(),
+          });
+        } else {
+          await declineStewardInviteFs(activeStewardInviteModal.id);
+          setActiveStewardInviteModal(null);
+          await Promise.all([refreshStewardFeatureAndInvites(), refreshNotifications()]);
+        }
+      } catch (err) {
+        setStewardInviteActionError(
+          formatFirestoreUiError(err, 'Could not update your steward invitation right now.'),
+        );
+      } finally {
+        setStewardInviteActionBusy(false);
+      }
+    },
+    [
+      currentUser?.uid,
+      currentUser?.displayName,
+      activeStewardInviteModal,
+      userOverview?.person?.firstName,
+      userOverview?.person?.lastName,
+      userOverview?.user.displayName,
+      refreshStewardFeatureAndInvites,
+      refreshNotifications,
+      refreshOverview,
+      navigateTo,
+    ],
+  );
+
   const handleSelectNotificationItem = useCallback(
     (item: AppNotificationItem) => {
+      if (item.kind === 'steward_invite') {
+        const match = pendingStewardInvites.find(
+          (inv) =>
+            (item.stewardInviteId && inv.id === item.stewardInviteId) ||
+            (item.communityId && inv.communityId === item.communityId),
+        );
+        if (match) {
+          setStewardInviteActionError(null);
+          setActiveStewardInviteModal(match);
+          return;
+        }
+        if (item.communityId) {
+          void refreshStewardFeatureAndInvites();
+          navigateTo('community');
+          setRequestedOpenCommunity({
+            communityId: item.communityId,
+            tab: 'about',
+            nonce: Date.now(),
+          });
+        }
+        return;
+      }
+      if (item.kind === 'steward_request_update') {
+        setStewardRequestModal({
+          existingRequestId: item.stewardRequestId,
+          communityId: item.communityId,
+          communityName: item.communityName,
+        });
+        return;
+      }
+      if (item.kind === 'admin_steward_request') {
+        setAdminLaunchState({
+          tab: 'stewards',
+          requestId: item.stewardRequestId || null,
+        });
+        navigateToAdmin();
+        return;
+      }
       if (item.kind === 'connection_request') {
         openConnectionRequests();
         return;
@@ -984,7 +1137,15 @@ const MainAppContent: React.FC = () => {
         openPlacePage(item.placeTarget);
       }
     },
-    [currentUser?.uid, navigateTo, openConnectionRequests, openPlacePage],
+    [
+      currentUser?.uid,
+      navigateTo,
+      navigateToAdmin,
+      openConnectionRequests,
+      openPlacePage,
+      pendingStewardInvites,
+      refreshStewardFeatureAndInvites,
+    ],
   );
 
   const notificationsCount = notificationsUnreadCount;
@@ -1153,7 +1314,10 @@ const MainAppContent: React.FC = () => {
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>
-            <AdminConsole />
+            <AdminConsole
+              initialTab={adminLaunchState?.tab}
+              initialStewardRequestId={adminLaunchState?.requestId || null}
+            />
           </Suspense>
         </div>
       </div>
@@ -1254,6 +1418,8 @@ const MainAppContent: React.FC = () => {
     (isDeeperScreen && !keepBottomBarOnDeeperScreen) ||
     isDeleteModalOpen ||
     Boolean(handoverReviewProfile) ||
+    Boolean(stewardRequestModal) ||
+    Boolean(activeStewardInviteModal) ||
     Boolean(userOverview && !userOverview.user.onboardingCompleted);
 
   return (
@@ -1500,6 +1666,13 @@ const MainAppContent: React.FC = () => {
                   requestedJoinCommunity={requestedJoinCommunity}
                   closeWorkspaceSignal={closeWorkspaceSignal}
                   onWorkspaceOpenChange={handleWorkspaceOpenChange}
+                  stewardRequestsEnabled={stewardRequestsEnabled}
+                  pendingStewardInvites={pendingStewardInvites}
+                  onOpenStewardRequest={openStewardRequest}
+                  onRefreshStewardInvites={() => {
+                    void refreshStewardFeatureAndInvites();
+                    void refreshNotifications();
+                  }}
                 />
               </Suspense>
             </section>
@@ -1542,6 +1715,8 @@ const MainAppContent: React.FC = () => {
                   navigateTo('connections');
                 }}
                 onConnectionsChanged={refreshWaitingConnectionsCount}
+                stewardRequestsEnabled={stewardRequestsEnabled}
+                onOpenStewardRequest={openStewardRequest}
               />
             </section>
           )}
@@ -1584,6 +1759,8 @@ const MainAppContent: React.FC = () => {
                     }}
                     onManageMyPlaces={openMyPlaces}
                     onOpenPerson={openPersonProfile}
+                    stewardRequestsEnabled={stewardRequestsEnabled}
+                    onOpenStewardRequest={openStewardRequest}
                   />
                 ) : (
                   <PlaceView onOpenPlace={openPlacePage} />
@@ -1834,6 +2011,105 @@ const MainAppContent: React.FC = () => {
             }}
           />
         </Suspense>
+      )}
+
+      {stewardRequestModal && (
+        <Suspense fallback={null}>
+          <StewardRequestFlow
+            prefill={stewardRequestModal}
+            stewardRequestsEnabled={stewardRequestsEnabled}
+            onClose={() => setStewardRequestModal(null)}
+            onGoToProfile={() => {
+              setStewardRequestModal(null);
+              openMyPlaces();
+            }}
+            onSubmitted={() => {
+              void refreshNotifications();
+            }}
+          />
+        </Suspense>
+      )}
+
+      {activeStewardInviteModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="steward-invite-dialog-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !stewardInviteActionBusy) {
+              setActiveStewardInviteModal(null);
+            }
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl border border-gs-border bg-gs-surface p-5 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1 rounded-xl bg-gs-green-tint px-2.5 py-0.5 text-[11px] font-bold text-gs-green">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Steward invitation</span>
+                </span>
+                <h2
+                  id="steward-invite-dialog-title"
+                  className="text-[17px] font-bold text-gs-text"
+                >
+                  Steward {activeStewardInviteModal.communityName}
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                disabled={stewardInviteActionBusy}
+                onClick={() => setActiveStewardInviteModal(null)}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="text-[14px] leading-relaxed text-gs-muted">
+              {activeStewardInviteModal.invitedByName || 'A GeoSmart administrator'} invited you to steward{' '}
+              <span className="font-semibold text-gs-text">
+                {activeStewardInviteModal.communityName}
+              </span>
+              . You only become a steward if you accept below.
+            </p>
+
+            {activeStewardInviteModal.message && (
+              <p className="rounded-xl bg-gs-bg px-3.5 py-2.5 text-[13px] text-gs-text break-words">
+                &ldquo;{activeStewardInviteModal.message}&rdquo;
+              </p>
+            )}
+
+            {stewardInviteActionError && (
+              <p
+                role="alert"
+                className="rounded-xl bg-gs-error-bg px-3 py-2 text-[13px] font-semibold text-gs-error-fg"
+              >
+                {stewardInviteActionError}
+              </p>
+            )}
+
+            <div className="flex flex-col-reverse gap-2 sm:flex-row">
+              <button
+                type="button"
+                disabled={stewardInviteActionBusy}
+                onClick={() => void handleRespondToStewardInviteModal(false)}
+                className="min-h-11 flex-1 rounded-[22px] border-[1.5px] border-gs-green bg-gs-surface px-4 text-[14px] font-bold text-gs-green disabled:opacity-50"
+              >
+                Decline
+              </button>
+              <button
+                type="button"
+                disabled={stewardInviteActionBusy}
+                onClick={() => void handleRespondToStewardInviteModal(true)}
+                className="min-h-11 flex-1 rounded-[22px] bg-gs-green px-4 text-[14px] font-bold text-white disabled:opacity-50"
+              >
+                {stewardInviteActionBusy ? 'Saving…' : 'Accept steward role'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -1,11 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarDays, ChevronRight, MapPin, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarDays, ChevronRight, Image as ImageIcon, MapPin, Mic, Video, X } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 import {
   getAccessibleWallBranchesFs,
+  getBranchWallPhotoFallbackFs,
   getCommunityWorkspaceFs,
   getFamilyStoriesFs,
+  getStoryPhotoFallbackFs,
   getUserFamilyTreeFs,
   getUserPlacesFs,
   listBranchWallPostsFs,
@@ -76,6 +78,16 @@ interface HomeOverviewProps {
   onOpenFamilyEvents?: () => void;
 }
 
+interface HomeFeedMediaMeta {
+  source: 'wall' | 'story';
+  mediaType: 'photo' | 'audio' | 'video';
+  storagePath: string;
+  branchKey?: string;
+  postId?: string;
+  storyId?: string;
+  ownerUid?: string;
+}
+
 interface HomeFeedItem {
   id: string;
   sourceKind: 'family' | 'family_story' | 'community' | 'place';
@@ -88,6 +100,7 @@ interface HomeFeedItem {
   authorName: string;
   title?: string;
   body: string;
+  media?: HomeFeedMediaMeta;
   createdAtIso: string;
   createdAtMs: number;
 }
@@ -222,10 +235,30 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   const [discoveries, setDiscoveries] = useState<CommunityDiscovery[]>([]);
   const [feedItems, setFeedItems] = useState<HomeFeedItem[]>([]);
   const [feedLoaded, setFeedLoaded] = useState(false);
+  const [feedMediaMap, setFeedMediaMap] = useState<Record<string, string>>({});
+  const [feedMediaLoading, setFeedMediaLoading] = useState<Record<string, boolean>>({});
+  const feedMediaRef = useRef<Record<string, string>>({});
+  const feedMediaRequestedRef = useRef<Set<string>>(new Set());
 
   const [composeModalOpen, setComposeModalOpen] = useState(false);
 
   const uid = currentUser?.uid || '';
+
+  useEffect(() => {
+    feedMediaRef.current = feedMediaMap;
+  }, [feedMediaMap]);
+
+  useEffect(() => {
+    feedMediaRequestedRef.current.clear();
+  }, [uid]);
+
+  useEffect(() => {
+    return () => {
+      (Object.values(feedMediaRef.current) as string[]).forEach((url) => {
+        if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+      });
+    };
+  }, []);
 
   useEffect(() => {
     setDismissedTreeNudgeIds(loadDismissedTreeNudgeIds(uid));
@@ -373,6 +406,16 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               sourceLabel: 'Family',
               authorName: post.authorName || 'Family member',
               body,
+              media:
+                (post.mediaType === 'photo' || post.mediaType === 'audio') && post.storagePath
+                  ? {
+                      source: 'wall',
+                      mediaType: post.mediaType,
+                      storagePath: post.storagePath,
+                      branchKey: post.branchKey,
+                      postId: post.id,
+                    }
+                  : undefined,
               createdAtIso,
               createdAtMs,
             });
@@ -407,7 +450,9 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               ? 'Voice story'
               : story.mediaType === 'photo'
                 ? 'Photo story'
-                : 'Family story';
+                : story.mediaType === 'video'
+                  ? 'Video story'
+                  : 'Family story';
           itemsByKey.set(key, {
             id: key,
             sourceKind: 'family_story',
@@ -418,6 +463,20 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               : story.ownerName || 'Family member',
             title: title || undefined,
             body,
+            media:
+              (story.mediaType === 'photo' ||
+                story.mediaType === 'audio' ||
+                story.mediaType === 'video') &&
+              story.storagePath &&
+              story.storyId
+                ? {
+                    source: 'story',
+                    mediaType: story.mediaType,
+                    storagePath: story.storagePath,
+                    storyId: story.storyId,
+                    ownerUid: story.ownerUid,
+                  }
+                : undefined,
             createdAtIso,
             createdAtMs,
           });
@@ -605,6 +664,166 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     userOverview?.stats.placesCount,
     userOverview?.stats.communitiesCount,
   ]);
+
+  useEffect(() => {
+    if (!uid || !isActive || feedItems.length === 0) return;
+    let cancelled = false;
+
+    const toFetch = feedItems.filter(
+      (item) =>
+        Boolean(item.media?.storagePath) &&
+        !feedMediaRef.current[item.id] &&
+        !feedMediaRequestedRef.current.has(item.id),
+    );
+    if (toFetch.length === 0) return;
+
+    let cachedTokenPromise: Promise<string | null> | null = null;
+    const getToken = () => {
+      if (!cachedTokenPromise) {
+        cachedTokenPromise = currentUser
+          ? currentUser.getIdToken().catch(() => null)
+          : Promise.resolve(null);
+      }
+      return cachedTokenPromise;
+    };
+
+    const loadItemMedia = async (item: HomeFeedItem) => {
+      const media = item.media;
+      if (!media) return;
+      feedMediaRequestedRef.current.add(item.id);
+      setFeedMediaLoading((prev) => ({ ...prev, [item.id]: true }));
+      try {
+        if (media.source === 'wall' && media.branchKey && media.postId) {
+          if (media.mediaType === 'photo' && media.storagePath.includes('/wmedia_')) {
+            const directUrl = await getBranchWallPhotoFallbackFs(
+              media.branchKey,
+              media.storagePath,
+            );
+            if (!cancelled && directUrl) {
+              setFeedMediaMap((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: directUrl }));
+              return;
+            }
+          }
+
+          const token = await getToken();
+          if (token) {
+            const res = await fetch(
+              `/api/branch-wall/${encodeURIComponent(media.branchKey)}/posts/${encodeURIComponent(media.postId)}/media`,
+              {
+                redirect: 'manual',
+                headers: { Authorization: `Bearer ${token}` },
+              },
+            ).catch(() => null);
+            if (res && res.ok && res.type !== 'opaqueredirect') {
+              const blob = await res.blob();
+              if (!cancelled && blob.size > 0) {
+                const objectUrl = URL.createObjectURL(blob);
+                setFeedMediaMap((prev) => {
+                  if (prev[item.id]) {
+                    URL.revokeObjectURL(objectUrl);
+                    return prev;
+                  }
+                  return { ...prev, [item.id]: objectUrl };
+                });
+                return;
+              }
+            }
+          }
+
+          if (media.mediaType === 'photo') {
+            const fallbackUrl = await getBranchWallPhotoFallbackFs(
+              media.branchKey,
+              media.storagePath,
+            );
+            if (!cancelled && fallbackUrl) {
+              setFeedMediaMap((prev) =>
+                prev[item.id] ? prev : { ...prev, [item.id]: fallbackUrl },
+              );
+            }
+          }
+          return;
+        }
+
+        if (media.source === 'story' && media.storyId) {
+          if (media.mediaType === 'photo' && media.storagePath.includes('/smedia_')) {
+            const directUrl = await getStoryPhotoFallbackFs(uid, {
+              storyId: media.storyId,
+              ownerUid: media.ownerUid,
+              storagePath: media.storagePath,
+            });
+            if (!cancelled && directUrl) {
+              setFeedMediaMap((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: directUrl }));
+              return;
+            }
+          }
+
+          const token = await getToken();
+          if (token) {
+            const ownerQuery =
+              media.ownerUid && media.ownerUid !== uid
+                ? `?ownerUid=${encodeURIComponent(media.ownerUid)}`
+                : '';
+            const res = await fetch(
+              `/api/family/stories/${encodeURIComponent(media.storyId)}/media${ownerQuery}`,
+              {
+                redirect: 'manual',
+                headers: { Authorization: `Bearer ${token}` },
+              },
+            ).catch(() => null);
+            if (res && res.ok && res.type !== 'opaqueredirect') {
+              const blob = await res.blob();
+              if (!cancelled && blob.size > 0) {
+                const objectUrl = URL.createObjectURL(blob);
+                setFeedMediaMap((prev) => {
+                  if (prev[item.id]) {
+                    URL.revokeObjectURL(objectUrl);
+                    return prev;
+                  }
+                  return { ...prev, [item.id]: objectUrl };
+                });
+                return;
+              }
+            }
+          }
+
+          if (media.mediaType === 'photo') {
+            const fallbackUrl = await getStoryPhotoFallbackFs(uid, {
+              storyId: media.storyId,
+              ownerUid: media.ownerUid,
+              storagePath: media.storagePath,
+            });
+            if (!cancelled && fallbackUrl) {
+              setFeedMediaMap((prev) =>
+                prev[item.id] ? prev : { ...prev, [item.id]: fallbackUrl },
+              );
+            }
+          }
+        }
+      } catch {
+        // Non-fatal on slow or offline connections
+      } finally {
+        if (cancelled && !feedMediaRef.current[item.id]) {
+          feedMediaRequestedRef.current.delete(item.id);
+        }
+        if (!cancelled) {
+          setFeedMediaLoading((prev) => {
+            if (!prev[item.id]) return prev;
+            const next = { ...prev };
+            delete next[item.id];
+            return next;
+          });
+        }
+      }
+    };
+
+    for (const item of toFetch) {
+      void loadItemMedia(item);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [feedItems, uid, isActive, currentUser]);
 
   const stats = userOverview?.stats || {
     countriesCount: 0,
@@ -1064,66 +1283,159 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
         </div>
       ) : feedItems.length > 0 ? (
         <div className="flex flex-col gap-3">
-          {feedItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                if (item.sourceKind === 'family_story') {
-                  if (onOpenFamilyStories) {
-                    onOpenFamilyStories();
-                  } else {
-                    onNavigate('family', 'wall');
-                  }
-                } else if (item.sourceKind === 'family') {
-                  onNavigate('family', 'wall');
-                } else if (item.sourceKind === 'place') {
-                  if (item.placeTarget && onOpenPlace) {
-                    onOpenPlace(item.placeTarget);
-                  } else {
-                    onNavigate('place');
-                  }
-                } else if (item.communityId && onOpenCommunityWorkspace) {
-                  onOpenCommunityWorkspace(item.communityId, item.communityTab || 'updates');
+          {feedItems.map((item) => {
+            const openFeedItem = () => {
+              if (item.sourceKind === 'family_story') {
+                if (onOpenFamilyStories) {
+                  onOpenFamilyStories();
                 } else {
-                  onNavigate('community');
+                  onNavigate('family', 'wall');
                 }
-              }}
-              className="w-full rounded-2xl border border-gs-border bg-gs-surface p-3.5 text-left transition hover:bg-gs-field/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
-            >
-              <div className="flex items-start gap-2.5">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-[12px] font-bold text-gs-green">
-                  {getInitials(item.authorName)}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="truncate text-[15px] font-bold text-gs-text">
-                      {item.authorName}
-                    </span>
-                    <span className="inline-flex items-center rounded-full bg-gs-green-tint px-2 py-0.5 text-[11px] font-semibold text-gs-green">
-                      {item.badgeLabel}
-                    </span>
-                    {item.trustLabel && (
-                      <span className="inline-flex items-center rounded-full border border-gs-border bg-gs-bg px-2 py-0.5 text-[11px] font-medium text-gs-muted">
-                        {item.trustLabel}
+              } else if (item.sourceKind === 'family') {
+                onNavigate('family', 'wall');
+              } else if (item.sourceKind === 'place') {
+                if (item.placeTarget && onOpenPlace) {
+                  onOpenPlace(item.placeTarget);
+                } else {
+                  onNavigate('place');
+                }
+              } else if (item.communityId && onOpenCommunityWorkspace) {
+                onOpenCommunityWorkspace(item.communityId, item.communityTab || 'updates');
+              } else {
+                onNavigate('community');
+              }
+            };
+            const mediaUrl = item.media ? feedMediaMap[item.id] : undefined;
+            const mediaLoading = Boolean(item.media && feedMediaLoading[item.id]);
+
+            return (
+              <article
+                key={item.id}
+                role="button"
+                tabIndex={0}
+                onClick={openFeedItem}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openFeedItem();
+                  }
+                }}
+                className="w-full cursor-pointer rounded-2xl border border-gs-border bg-gs-surface p-3.5 text-left transition hover:bg-gs-field/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+              >
+                <div className="flex items-start gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-[12px] font-bold text-gs-green">
+                    {getInitials(item.authorName)}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="truncate text-[15px] font-bold text-gs-text">
+                        {item.authorName}
                       </span>
+                      <span className="inline-flex items-center rounded-full bg-gs-green-tint px-2 py-0.5 text-[11px] font-semibold text-gs-green">
+                        {item.badgeLabel}
+                      </span>
+                      {item.trustLabel && (
+                        <span className="inline-flex items-center rounded-full border border-gs-border bg-gs-bg px-2 py-0.5 text-[11px] font-medium text-gs-muted">
+                          {item.trustLabel}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 truncate text-[12px] text-gs-muted">
+                      {item.sourceLabel} · {formatRelativeTime(item.createdAtIso)}
+                    </div>
+                  </div>
+                </div>
+                {item.title && item.title !== item.body && (
+                  <div className="mt-2 text-[14px] font-bold text-gs-text break-words">
+                    {item.title}
+                  </div>
+                )}
+                <p className="mt-1.5 line-clamp-4 text-[14px] leading-[1.45] text-gs-text break-words">
+                  {item.body}
+                </p>
+
+                {item.media && (
+                  <div className="mt-2.5">
+                    {item.media.mediaType === 'photo' && (
+                      mediaUrl ? (
+                        <img
+                          src={mediaUrl}
+                          alt={item.title || `${item.authorName} shared a photo`}
+                          loading="lazy"
+                          className="max-h-72 w-full rounded-xl border border-gs-border bg-gs-bg object-cover"
+                        />
+                      ) : mediaLoading ? (
+                        <div className="flex h-44 w-full items-center justify-center rounded-xl border border-gs-border bg-gs-field/70 animate-pulse text-[12px] text-gs-muted">
+                          <ImageIcon className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                          Loading photo preview…
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[12px] font-medium text-gs-muted">
+                          <ImageIcon className="h-4 w-4 shrink-0 text-gs-green" aria-hidden="true" />
+                          <span>Tap to view photo in Updates</span>
+                        </div>
+                      )
+                    )}
+
+                    {item.media.mediaType === 'audio' && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
+                        className="rounded-xl border border-gs-border bg-gs-bg p-2.5"
+                      >
+                        <div className="mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold text-gs-muted">
+                          <Mic className="h-3.5 w-3.5 text-gs-green" aria-hidden="true" />
+                          <span>Voice note</span>
+                        </div>
+                        {mediaUrl ? (
+                          <audio
+                            controls
+                            preload="metadata"
+                            src={mediaUrl}
+                            className="h-10 w-full"
+                          />
+                        ) : mediaLoading ? (
+                          <div className="text-[12px] text-gs-muted">Loading voice note…</div>
+                        ) : (
+                          <div className="text-[12px] text-gs-muted">
+                            Tap the update to play in Updates
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {item.media.mediaType === 'video' && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
+                        className="overflow-hidden rounded-xl border border-gs-border bg-gs-bg"
+                      >
+                        {mediaUrl ? (
+                          <video
+                            controls
+                            playsInline
+                            preload="metadata"
+                            src={mediaUrl}
+                            className="max-h-72 w-full bg-black"
+                          />
+                        ) : mediaLoading ? (
+                          <div className="flex h-40 w-full items-center justify-center gap-1.5 bg-gs-field/70 animate-pulse text-[12px] text-gs-muted">
+                            <Video className="h-4 w-4" aria-hidden="true" />
+                            <span>Loading video preview…</span>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 px-3 py-2 text-[12px] font-medium text-gs-muted">
+                            <Video className="h-4 w-4 shrink-0 text-gs-green" aria-hidden="true" />
+                            <span>Tap to watch video in Updates</span>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
-                  <div className="mt-0.5 truncate text-[12px] text-gs-muted">
-                    {item.sourceLabel} · {formatRelativeTime(item.createdAtIso)}
-                  </div>
-                </div>
-              </div>
-              {item.title && item.title !== item.body && (
-                <div className="mt-2 text-[14px] font-bold text-gs-text break-words">
-                  {item.title}
-                </div>
-              )}
-              <p className="mt-1.5 line-clamp-4 text-[14px] leading-[1.45] text-gs-text break-words">
-                {item.body}
-              </p>
-            </button>
-          ))}
+                )}
+              </article>
+            );
+          })}
         </div>
       ) : (
         <div className="flex flex-col items-start gap-3 rounded-2xl border border-gs-border bg-gs-surface p-4">

@@ -321,6 +321,8 @@ export interface SharedBranchNodeMeta {
   sourceMemberNumericId?: number;
   sourceMemberId?: string;
   createdByUid?: string;
+  createdByName?: string;
+  isOwnedContribution?: boolean;
   isBranchOwnerNode: boolean;
   ownerPerspectiveLabel: string;
   structuralContextLabel: string;
@@ -419,6 +421,13 @@ export interface SharedBranchSummary {
   permissionId: string;
   members: SharedBranchMemberRecord[];
   updatedAt: string;
+}
+
+export interface OwnedBranchContribution {
+  branchKey: string;
+  branchId: string;
+  branchLabel: string;
+  member: SharedBranchMemberRecord;
 }
 
 export type BranchAuditAction =
@@ -869,6 +878,7 @@ export interface PlatformConfigDefaultsRecord {
   id: 'defaults';
   defaultMinGroupSize: number;
   defaultActivationThreshold: number;
+  stewardRequestsEnabled: boolean;
   updatedByUid: string;
   updatedAt: string;
 }
@@ -1190,7 +1200,7 @@ export interface AccessibleWallBranch {
 // Release 2 Data Model: Community Governance, Verification, Directory, Notice & Dispute
 // ============================================================================
 
-export type Release2CommunityKind = 'village' | 'clan' | 'association';
+export type Release2CommunityKind = 'village' | 'clan' | 'association' | 'other';
 export type Release2CommunityStatus = 'forming' | 'active';
 export type CommunityJoinMode = 'request' | 'invite_only';
 export type CommunityMemberType = 'resident' | 'extended';
@@ -1203,7 +1213,11 @@ export type CommunityStewardActionType =
   | 'confirm_member'
   | 'remove_member'
   | 'appoint_steward'
+  | 'grant_steward'
   | 'remove_steward'
+  | 'handover_steward'
+  | 'approve_opportunity'
+  | 'publish_leader'
   | 'approve_verification'
   | 'moderate_notice'
   | 'resolve_dispute'
@@ -1278,6 +1292,7 @@ export interface Release2Community {
   residentDisplayCount: number | null;
   extendedDisplayCount: number | null;
   stewardCount: number;
+  hasVettedSteward?: boolean;
   rulesText: string;
   creatorUid: string;
   lastGovernanceActionId: string;
@@ -1299,6 +1314,7 @@ export interface CommunityDiscovery {
   photoUrl?: string;
   joinMode?: CommunityJoinMode;
   status: Release2CommunityStatus;
+  hasVettedSteward?: boolean;
   searchTerms: string[];
   createdAt: string;
   updatedAt: string;
@@ -1389,6 +1405,10 @@ export interface CommunitySteward {
   coApprovedByUid: string;
   stewardActionId: string;
   appointedAtIso: string;
+  vettedByAdminUid?: string;
+  vettedAtIso?: string;
+  inviteId?: string;
+  requestId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -2069,3 +2089,90 @@ export type WorkspaceTab =
   | 'disputes'
   | 'rules'
   | 'steward_tools';
+
+// ============================================================================
+// Steward Requests & Admin Steward Invitations
+// ============================================================================
+
+export type StewardRequestKind = 'start_new' | 'join_steward';
+export type StewardRequestCommunityKind = 'community' | 'clan' | 'association' | 'other';
+export type StewardRequestStatus =
+  | 'pending'
+  | 'needs_info'
+  | 'approved'
+  | 'declined'
+  | 'withdrawn';
+export type StewardRefereeStatus = 'not_contacted' | 'confirmed' | 'unconfirmed';
+
+export interface StewardEvidenceFile {
+  id: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  storagePath: string;
+  uploadedAtIso: string;
+}
+
+export interface StewardRefereeRecord {
+  name: string;
+  contact: string;
+  status: StewardRefereeStatus;
+}
+
+export interface StewardRequestTimelineEntry {
+  event?: string;
+  label: string;
+  detail?: string;
+  actorUid?: string;
+  actorLabel?: string;
+  atIso: string;
+}
+
+export interface StewardRequestRecord {
+  id: string;
+  requestKind: StewardRequestKind;
+  communityKind: StewardRequestCommunityKind;
+  communityId: string;
+  communityName: string;
+  placeId: string;
+  placeName: string;
+  country: string;
+  region: string;
+  district: string;
+  village: string;
+  reason: string;
+  evidenceFiles: StewardEvidenceFile[];
+  referees: StewardRefereeRecord[];
+  declarationAccepted: boolean;
+  applicantUid: string;
+  applicantName: string;
+  applicantEmail: string;
+  applicantOriginPlace: string;
+  status: StewardRequestStatus;
+  reviewerMessage: string;
+  reviewerUid: string;
+  decidedAtIso: string;
+  timeline: StewardRequestTimelineEntry[];
+  duplicateWarningCommunityId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type StewardInviteStatus = 'pending' | 'accepted' | 'declined' | 'revoked';
+
+export interface StewardInviteRecord {
+  id: string;
+  communityId: string;
+  communityName: string;
+  inviteeEmail: string;
+  role: 'founding_steward' | 'steward' | 'elder_advisor';
+  message: string;
+  invitedByUid: string;
+  invitedByName: string;
+  status: StewardInviteStatus;
+  acceptedByUid: string;
+  respondedAtIso: string;
+  createdAt: string;
+  updatedAt: string;
+}
+

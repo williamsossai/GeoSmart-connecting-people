@@ -12,6 +12,8 @@ import {
   listIncomingKinSuggestionsFs,
   listMyCommunityMembershipsFs,
   listMyConnectionRequestsFs,
+  listMyPendingStewardInvitesFs,
+  listMyStewardRequestsFs,
   listPublicPlacesFs,
 } from './firestore-repo.ts';
 import {
@@ -27,6 +29,9 @@ export type AppNotificationKind =
   | 'family_invitation'
   | 'family_group_invitation'
   | 'community_announcement'
+  | 'steward_invite'
+  | 'steward_request_update'
+  | 'admin_steward_request'
   | 'admin_join_request'
   | 'admin_resource_approval'
   | 'admin_place_fact_approval';
@@ -43,6 +48,8 @@ export interface AppNotificationItem {
   communityId?: string;
   communityName?: string;
   placeTarget?: PlaceTarget;
+  stewardInviteId?: string;
+  stewardRequestId?: string;
 }
 
 export interface NotificationsFeedResult {
@@ -148,6 +155,8 @@ export async function loadUserNotificationsFs(options: {
     memberships,
     isPlaceApprover,
     receivedFamilyInvitesSnap,
+    pendingStewardInvites,
+    myStewardRequests,
   ] = await Promise.all([
     prefs.connectionRequests
       ? listMyConnectionRequestsFs(uid).catch(() => ({ incoming: [], outgoing: [] }))
@@ -169,6 +178,8 @@ export async function loadUserNotificationsFs(options: {
           ),
         ).catch(() => null)
       : Promise.resolve(null),
+    listMyPendingStewardInvitesFs(emailLower).catch(() => []),
+    listMyStewardRequestsFs(uid).catch(() => []),
   ]);
 
   const confirmedMemberships = memberships.filter((m) => m.membership.status === 'confirmed');
@@ -181,6 +192,53 @@ export async function loadUserNotificationsFs(options: {
 
   const items: AppNotificationItem[] = [];
   const now = Date.now();
+
+  // 0. Pending steward invitations (highest priority)
+  for (const inv of pendingStewardInvites) {
+    const ms = toMs(inv.createdAt);
+    items.push({
+      id: `stew-inv:${inv.id}`,
+      kind: 'steward_invite',
+      title: `You were invited to steward ${inv.communityName}`,
+      subtitle: `${inv.invitedByName} invited you · Tap to accept or decline`,
+      createdAtMs: ms,
+      createdAtIso: toIso(inv.createdAt),
+      isActionRequired: true,
+      isUnread: true,
+      communityId: inv.communityId,
+      communityName: inv.communityName,
+      stewardInviteId: inv.id,
+    });
+  }
+
+  // 0b. Updates on the user's own steward requests
+  for (const sreq of myStewardRequests) {
+    if (sreq.status === 'withdrawn') continue;
+    const ms = toMs(sreq.updatedAt || sreq.createdAt);
+    const statusLabel =
+      sreq.status === 'needs_info'
+        ? 'More information needed'
+        : sreq.status === 'approved'
+          ? 'Approved — you are now a vetted steward'
+          : sreq.status === 'declined'
+            ? 'Declined'
+            : 'Pending review';
+    items.push({
+      id: `stew-req:${sreq.id}`,
+      kind: 'steward_request_update',
+      title: `Steward request for ${sreq.communityName}`,
+      subtitle: sreq.reviewerMessage
+        ? `${statusLabel} · ${sreq.reviewerMessage.slice(0, 90)}`
+        : `${statusLabel} · Tap to view status`,
+      createdAtMs: ms,
+      createdAtIso: toIso(sreq.updatedAt || sreq.createdAt),
+      isActionRequired: sreq.status === 'needs_info',
+      isUnread: sreq.status === 'needs_info' || ms > lastSeenMs,
+      communityId: sreq.communityId || undefined,
+      communityName: sreq.communityName,
+      stewardRequestId: sreq.id,
+    });
+  }
 
   // 1. Incoming connection requests
   if (prefs.connectionRequests) {
@@ -433,6 +491,41 @@ export async function loadUserNotificationsFs(options: {
                 .catch(() => undefined),
             ),
           );
+        })
+        .catch(() => undefined),
+    );
+  }
+
+  // 5b. Platform admin: pending steward requests awaiting review
+  if (isPlatformAdmin && prefs.adminApprovals) {
+    communityTasks.push(
+      getDocs(
+        query(
+          collection(db, 'stewardRequests'),
+          where('status', '==', 'pending'),
+          limit(25),
+        ),
+      )
+        .then((snap) => {
+          for (const d of snap.docs) {
+            const data = d.data() as Record<string, unknown>;
+            const ms = toMs(data.updatedAt || data.createdAt);
+            const cName = String(data.communityName || 'a community');
+            const aName = String(data.applicantName || 'Someone');
+            items.push({
+              id: `admin-stew-req:${d.id}`,
+              kind: 'admin_steward_request',
+              title: `${aName} asked to steward ${cName}`,
+              subtitle: 'Steward request waiting for admin review',
+              createdAtMs: ms,
+              createdAtIso: toIso(data.updatedAt || data.createdAt),
+              isActionRequired: true,
+              isUnread: true,
+              stewardRequestId: d.id,
+              communityId: String(data.communityId || '') || undefined,
+              communityName: cName,
+            });
+          }
         })
         .catch(() => undefined),
     );

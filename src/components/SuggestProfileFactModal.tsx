@@ -92,6 +92,9 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
         getSuggestionEligibilityForRelativeFs(suggesterUid, {
           memberDocId: node.memberDocId,
           personId: node.personId,
+          linkedUid: node.linkedUid || undefined,
+          fallbackName: `${node.firstName} ${node.lastName}`.trim(),
+          fallbackRelationship: node.relationshipType,
         }),
         listSentKinSuggestionsFs(suggesterUid),
         listTraitCatalogFs().catch(() => STARTER_TRAIT_CATALOG),
@@ -110,7 +113,7 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
     } finally {
       setLoading(false);
     }
-  }, [suggesterUid, node.memberDocId, node.personId, node.firstName, node.lastName]);
+  }, [suggesterUid, node.memberDocId, node.personId, node.linkedUid, node.firstName, node.lastName, node.relationshipType]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -150,6 +153,9 @@ export const SuggestProfileFactModal: React.FC<SuggestProfileFactModalProps> = (
       const created = await createKinProfileSuggestionFs(suggesterUid, {
         targetMemberId: eligibility.targetMemberId,
         targetPersonId: node.personId,
+        targetLinkedUid: node.linkedUid || undefined,
+        fallbackName: targetFullName,
+        fallbackRelationship: node.relationshipType,
         kind,
         trait: kind === 'trait' && selectedTrait ? selectedTrait : undefined,
         factField: kind === 'fact' ? factField : undefined,

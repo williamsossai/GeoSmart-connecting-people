@@ -29,10 +29,18 @@ export const ALLOWED_STORY_VIDEO_MIME_TYPES = new Set([
   'video/webm',
 ]);
 
+export const ALLOWED_EVIDENCE_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+
 export const STORY_MIME_TYPES = [
   ...ALLOWED_STORY_AUDIO_MIME_TYPES,
   ...ALLOWED_STORY_VIDEO_MIME_TYPES,
   ...ALLOWED_STORY_PHOTO_MIME_TYPES,
+  'application/pdf',
 ];
 
 export { detectImageMimeFromMagic };

@@ -1,14 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BadgeCheck,
   BookOpen,
   Briefcase,
   Check,
   ChevronRight,
+  Clock,
   Compass,
   Lock,
   MapPin,
   Search,
   Share2,
+  ShieldCheck,
   UserPlus,
   Users,
   Vote,
@@ -57,6 +60,7 @@ import type {
 } from '../types.ts';
 import type { PersonProfileTarget } from './PersonProfileView.tsx';
 import type { ConnectFlowTarget } from './HowDoYouKnowView.tsx';
+import type { StewardRequestPrefill } from './StewardRequestFlow.tsx';
 
 type DiscoverChip = 'for_you' | 'places' | 'people' | 'opportunities';
 type OpportunityAskFilter =
@@ -134,6 +138,8 @@ interface DiscoverViewProps {
   onOpenFamily?: () => void;
   onOpenConnections?: () => void;
   onConnectionsChanged?: () => void;
+  stewardRequestsEnabled?: boolean;
+  onOpenStewardRequest?: (prefill: StewardRequestPrefill) => void;
 }
 
 const DISCOVER_CHIPS: Array<{ id: DiscoverChip; label: string }> = [
@@ -280,6 +286,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   onOpenFamily,
   onOpenConnections,
   onConnectionsChanged,
+  stewardRequestsEnabled = false,
+  onOpenStewardRequest,
 }) => {
   const { currentUser } = useAuth();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1093,6 +1101,27 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   Add your place
                 </button>
               </div>
+              {stewardRequestsEnabled && onOpenStewardRequest && (
+                <div className="border-t border-gs-border pt-3 space-y-2">
+                  <p className="text-[13px] text-gs-muted">
+                    No community exists for &ldquo;{searchQuery.trim()}&rdquo; yet.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenStewardRequest({
+                        requestKind: 'start_new',
+                        communityName: searchQuery.trim(),
+                        placeName: searchQuery.trim(),
+                      })
+                    }
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-[22px] border-[1.5px] border-gs-green bg-gs-surface px-4 text-[14px] font-bold text-gs-green hover:bg-gs-green-tint"
+                  >
+                    <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Start or steward a community</span>
+                  </button>
+                </div>
+              )}
             </section>
           ) : (
             <>
@@ -1129,7 +1158,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 </section>
               )}
 
-              {searchedCommunities.length > 0 && (
+              {searchedCommunities.length > 0 ? (
                 <section className="space-y-2.5">
                   <h2 className="text-[17px] font-bold text-gs-text">Communities</h2>
                   <div className="divide-y divide-gs-border rounded-2xl border border-gs-border bg-gs-surface">
@@ -1152,10 +1181,22 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                             <Users className="h-5 w-5" aria-hidden="true" />
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="flex flex-wrap items-center gap-2">
+                            <span className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate text-[15px] font-bold text-gs-text">
                                 {hit.community.name}
                               </span>
+                              {hit.community.hasVettedSteward && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-gs-green-tint px-2 py-0.5 text-[11px] font-bold text-gs-green">
+                                  <BadgeCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>Verified by GeoSmart</span>
+                                </span>
+                              )}
+                              {hit.community.status !== 'active' && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-gs-warning-bg px-2 py-0.5 text-[11px] font-bold text-gs-warning-fg">
+                                  <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>Pending</span>
+                                </span>
+                              )}
                               {status === 'confirmed' && (
                                 <span className="rounded-full bg-gs-green-tint px-2 py-0.5 text-[11px] font-semibold text-gs-green">
                                   Joined
@@ -1182,7 +1223,36 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     })}
                   </div>
                 </section>
-              )}
+              ) : stewardRequestsEnabled && onOpenStewardRequest ? (
+                <section className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-2.5">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gs-green-tint text-gs-green">
+                      <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <h2 className="text-[15px] font-bold text-gs-text">
+                        No community found for &ldquo;{searchQuery.trim()}&rdquo;
+                      </h2>
+                      <p className="text-[13px] text-gs-muted">
+                        Representing this place? Ask GeoSmart to start a community and vet you as a steward.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenStewardRequest({
+                        requestKind: 'start_new',
+                        communityName: searchQuery.trim(),
+                        placeName: searchQuery.trim(),
+                      })
+                    }
+                    className="min-h-11 w-full rounded-[22px] border-[1.5px] border-gs-green bg-gs-surface px-4 text-[14px] font-bold text-gs-green hover:bg-gs-green-tint"
+                  >
+                    Start or steward a community
+                  </button>
+                </section>
+              ) : null}
 
               {searchedPeople.length > 0 && (
                 <section className="space-y-2.5">
