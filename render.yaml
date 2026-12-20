@@ -1,0 +1,27 @@
+# Render Blueprint for GeoSmart.
+# This provisions the Node web service on Render's free compute plan.
+# Application data is intended to remain in Firebase/Firestore; media uses Supabase Storage.
+services:
+  - type: web
+    name: geosmart
+    runtime: node
+    plan: free
+    # Temporarily allow pnpm to reconcile the existing lockfile with package.json during deployment.
+    buildCommand: corepack enable && pnpm install --no-frozen-lockfile --prod=false && pnpm run lint && pnpm run build
+    startCommand: pnpm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/firebase-service-account.json
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: SUPABASE_AVATAR_BUCKET
+        value: profile-avatars
+      - key: SUPABASE_STORY_BUCKET
+        value: family-stories
