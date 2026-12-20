@@ -524,7 +524,7 @@ export const PlaceView: React.FC<{ onOpenPlace?: (target: PlaceTarget) => void }
   // 4. Other connected places
   const livingPlaces = places.filter((p) => p.connectionType === 'residence' || p.isCurrent);
   const originPlaces = places.filter(
-    (p) => (p.connectionType === 'origin' || p.connectionType === 'birth') && !p.isCurrent
+    (p) => (p.connectionType === 'origin' || p.connectionType === 'birthplace') && !p.isCurrent
   );
   const ancestralPlaces = places.filter((p) => p.connectionType === 'family_ancestral');
   const otherPlaces = places.filter(
@@ -532,7 +532,7 @@ export const PlaceView: React.FC<{ onOpenPlace?: (target: PlaceTarget) => void }
       !['residence', 'family_ancestral'].includes(p.connectionType) &&
       !p.isCurrent &&
       p.connectionType !== 'origin' &&
-      p.connectionType !== 'birth'
+      p.connectionType !== 'birthplace'
   );
 
   return (
