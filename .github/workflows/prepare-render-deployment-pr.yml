@@ -27,7 +27,7 @@ jobs:
         id: changes
         shell: bash
         run: |
-          git fetch origin feat/render-deployment-blueprint
+          git fetch origin feat/render-deployment-blueprint:refs/remotes/origin/feat/render-deployment-blueprint
           if git diff --quiet origin/feat/render-deployment-blueprint...origin/main; then
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
           else
