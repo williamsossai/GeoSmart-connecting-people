@@ -9,12 +9,13 @@ import {
   Check,
   Globe,
   Sparkles,
+  Calendar,
 } from 'lucide-react';
 import type { RelationshipType } from '../types.ts';
 import { familyGenderOptions, getRelationshipOptions } from '../lib/family-relationships.ts';
+import { calculateAgeYearsFromYmd, isValidIsoYmd } from '../lib/age-utils.ts';
 import { ProfileLocationSelector, type ProfileLocationSelection } from './ProfileLocationSelector.tsx';
 import {
-  addCommunityConnectionFs,
   addFamilyMemberFs,
   addPlaceConnectionFs,
   completeOnboardingFs,
@@ -27,32 +28,31 @@ interface OnboardingModalProps {
   onComplete: () => void;
 }
 
+const TOTAL_STEPS = 3;
+
 export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) => {
   const { currentUser, userOverview, refreshOverview } = useAuth();
   const { t } = useTranslation();
-  const [currentStep, setCurrentStep] = useState(2); // Step 1 was account creation
+  const [currentStep, setCurrentStep] = useState(1);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [stepError, setStepError] = useState<string | null>(null);
 
-  // Form states
-  // Step 3: Tell us about yourself
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  // Step 1: Welcome & About you
   const [firstName, setFirstName] = useState(userOverview?.person?.firstName || '');
   const [lastName, setLastName] = useState(userOverview?.person?.lastName || '');
-  const [bio, setBio] = useState('');
+  const [birthDate, setBirthDate] = useState(userOverview?.profile?.birthDate || '');
+  const [gender, setGender] = useState(userOverview?.person?.gender || 'unspecified');
 
-  // Step 4: Where do you live?
+  // Step 2: Your places (Residence + Origin)
   const [liveLocationSummary, setLiveLocationSummary] = useState('');
   const [liveLocation, setLiveLocation] = useState<ProfileLocationSelection | null>(null);
-
-  // Step 5: Where are you from?
   const [originLocationSummary, setOriginLocationSummary] = useState('');
   const [originLocation, setOriginLocation] = useState<ProfileLocationSelection | null>(null);
 
-  // Step 6: Family/ancestral place
-  const [ancestralPlace, setAncestralPlace] = useState('');
-  const [ancestralCountry, setAncestralCountry] = useState('');
-
-  // Step 7: Add family member
+  // Step 3: Add your first family member (Optional)
   const [famFirstName, setFamFirstName] = useState('');
   const [famLastName, setFamLastName] = useState('');
   const [famGender, setFamGender] = useState('unspecified');
@@ -64,54 +64,109 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
   const [famNotes, setFamNotes] = useState('');
   const [famRelation, setFamRelation] = useState<RelationshipType>('parent');
 
-  // Step 8: Community
-  const [commName, setCommName] = useState('');
-  const [commType, setCommType] = useState('hometown');
-
-  // Step 9: Other place
-  const [otherPlace, setOtherPlace] = useState('');
-  const [otherCountry, setOtherCountry] = useState('');
+  const validateStepOne = (): string | null => {
+    if (!firstName.trim()) {
+      return 'Please enter your first name to continue.';
+    }
+    const cleanDob = birthDate.trim();
+    if (!cleanDob) {
+      return 'Please enter your date of birth to continue.';
+    }
+    if (!isValidIsoYmd(cleanDob)) {
+      return 'Please enter a valid date of birth.';
+    }
+    const age = calculateAgeYearsFromYmd(cleanDob);
+    if (age === null || age < 0 || age > 130) {
+      return 'Date of birth cannot be in the future or unrealistic.';
+    }
+    return null;
+  };
 
   const nextStep = () => {
-    if (currentStep < 9) {
-      setCurrentStep(currentStep + 1);
-    } else {
-      finishOnboarding();
+    setStepError(null);
+    setSaveError(null);
+
+    if (currentStep === 1) {
+      const err = validateStepOne();
+      if (err) {
+        setStepError(err);
+        return;
+      }
+      setCurrentStep(2);
+      return;
     }
+
+    if (currentStep === 2) {
+      setCurrentStep(3);
+      return;
+    }
+
+    // Step 3: if user partially filled a relative's name, prompt them or let them use Skip
+    if ((famFirstName.trim() && !famLastName.trim()) || (!famFirstName.trim() && famLastName.trim())) {
+      setStepError(
+        'Please enter both first and last name for your relative, or tap "Skip for now" to finish without adding one.',
+      );
+      return;
+    }
+
+    void finishOnboarding(false);
   };
 
   const prevStep = () => {
-    if (currentStep > 2) {
+    setStepError(null);
+    setSaveError(null);
+    if (currentStep > 1) {
       setCurrentStep(currentStep - 1);
     }
   };
 
-  const finishOnboarding = async () => {
-    if (!currentUser?.uid) return;
+  const handleSkipStep = () => {
+    setStepError(null);
+    setSaveError(null);
+    if (currentStep === 2) {
+      setCurrentStep(3);
+    } else if (currentStep === 3) {
+      void finishOnboarding(true);
+    }
+  };
+
+  const finishOnboarding = async (skipRelative: boolean) => {
+    if (!currentUser?.uid || saving) return;
+
+    const stepOneErr = validateStepOne();
+    if (stepOneErr) {
+      setCurrentStep(1);
+      setStepError(stepOneErr);
+      return;
+    }
+
     const uid = currentUser.uid;
     setSaving(true);
     setSaveError(null);
+    setStepError(null);
     try {
-      // 1. Save profile and the selected origin/residence summaries.
+      // 1. Save profile details (including required DOB & optional gender / location summaries)
       const profileUpdate: {
-        firstName?: string;
-        lastName?: string;
-        bio?: string;
+        firstName: string;
+        lastName: string;
+        birthDate: string;
+        gender?: string;
         currentResidenceSummary?: string;
         originSummary?: string;
-      } = {};
-      if (firstName || lastName || bio) {
-        profileUpdate.firstName = firstName;
-        profileUpdate.lastName = lastName;
-        profileUpdate.bio = bio;
+      } = {
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        birthDate: birthDate.trim(),
+      };
+      if (gender && gender !== 'unspecified') {
+        profileUpdate.gender = gender;
       }
       if (liveLocation) profileUpdate.currentResidenceSummary = liveLocation.summary;
       if (originLocation) profileUpdate.originSummary = originLocation.summary;
-      if (Object.keys(profileUpdate).length > 0) {
-        await updateUserProfileFs(uid, profileUpdate);
-      }
 
-      // 2. Save where I live (Step 4)
+      await updateUserProfileFs(uid, profileUpdate);
+
+      // 2. Save current residence (Step 2)
       if (liveLocation) {
         await addPlaceConnectionFs(uid, {
           name: liveLocation.name,
@@ -125,7 +180,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
         });
       }
 
-      // 3. Save where I'm from (Step 5)
+      // 3. Save place of origin (Step 2)
       if (originLocation) {
         await addPlaceConnectionFs(uid, {
           name: originLocation.name,
@@ -138,18 +193,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
         });
       }
 
-      // 4. Save family/ancestral place (Step 6)
-      if (ancestralPlace.trim() && ancestralCountry.trim()) {
-        await addPlaceConnectionFs(uid, {
-          name: ancestralPlace.trim(),
-          country: ancestralCountry.trim(),
-          connectionType: 'family_ancestral',
-          humanLabel: 'Family/ancestral place',
-        });
-      }
-
-      // 5. Save family member (Step 7)
-      if (famFirstName.trim() && famLastName.trim()) {
+      // 4. Save optional first relative (Step 3)
+      if (!skipRelative && famFirstName.trim() && famLastName.trim()) {
         await addFamilyMemberFs(uid, {
           firstName: famFirstName.trim(),
           lastName: famLastName.trim(),
@@ -166,26 +211,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
         });
       }
 
-      // 6. Save community (Step 8)
-      if (commName.trim()) {
-        await addCommunityConnectionFs(uid, {
-          name: commName.trim(),
-          communityType: commType,
-          connectionType: 'member',
-        });
-      }
-
-      // 7. Save other place (Step 9)
-      if (otherPlace.trim() && otherCountry.trim()) {
-        await addPlaceConnectionFs(uid, {
-          name: otherPlace.trim(),
-          country: otherCountry.trim(),
-          connectionType: 'other',
-          humanLabel: 'Connected place',
-        });
-      }
-
-      // Mark onboarding complete in Firestore
+      // 5. Mark onboarding complete in Firestore
       await completeOnboardingFs(uid);
 
       await refreshOverview();
@@ -204,22 +230,23 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
     <div className="fixed inset-0 z-50 bg-gs-text/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="max-w-xl w-full bg-gs-surface rounded-2xl shadow-2xl border border-gs-border overflow-hidden flex flex-col max-h-[90vh]">
         {/* Progress header */}
-        <div className="bg-gs-green px-6 py-4 text-gs-surface flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+        <div className="bg-gs-green px-5 sm:px-6 py-4 text-gs-surface flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles className="w-4 h-4 shrink-0 text-gs-on-green-label" aria-hidden="true" />
             <span className="text-xs font-semibold uppercase tracking-wider text-gs-on-green-label tabular-nums">
               {t('onboarding.stepOf', { step: currentStep })}
             </span>
           </div>
-          <div className="flex items-center gap-1" aria-hidden="true">
-            {[2, 3, 4, 5, 6, 7, 8, 9].map((s) => (
+          <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
+            {[1, 2, 3].map((s) => (
               <div
                 key={s}
                 className={`h-1.5 rounded-full transition-all duration-300 ${
                   s === currentStep
-                    ? 'bg-gs-surface w-6'
+                    ? 'bg-gs-surface w-8'
                     : s < currentStep
-                    ? 'bg-gs-on-green-label w-4'
-                    : 'bg-gs-surface/25 w-4'
+                    ? 'bg-gs-on-green-label w-5'
+                    : 'bg-gs-surface/30 w-5'
                 }`}
               />
             ))}
@@ -227,79 +254,73 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
         </div>
 
         {/* Step Body */}
-        <div className="p-6 sm:p-8 flex-1 overflow-y-auto">
-          {saveError && (
+        <div className="p-5 sm:p-7 flex-1 overflow-y-auto">
+          {(stepError || saveError) && (
             <div
               role="alert"
               className="mb-5 rounded-xl border border-gs-border bg-gs-error-bg p-3 text-sm text-gs-error-fg flex items-start gap-2"
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{saveError} Your saved details are kept; try again to finish.</span>
+              <span>
+                {stepError || `${saveError} Your entered details are kept; try again to finish.`}
+              </span>
             </div>
           )}
 
-          {/* Step 2: Welcome */}
-          {currentStep === 2 && (
-            <div className="space-y-6">
-              <div className="w-12 h-12 rounded-2xl bg-gs-green-tint text-gs-green flex items-center justify-center border border-gs-border">
-                <Sparkles className="w-6 h-6" aria-hidden="true" />
-              </div>
+          {/* Step 1: Welcome & About you */}
+          {currentStep === 1 && (
+            <div className="space-y-5">
               <div>
                 <h2 className="text-2xl font-bold text-gs-text tracking-tight">
                   {t('onboarding.welcomeTitle')}
                 </h2>
-                <p className="mt-3 text-gs-muted leading-relaxed text-base">
-                  GeoSmart helps you build a simple picture of who you are, the people you&apos;re
-                  connected to, the communities that matter to you, and the places that connect your
-                  story.
+                <p className="text-sm text-gs-muted mt-1 leading-relaxed">
+                  Let&apos;s set up the basics of your profile so your family tree and places work
+                  accurately.
                 </p>
               </div>
 
-              <div className="p-4 rounded-2xl bg-gs-bg border border-gs-border flex items-start gap-3">
+              <div className="p-3.5 rounded-2xl bg-gs-bg border border-gs-border flex items-start gap-3">
                 <ShieldCheck className="w-5 h-5 text-gs-green shrink-0 mt-0.5" aria-hidden="true" />
-                <div className="text-sm text-gs-text">
-                  <p className="font-semibold text-gs-text">
-                    You stay in control of your personal information.
-                  </p>
-                  <p className="text-xs text-gs-muted mt-1">
-                    Your records are private to you by default. Nothing is shared without your explicit choice.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Step 3: Tell us about yourself */}
-          {currentStep === 3 && (
-            <div className="space-y-5">
-              <div>
-                <h2 className="text-2xl font-bold text-gs-text tracking-tight">
-                  Tell us about yourself
-                </h2>
-                <p className="text-sm text-gs-muted mt-1">
-                  The beginning of your profile record.
+                <p className="text-xs text-gs-muted leading-relaxed">
+                  <span className="font-semibold text-gs-text">Private by default.</span> Nothing is
+                  shared with others without your explicit choice.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
-                    First Name
+                  <label
+                    htmlFor="onboarding-first-name"
+                    className="block text-xs font-semibold text-gs-text uppercase mb-1"
+                  >
+                    First Name *
                   </label>
                   <input
+                    id="onboarding-first-name"
                     type="text"
+                    required
+                    maxLength={80}
                     value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
+                    onChange={(e) => {
+                      setFirstName(e.target.value);
+                      if (stepError) setStepError(null);
+                    }}
                     placeholder="First name"
                     className="w-full min-h-11 px-3 py-2 text-sm border border-gs-border bg-gs-field text-gs-text rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
+                  <label
+                    htmlFor="onboarding-last-name"
+                    className="block text-xs font-semibold text-gs-text uppercase mb-1"
+                  >
                     Last Name
                   </label>
                   <input
+                    id="onboarding-last-name"
                     type="text"
+                    maxLength={80}
                     value={lastName}
                     onChange={(e) => setLastName(e.target.value)}
                     placeholder="Last name"
@@ -308,36 +329,84 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
-                  Brief Bio / Story (Optional)
-                </label>
-                <textarea
-                  rows={3}
-                  value={bio}
-                  onChange={(e) => setBio(e.target.value)}
-                  placeholder="A sentence or two about who you are..."
-                  className="w-full px-3 py-2.5 text-sm border border-gs-border bg-gs-field text-gs-text rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="onboarding-dob"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-gs-text uppercase mb-1"
+                  >
+                    <Calendar className="w-3.5 h-3.5 text-gs-green shrink-0" aria-hidden="true" />
+                    <span>Date of Birth *</span>
+                  </label>
+                  <input
+                    id="onboarding-dob"
+                    type="date"
+                    required
+                    min="1900-01-01"
+                    max={todayIso}
+                    value={birthDate}
+                    onChange={(e) => {
+                      setBirthDate(e.target.value);
+                      if (stepError) setStepError(null);
+                    }}
+                    className="w-full min-h-11 px-3 py-2 text-sm border border-gs-border bg-gs-field text-gs-text rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none"
+                  />
+                  <p className="text-[11px] text-gs-muted mt-1">
+                    Kept private unless you choose to share it later.
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="onboarding-gender"
+                    className="block text-xs font-semibold text-gs-text uppercase mb-1"
+                  >
+                    Gender (Optional)
+                  </label>
+                  <select
+                    id="onboarding-gender"
+                    value={gender}
+                    onChange={(e) => setGender(e.target.value)}
+                    className="w-full min-h-11 px-3 py-2 text-sm border border-gs-border bg-gs-field text-gs-text rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none"
+                  >
+                    {familyGenderOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-gs-muted mt-1">
+                    Helps label shared family links (e.g. Wife, Son).
+                  </p>
+                </div>
               </div>
             </div>
           )}
 
-          {/* Step 4: Where do you live? */}
-          {currentStep === 4 && (
-            <div className="space-y-5">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gs-green-tint text-gs-green flex items-center justify-center shrink-0">
-                  <MapPin className="w-5 h-5" aria-hidden="true" />
+          {/* Step 2: Your places — kept mounted when hidden so dropdown state survives Back/Next */}
+          <div className={currentStep === 2 ? 'space-y-5' : 'hidden'}>
+            <div>
+              <span className="inline-block text-xs font-semibold text-gs-green bg-gs-green-tint px-2.5 py-0.5 rounded-full">
+                Optional
+              </span>
+              <h2 className="text-2xl font-bold text-gs-text tracking-tight mt-1.5">
+                Your places
+              </h2>
+              <p className="text-sm text-gs-muted mt-1">
+                Tell us where you live and where you&apos;re from. You can add more places anytime.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-gs-border bg-gs-bg p-4 space-y-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-gs-green-tint text-gs-green flex items-center justify-center shrink-0">
+                  <MapPin className="w-4 h-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-2xl font-bold text-gs-text tracking-tight">
-                    Where do you live?
-                  </h2>
-                  <p className="text-sm text-gs-muted">Your current place of residence.</p>
+                  <h3 className="text-sm font-bold text-gs-text">Where do you live?</h3>
+                  <p className="text-xs text-gs-muted">Your current place of residence.</p>
                 </div>
               </div>
-
               <ProfileLocationSelector
                 label="Residence"
                 value={liveLocationSummary}
@@ -345,23 +414,17 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
                 onSelectionChange={setLiveLocation}
               />
             </div>
-          )}
 
-          {/* Step 5: Where are you from? */}
-          {currentStep === 5 && (
-            <div className="space-y-5">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gs-green-tint text-gs-green flex items-center justify-center shrink-0">
-                  <Globe className="w-5 h-5" aria-hidden="true" />
+            <div className="rounded-2xl border border-gs-border bg-gs-bg p-4 space-y-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-gs-green-tint text-gs-green flex items-center justify-center shrink-0">
+                  <Globe className="w-4 h-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-2xl font-bold text-gs-text tracking-tight">
-                    Where are you from?
-                  </h2>
-                  <p className="text-sm text-gs-muted">Your place of personal origin or roots.</p>
+                  <h3 className="text-sm font-bold text-gs-text">Where are you from?</h3>
+                  <p className="text-xs text-gs-muted">Your hometown, village, or roots.</p>
                 </div>
               </div>
-
               <ProfileLocationSelector
                 label="Personal origin"
                 value={originLocationSummary}
@@ -369,64 +432,21 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
                 onSelectionChange={setOriginLocation}
               />
             </div>
-          )}
+          </div>
 
-          {/* Step 6: Family/ancestral place */}
-          {currentStep === 6 && (
+          {/* Step 3: Add someone from family (Optional) */}
+          {currentStep === 3 && (
             <div className="space-y-5">
               <div>
                 <span className="inline-block text-xs font-semibold text-gs-green bg-gs-green-tint px-2.5 py-0.5 rounded-full">
                   Optional
                 </span>
                 <h2 className="text-2xl font-bold text-gs-text tracking-tight mt-1.5">
-                  Is there a place your family is connected to?
+                  Add your first relative
                 </h2>
                 <p className="text-sm text-gs-muted mt-1">
-                  An ancestral village, hometown, or family region.
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
-                    Place Name / Village / Locality
-                  </label>
-                  <input
-                    type="text"
-                    value={ancestralPlace}
-                    onChange={(e) => setAncestralPlace(e.target.value)}
-                    placeholder="e.g. Ngwo Village, Delta State"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-gs-border bg-gs-field text-gs-text rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
-                    Country
-                  </label>
-                  <input
-                    type="text"
-                    value={ancestralCountry}
-                    onChange={(e) => setAncestralCountry(e.target.value)}
-                    placeholder="e.g. Nigeria"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-gs-border bg-gs-field text-gs-text rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Step 7: Add someone from family */}
-          {currentStep === 7 && (
-            <div className="space-y-5">
-              <div>
-                <span className="inline-block text-xs font-semibold text-gs-green bg-gs-green-tint px-2.5 py-0.5 rounded-full">
-                  Optional
-                </span>
-                <h2 className="text-2xl font-bold text-gs-text tracking-tight mt-1.5">
-                  Would you like to add someone from your family?
-                </h2>
-                <p className="text-sm text-gs-muted mt-1">
-                  A parent, child, spouse, sibling, or other relative.
+                  Start your family tree with a parent, spouse, child, or sibling — or skip and do
+                  this later.
                 </p>
               </div>
 
@@ -469,7 +489,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
                     type="text"
                     maxLength={80}
                     value={famFirstName}
-                    onChange={(e) => setFamFirstName(e.target.value)}
+                    onChange={(e) => {
+                      setFamFirstName(e.target.value);
+                      if (stepError) setStepError(null);
+                    }}
                     placeholder="First name"
                     className="w-full min-h-11 px-3 py-2 text-sm border border-gs-border bg-gs-field text-gs-text rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none"
                   />
@@ -482,7 +505,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
                     type="text"
                     maxLength={80}
                     value={famLastName}
-                    onChange={(e) => setFamLastName(e.target.value)}
+                    onChange={(e) => {
+                      setFamLastName(e.target.value);
+                      if (stepError) setStepError(null);
+                    }}
                     placeholder="Last name"
                     className="w-full min-h-11 px-3 py-2 text-sm border border-gs-border bg-gs-field text-gs-text rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none"
                   />
@@ -600,105 +626,12 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
               )}
             </div>
           )}
-
-          {/* Step 8: Communities */}
-          {currentStep === 8 && (
-            <div className="space-y-5">
-              <div>
-                <span className="inline-block text-xs font-semibold text-gs-green bg-gs-green-tint px-2.5 py-0.5 rounded-full">
-                  Optional
-                </span>
-                <h2 className="text-2xl font-bold text-gs-text tracking-tight mt-1.5">
-                  Are there communities that are important to you?
-                </h2>
-                <p className="text-sm text-gs-muted mt-1">
-                  A hometown association, diaspora union, or cultural group.
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
-                    Community Name
-                  </label>
-                  <input
-                    type="text"
-                    value={commName}
-                    onChange={(e) => setCommName(e.target.value)}
-                    placeholder="e.g. Igbo Cultural Union UK, or Hometown Youth Association"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-gs-border bg-gs-field text-gs-text rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
-                    Community Type
-                  </label>
-                  <select
-                    value={commType}
-                    onChange={(e) => setCommType(e.target.value)}
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-gs-border rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none bg-gs-field text-gs-text"
-                  >
-                    <option value="hometown">Hometown Community</option>
-                    <option value="diaspora">Diaspora Community</option>
-                    <option value="cultural_association">Cultural / Community Association</option>
-                    <option value="village">Village Community</option>
-                    <option value="local">Local Community</option>
-                    <option value="other">Other</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Step 9: Other connected places */}
-          {currentStep === 9 && (
-            <div className="space-y-5">
-              <div>
-                <span className="inline-block text-xs font-semibold text-gs-green bg-gs-green-tint px-2.5 py-0.5 rounded-full">
-                  Optional
-                </span>
-                <h2 className="text-2xl font-bold text-gs-text tracking-tight mt-1.5">
-                  Are there other places that are important to you?
-                </h2>
-                <p className="text-sm text-gs-muted mt-1">
-                  A birthplace, study location, work place, or connected city.
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
-                    Place Name
-                  </label>
-                  <input
-                    type="text"
-                    value={otherPlace}
-                    onChange={(e) => setOtherPlace(e.target.value)}
-                    placeholder="e.g. Oxford, Edinburgh, or Accra"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-gs-border bg-gs-field text-gs-text rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-gs-text uppercase mb-1">
-                    Country
-                  </label>
-                  <input
-                    type="text"
-                    value={otherCountry}
-                    onChange={(e) => setOtherCountry(e.target.value)}
-                    placeholder="e.g. United Kingdom"
-                    className="w-full min-h-11 px-3 py-2 text-sm border border-gs-border bg-gs-field text-gs-text rounded-xl focus:ring-2 focus:ring-gs-green focus:outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Footer controls — pill buttons >= 44px high, one green main button */}
         <div className="bg-gs-bg px-4 sm:px-6 py-4 border-t border-gs-border flex flex-wrap items-center justify-between gap-2">
           <div>
-            {currentStep > 2 && (
+            {currentStep > 1 && (
               <button
                 type="button"
                 onClick={prevStep}
@@ -712,11 +645,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
           </div>
 
           <div className="flex flex-wrap items-center gap-2 ml-auto">
-            {/* If step is optional (steps 6-9), show Skip */}
-            {currentStep >= 6 && currentStep <= 9 && (
+            {currentStep >= 2 && (
               <button
                 type="button"
-                onClick={nextStep}
+                onClick={handleSkipStep}
                 disabled={saving}
                 className="inline-flex min-h-11 items-center rounded-full px-4 py-2 text-sm font-semibold text-gs-muted hover:bg-gs-field hover:text-gs-text transition disabled:opacity-50"
               >
@@ -730,8 +662,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onComplete }) 
               disabled={saving}
               className="inline-flex min-h-11 items-center gap-2 rounded-full bg-gs-green hover:opacity-95 px-5 py-2 text-sm font-semibold text-gs-surface transition disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
             >
-              <span>{currentStep === 9 ? t('onboarding.finish') : t('common.continue')}</span>
-              {currentStep === 9 ? (
+              <span>
+                {saving
+                  ? 'Saving...'
+                  : currentStep === TOTAL_STEPS
+                  ? t('onboarding.finish')
+                  : t('common.continue')}
+              </span>
+              {currentStep === TOTAL_STEPS ? (
                 <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
               ) : (
                 <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />

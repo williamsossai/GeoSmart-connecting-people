@@ -476,7 +476,7 @@ export const en = {
   'deleteAccount.button': 'Permanently Delete',
 
   // Onboarding
-  'onboarding.stepOf': 'Step {step} of 9',
+  'onboarding.stepOf': 'Step {step} of 3',
   'onboarding.welcomeTitle': 'Welcome to GeoSmart',
   'onboarding.finish': 'Finish & Open GeoSmart',
 
