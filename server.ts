@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'node:fs';
 import path from 'path';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -1810,19 +1811,83 @@ app.get('/api/admin/logs', requireAdmin, async (req: AuthRequest, res) => {
   }
 });
 
+function resolvePublicOrigin(req: express.Request): string {
+  const rawHost = (req.get('x-forwarded-host')?.split(',')[0] || req.get('host') || '').trim();
+  const isLocalHost = /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(rawHost);
+  if (rawHost && !isLocalHost && !/[^a-zA-Z0-9.:-]/.test(rawHost)) {
+    const forwardedProto = req.get('x-forwarded-proto')?.split(',')[0]?.trim();
+    const proto = forwardedProto === 'https' || forwardedProto === 'http'
+      ? forwardedProto
+      : req.protocol === 'https'
+        ? 'https'
+        : 'https';
+    return `${proto}://${rawHost}`;
+  }
+  const configured = process.env.APP_URL?.trim().replace(/\/+$/, '');
+  if (configured && /^https?:\/\/[^"'\s<>]+$/i.test(configured)) {
+    return configured;
+  }
+  if (!rawHost || /[^a-zA-Z0-9.:-]/.test(rawHost)) {
+    return '';
+  }
+  const proto = req.protocol === 'https' ? 'https' : 'http';
+  return `${proto}://${rawHost}`;
+}
+
+function injectAbsoluteSocialMeta(html: string, req: express.Request): string {
+  const origin = resolvePublicOrigin(req);
+  if (!origin) return html;
+  const safePath = (req.path && req.path.startsWith('/') && !req.path.includes('"') && !req.path.includes('<'))
+    ? req.path
+    : '/';
+  const canonicalUrl = `${origin}${safePath === '/index.html' ? '/' : safePath}`;
+  const ogImageUrl = `${origin}/og-image.png`;
+  return html
+    .replace(/(<link\s+rel="canonical"\s+href=")\/(")/i, `$1${canonicalUrl}$2`)
+    .replace(/(<meta\s+property="og:url"\s+content=")\/(")/i, `$1${canonicalUrl}$2`)
+    .replace(/(<meta\s+property="og:image"\s+content=")\/og-image\.png(")/i, `$1${ogImageUrl}$2`)
+    .replace(/(<meta\s+name="twitter:image"\s+content=")\/og-image\.png(")/i, `$1${ogImageUrl}$2`)
+    .replace(/("image"\s*:\s*")\/og-image\.png(")/i, `$1${ogImageUrl}$2`);
+}
+
 // Vite Middleware Integration
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
-      appType: 'spa',
+      appType: 'custom',
     });
     app.use(vite.middlewares);
+    app.get('*', async (req, res, next) => {
+      if (req.path.startsWith('/api/')) return next();
+      try {
+        const rawHtml = await fs.promises.readFile(path.join(process.cwd(), 'index.html'), 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        res
+          .status(200)
+          .set({ 'Content-Type': 'text/html; charset=utf-8' })
+          .end(injectAbsoluteSocialMeta(transformed, req));
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    const cachedIndexHtml = fs.existsSync(indexHtmlPath)
+      ? fs.readFileSync(indexHtmlPath, 'utf-8')
+      : '';
+    app.use(express.static(distPath, { index: false }));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) return next();
+      if (cachedIndexHtml) {
+        return res
+          .status(200)
+          .set({ 'Content-Type': 'text/html; charset=utf-8' })
+          .send(injectAbsoluteSocialMeta(cachedIndexHtml, req));
+      }
+      res.sendFile(indexHtmlPath);
     });
   }
 
