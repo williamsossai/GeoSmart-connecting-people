@@ -16,6 +16,7 @@ import {
   Heart,
   Image as ImageIcon,
   Lock,
+  Maximize2,
   MessageSquare,
   Mic,
   PartyPopper,
@@ -192,12 +193,24 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
 
   // Story inline media & actions
   const [storyMediaMap, setStoryMediaMap] = useState<Record<number, string>>({});
-  const [loadingStoryMediaId, setLoadingStoryMediaId] = useState<number | null>(null);
+  const [loadingStoryMediaIds, setLoadingStoryMediaIds] = useState<Record<number, boolean>>({});
   const storyMediaRef = useRef<Record<number, string>>({});
   storyMediaRef.current = storyMediaMap;
+  const storyMediaRequestedRef = useRef<Set<number>>(new Set());
   const [togglingStoryShareId, setTogglingStoryShareId] = useState<number | null>(null);
   const [confirmDeleteStoryId, setConfirmDeleteStoryId] = useState<number | null>(null);
   const [deletingStoryId, setDeletingStoryId] = useState<number | null>(null);
+
+  // Full-size media lightbox viewer (for story photos/videos & branch wall photos)
+  const [activeMediaViewer, setActiveMediaViewer] = useState<{
+    mediaType: 'photo' | 'video';
+    url: string;
+    authorName: string;
+    subtitle: string;
+    title?: string;
+    body?: string;
+  } | null>(null);
+  const [viewerPhotoZoomed, setViewerPhotoZoomed] = useState(false);
 
   // Composer state
   const [composerOpen, setComposerOpen] = useState(false);
@@ -227,6 +240,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
   const [loadingMediaIds, setLoadingMediaIds] = useState<Record<string, boolean>>({});
   const loadedMediaRef = useRef<Record<string, string>>({});
   loadedMediaRef.current = loadedMediaMap;
+  const postMediaRequestedRef = useRef<Set<string>>(new Set());
 
   // Per-post interactive states
   const [busyReactionId, setBusyReactionId] = useState<string | null>(null);
@@ -274,6 +288,23 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
       if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
     };
   }, [previewObjectUrl]);
+
+  useEffect(() => {
+    storyMediaRequestedRef.current.clear();
+    postMediaRequestedRef.current.clear();
+  }, [currentUser?.uid]);
+
+  useEffect(() => {
+    if (!activeMediaViewer) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveMediaViewer(null);
+        setViewerPhotoZoomed(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeMediaViewer]);
 
   useEffect(() => {
     return () => {
@@ -423,11 +454,12 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
         (p.mediaType === 'photo' || p.mediaType === 'audio') &&
         Boolean(p.storagePath) &&
         !loadedMediaRef.current[p.id] &&
-        !loadingMediaIds[p.id],
+        !postMediaRequestedRef.current.has(p.id),
     );
     if (toFetch.length === 0) return;
 
     const loadPostMedia = async (post: BranchWallPost) => {
+      postMediaRequestedRef.current.add(post.id);
       setLoadingMediaIds((prev) => ({ ...prev, [post.id]: true }));
       try {
         if (post.mediaType === 'photo' && post.storagePath.includes('/wmedia_')) {
@@ -469,6 +501,9 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
       } catch {
         // Non-fatal on offline / slow connection
       } finally {
+        if (cancelled && !loadedMediaRef.current[post.id]) {
+          postMediaRequestedRef.current.delete(post.id);
+        }
         if (!cancelled) {
           setLoadingMediaIds((prev) => ({ ...prev, [post.id]: false }));
         }
@@ -482,7 +517,118 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [posts, currentUser?.uid, selectedBranchKey, getFreshToken, loadingMediaIds]);
+  }, [posts, currentUser?.uid, selectedBranchKey, getFreshToken]);
+
+  const fetchStoryMedia = useCallback(
+    async (
+      story: FamilyStorySummary,
+      options?: { forceRetry?: boolean; isCancelled?: () => boolean; showErrorOnFailure?: boolean },
+    ) => {
+      if (!currentUser?.uid || !story.storyId || !story.storagePath) return;
+      if (storyMediaRef.current[story.id]) return;
+      if (!options?.forceRetry && storyMediaRequestedRef.current.has(story.id)) return;
+
+      const isCancelled = options?.isCancelled || (() => false);
+      storyMediaRequestedRef.current.add(story.id);
+      setLoadingStoryMediaIds((prev) => ({ ...prev, [story.id]: true }));
+      if (options?.showErrorOnFailure) setErrorMsg(null);
+      try {
+        if (story.mediaType === 'photo' && story.storagePath.includes('/smedia_')) {
+          const directUrl = await getStoryPhotoFallbackFs(currentUser.uid, {
+            storyId: story.storyId,
+            ownerUid: story.ownerUid,
+            storagePath: story.storagePath,
+          });
+          if (!isCancelled() && directUrl) {
+            setStoryMediaMap((prev) => (prev[story.id] ? prev : { ...prev, [story.id]: directUrl }));
+            return;
+          }
+        }
+        const token = await getFreshToken();
+        const ownerQuery =
+          story.ownerUid && story.ownerUid !== currentUser.uid
+            ? `?ownerUid=${encodeURIComponent(story.ownerUid)}`
+            : '';
+        const res = await fetch(
+          `/api/family/stories/${encodeURIComponent(story.storyId)}/media${ownerQuery}`,
+          {
+            redirect: 'manual',
+            headers: { Authorization: `Bearer ${token}` },
+          },
+        ).catch(() => null);
+        if (!res || !res.ok || res.type === 'opaqueredirect') {
+          if (story.mediaType === 'photo') {
+            const fallbackUrl = await getStoryPhotoFallbackFs(currentUser.uid, {
+              storyId: story.storyId,
+              ownerUid: story.ownerUid,
+              storagePath: story.storagePath,
+            });
+            if (!isCancelled() && fallbackUrl) {
+              setStoryMediaMap((prev) =>
+                prev[story.id] ? prev : { ...prev, [story.id]: fallbackUrl },
+              );
+              return;
+            }
+          }
+          if (!isCancelled() && options?.showErrorOnFailure) {
+            setErrorMsg('We could not load that story file right now. Check your connection and try again.');
+          }
+          return;
+        }
+        const blob = await res.blob();
+        if (!isCancelled() && blob.size > 0) {
+          const objectUrl = URL.createObjectURL(blob);
+          setStoryMediaMap((prev) => {
+            if (prev[story.id]) {
+              URL.revokeObjectURL(objectUrl);
+              return prev;
+            }
+            return { ...prev, [story.id]: objectUrl };
+          });
+        }
+      } catch {
+        if (!isCancelled() && options?.showErrorOnFailure) {
+          setErrorMsg('We could not load that story file right now. Check your connection and try again.');
+        }
+      } finally {
+        if (isCancelled() && !storyMediaRef.current[story.id]) {
+          storyMediaRequestedRef.current.delete(story.id);
+        }
+        if (!isCancelled()) {
+          setLoadingStoryMediaIds((prev) => {
+            if (!prev[story.id]) return prev;
+            const next = { ...prev };
+            delete next[story.id];
+            return next;
+          });
+        }
+      }
+    },
+    [currentUser?.uid, getFreshToken],
+  );
+
+  // Auto-load inline media previews (photos, videos, voice notes) for visible family stories
+  useEffect(() => {
+    if (!currentUser?.uid || stories.length === 0) return;
+    let cancelled = false;
+    const toFetch = stories.filter(
+      (s) =>
+        s.mediaType !== 'text' &&
+        Boolean(s.storyId) &&
+        Boolean(s.storagePath) &&
+        !storyMediaRef.current[s.id] &&
+        !storyMediaRequestedRef.current.has(s.id),
+    );
+    if (toFetch.length === 0) return;
+
+    toFetch.forEach((story) => {
+      void fetchStoryMedia(story, { isCancelled: () => cancelled });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [stories, currentUser?.uid, fetchStoryMedia]);
 
   const startVoiceRecording = async () => {
     setRecorderError(null);
@@ -947,59 +1093,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
   };
 
   const handleLoadStoryMedia = async (story: FamilyStorySummary) => {
-    if (!currentUser?.uid || !story.storyId || !story.storagePath) return;
-    if (storyMediaMap[story.id]) return;
-    setLoadingStoryMediaId(story.id);
-    setErrorMsg(null);
-    try {
-      if (story.mediaType === 'photo' && story.storagePath.includes('/smedia_')) {
-        const directUrl = await getStoryPhotoFallbackFs(currentUser.uid, {
-          storyId: story.storyId,
-          ownerUid: story.ownerUid,
-          storagePath: story.storagePath,
-        });
-        if (directUrl) {
-          setStoryMediaMap((prev) => ({ ...prev, [story.id]: directUrl }));
-          return;
-        }
-      }
-      const token = await getFreshToken();
-      const ownerQuery =
-        story.ownerUid && story.ownerUid !== currentUser.uid
-          ? `?ownerUid=${encodeURIComponent(story.ownerUid)}`
-          : '';
-      const res = await fetch(
-        `/api/family/stories/${encodeURIComponent(story.storyId)}/media${ownerQuery}`,
-        {
-          redirect: 'manual',
-          headers: { Authorization: `Bearer ${token}` },
-        },
-      ).catch(() => null);
-      if (!res || !res.ok || res.type === 'opaqueredirect') {
-        if (story.mediaType === 'photo') {
-          const fallbackUrl = await getStoryPhotoFallbackFs(currentUser.uid, {
-            storyId: story.storyId,
-            ownerUid: story.ownerUid,
-            storagePath: story.storagePath,
-          });
-          if (fallbackUrl) {
-            setStoryMediaMap((prev) => ({ ...prev, [story.id]: fallbackUrl }));
-            return;
-          }
-        }
-        setErrorMsg('We could not load that story file right now. Check your connection and try again.');
-        return;
-      }
-      const blob = await res.blob();
-      if (blob.size > 0) {
-        const objectUrl = URL.createObjectURL(blob);
-        setStoryMediaMap((prev) => ({ ...prev, [story.id]: objectUrl }));
-      }
-    } catch {
-      setErrorMsg('We could not load that story file right now. Check your connection and try again.');
-    } finally {
-      setLoadingStoryMediaId(null);
-    }
+    await fetchStoryMedia(story, { forceRetry: true, showErrorOnFailure: true });
   };
 
   const handleToggleStoryVisibility = async (story: FamilyStorySummary) => {
@@ -1909,6 +2003,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                         const ownerParts = (story.ownerName || 'Family member').trim().split(/\s+/);
                         const ownerFirst = ownerParts[0] || '';
                         const ownerLast = ownerParts.slice(1).join(' ');
+                        const storyAuthor = story.isOwner ? 'You' : story.ownerName || 'Family member';
                         const hasMediaFile =
                           story.mediaType !== 'text' && Boolean(story.storagePath);
 
@@ -2013,43 +2108,117 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                             </div>
 
                             {hasMediaFile && (
-                              <div className="rounded-xl border border-gs-border bg-gs-bg p-3 space-y-2">
+                              <div className="space-y-2">
                                 {storyMediaUrl ? (
                                   story.mediaType === 'photo' ? (
-                                    <img
-                                      src={storyMediaUrl}
-                                      alt={story.title}
-                                      className="max-h-96 w-full rounded-lg object-contain bg-gs-surface"
-                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setViewerPhotoZoomed(false);
+                                        setActiveMediaViewer({
+                                          mediaType: 'photo',
+                                          url: storyMediaUrl,
+                                          authorName: storyAuthor,
+                                          subtitle: `Photo story · ${formatRelativeTime(story.createdAt)}`,
+                                          title: story.title,
+                                          body: story.description || undefined,
+                                        });
+                                      }}
+                                      className="relative flex w-full items-center justify-center overflow-hidden rounded-xl border border-gs-border bg-gs-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                                    >
+                                      <img
+                                        src={storyMediaUrl}
+                                        alt={story.title}
+                                        loading="lazy"
+                                        className="block max-h-96 w-full h-auto object-contain"
+                                      />
+                                      <span
+                                        aria-hidden="true"
+                                        className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs"
+                                      >
+                                        <Maximize2 className="h-3 w-3" />
+                                        <span>View photo</span>
+                                      </span>
+                                    </button>
                                   ) : story.mediaType === 'audio' ? (
-                                    <audio controls src={storyMediaUrl} className="w-full" />
+                                    <div className="rounded-xl border border-gs-border bg-gs-bg p-3 space-y-1.5">
+                                      <div className="flex items-center gap-1.5 text-[12px] font-semibold text-gs-muted">
+                                        <Mic className="h-3.5 w-3.5 text-gs-green" aria-hidden="true" />
+                                        <span>Voice story</span>
+                                      </div>
+                                      <audio controls preload="metadata" src={storyMediaUrl} className="h-10 w-full" />
+                                    </div>
                                   ) : (
-                                    <video controls src={storyMediaUrl} className="max-h-96 w-full rounded-lg" />
+                                    <div className="space-y-1.5">
+                                      <div className="overflow-hidden rounded-xl border border-gs-border bg-black">
+                                        <video
+                                          controls
+                                          playsInline
+                                          preload="metadata"
+                                          src={storyMediaUrl}
+                                          className="block max-h-96 w-full h-auto bg-black object-contain"
+                                        />
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setViewerPhotoZoomed(false);
+                                          setActiveMediaViewer({
+                                            mediaType: 'video',
+                                            url: storyMediaUrl,
+                                            authorName: storyAuthor,
+                                            subtitle: `Video story · ${formatRelativeTime(story.createdAt)}`,
+                                            title: story.title,
+                                            body: story.description || undefined,
+                                          });
+                                        }}
+                                        className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-border bg-gs-bg px-3.5 text-[12px] font-semibold text-gs-green transition hover:bg-gs-green-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                                      >
+                                        <Maximize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                        <span>Expand video</span>
+                                      </button>
+                                    </div>
                                   )
-                                ) : (
-                                  <button
-                                    type="button"
-                                    disabled={loadingStoryMediaId === story.id}
-                                    onClick={() => void handleLoadStoryMedia(story)}
-                                    className="inline-flex min-h-11 items-center gap-2 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[13px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-60"
-                                  >
+                                ) : loadingStoryMediaIds[story.id] ? (
+                                  <div className="flex h-40 w-full items-center justify-center gap-1.5 rounded-xl border border-gs-border bg-gs-field/70 animate-pulse text-[12px] text-gs-muted">
                                     {story.mediaType === 'photo' ? (
-                                      <ImageIcon className="h-4 w-4 text-gs-green" />
+                                      <ImageIcon className="h-4 w-4" aria-hidden="true" />
                                     ) : story.mediaType === 'audio' ? (
-                                      <Play className="h-4 w-4 text-gs-green" />
+                                      <Mic className="h-4 w-4" aria-hidden="true" />
                                     ) : (
-                                      <Video className="h-4 w-4 text-gs-green" />
+                                      <Video className="h-4 w-4" aria-hidden="true" />
                                     )}
                                     <span>
-                                      {loadingStoryMediaId === story.id
-                                        ? 'Loading...'
-                                        : story.mediaType === 'photo'
-                                          ? 'View story photo'
-                                          : story.mediaType === 'audio'
-                                            ? 'Play voice story'
-                                            : 'Play video story'}
+                                      {story.mediaType === 'photo'
+                                        ? 'Loading photo preview…'
+                                        : story.mediaType === 'audio'
+                                          ? 'Loading voice story…'
+                                          : 'Loading video preview…'}
                                     </span>
-                                  </button>
+                                  </div>
+                                ) : (
+                                  <div className="rounded-xl border border-gs-border bg-gs-bg p-3">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleLoadStoryMedia(story)}
+                                      className="inline-flex min-h-11 items-center gap-2 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[13px] font-semibold text-gs-text hover:bg-gs-field"
+                                    >
+                                      {story.mediaType === 'photo' ? (
+                                        <ImageIcon className="h-4 w-4 text-gs-green" />
+                                      ) : story.mediaType === 'audio' ? (
+                                        <Play className="h-4 w-4 text-gs-green" />
+                                      ) : (
+                                        <Video className="h-4 w-4 text-gs-green" />
+                                      )}
+                                      <span>
+                                        {story.mediaType === 'photo'
+                                          ? 'Load story photo'
+                                          : story.mediaType === 'audio'
+                                            ? 'Load voice story'
+                                            : 'Load video story'}
+                                      </span>
+                                    </button>
+                                  </div>
                                 )}
                               </div>
                             )}
@@ -2282,19 +2451,42 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
 
                             {/* Photo / Voice Note Media */}
                             {post.mediaType === 'photo' && (
-                              <div className="rounded-xl overflow-hidden border border-gs-border bg-gs-bg">
-                                {mediaUrl ? (
+                              mediaUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setViewerPhotoZoomed(false);
+                                    setActiveMediaViewer({
+                                      mediaType: 'photo',
+                                      url: mediaUrl,
+                                      authorName: post.authorName,
+                                      subtitle: `Family photo · ${formatRelativeTime(post.createdAt)}`,
+                                      body: post.body || undefined,
+                                    });
+                                  }}
+                                  className="relative flex w-full items-center justify-center overflow-hidden rounded-xl border border-gs-border bg-gs-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                                >
                                   <img
                                     src={mediaUrl}
                                     alt={post.body ? `Photo shared by ${post.authorName}` : `Family branch photo by ${post.authorName}`}
-                                    className="max-h-96 w-full object-contain bg-gs-bg"
+                                    loading="lazy"
+                                    className="block max-h-96 w-full h-auto object-contain bg-gs-bg"
                                   />
-                                ) : (
+                                  <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs"
+                                  >
+                                    <Maximize2 className="h-3 w-3" />
+                                    <span>View photo</span>
+                                  </span>
+                                </button>
+                              ) : (
+                                <div className="rounded-xl overflow-hidden border border-gs-border bg-gs-bg">
                                   <div className="py-8 text-center text-[13px] text-gs-muted">
                                     {loadingMediaIds[post.id] ? 'Loading photo...' : 'Photo unavailable right now.'}
                                   </div>
-                                )}
-                              </div>
+                                </div>
+                              )
                             )}
 
                             {post.mediaType === 'audio' && (
@@ -2545,6 +2737,105 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
               </Suspense>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Full-size Media Viewer (Photos & Videos in Updates tab) */}
+      {activeMediaViewer && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col bg-black/90 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="wall-media-viewer-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setActiveMediaViewer(null);
+              setViewerPhotoZoomed(false);
+            }
+          }}
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 text-white sm:px-6">
+            <div className="min-w-0">
+              <div id="wall-media-viewer-title" className="truncate text-[15px] font-bold text-white">
+                {activeMediaViewer.authorName}
+              </div>
+              <div className="truncate text-[12px] text-white/75">{activeMediaViewer.subtitle}</div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {activeMediaViewer.mediaType === 'photo' && (
+                <button
+                  type="button"
+                  onClick={() => setViewerPhotoZoomed((z) => !z)}
+                  className="inline-flex min-h-11 items-center rounded-full border border-white/25 bg-white/10 px-3.5 text-[13px] font-semibold text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                >
+                  {viewerPhotoZoomed ? 'Fit' : 'Zoom'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveMediaViewer(null);
+                  setViewerPhotoZoomed(false);
+                }}
+                aria-label="Close media viewer"
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            className={
+              viewerPhotoZoomed
+                ? 'flex min-h-0 flex-1 overflow-auto p-3 sm:p-6'
+                : 'flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6'
+            }
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setActiveMediaViewer(null);
+                setViewerPhotoZoomed(false);
+              }
+            }}
+          >
+            {activeMediaViewer.mediaType === 'photo' ? (
+              <img
+                src={activeMediaViewer.url}
+                alt={activeMediaViewer.title || `${activeMediaViewer.authorName} shared a photo`}
+                onClick={() => setViewerPhotoZoomed((z) => !z)}
+                className={
+                  viewerPhotoZoomed
+                    ? 'm-auto max-w-none cursor-zoom-out rounded-xl object-contain shadow-2xl'
+                    : 'max-h-full max-w-full h-auto w-auto cursor-zoom-in rounded-xl object-contain shadow-2xl'
+                }
+              />
+            ) : (
+              <video
+                controls
+                autoPlay
+                playsInline
+                src={activeMediaViewer.url}
+                className="max-h-full max-w-full h-auto w-auto rounded-xl bg-black object-contain shadow-2xl"
+              />
+            )}
+          </div>
+
+          {(activeMediaViewer.title || activeMediaViewer.body) && (
+            <div className="max-h-[30vh] overflow-y-auto border-t border-white/10 bg-gs-surface px-4 py-3.5 text-gs-text sm:px-6">
+              <div className="mx-auto max-w-3xl space-y-1.5">
+                {activeMediaViewer.title && (
+                  <h3 className="break-words text-[16px] font-bold text-gs-text">
+                    {activeMediaViewer.title}
+                  </h3>
+                )}
+                {activeMediaViewer.body && (
+                  <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-gs-text">
+                    {activeMediaViewer.body}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
