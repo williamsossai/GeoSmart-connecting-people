@@ -1048,6 +1048,7 @@
         "numericId": { "type": "integer" },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerGender": { "type": "string", "enum": ["female", "male", "unspecified"], "maxLength": 24 },
         "branchId": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "branchScope": { "type": "string", "enum": ["all", "ancestors", "descendants", "siblings", "spouse_children", "person"], "maxLength": 24 },
         "branchRootPersonId": { "type": "integer" },
