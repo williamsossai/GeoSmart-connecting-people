@@ -44,6 +44,7 @@ import {
   SUGGESTED_PROFILE_LANGUAGES,
 } from '../lib/profile-visibility.ts';
 import { normalizeAvatarStyle, type AvatarStyle } from '../lib/avatar-presets.ts';
+import { familyGenderOptions } from '../lib/family-relationships.ts';
 import { normalizeUserTraitsList } from '../lib/trait-catalog.ts';
 import type {
   CommunityWithConnection,
@@ -118,6 +119,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [editFirstName, setEditFirstName] = useState('');
   const [editLastName, setEditLastName] = useState('');
   const [editTagline, setEditTagline] = useState('');
+  const [editGender, setEditGender] = useState('unspecified');
 
   // About inline edit state
   const [editBio, setEditBio] = useState('');
@@ -158,6 +160,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const firstName = userOverview?.person?.firstName || 'User';
   const lastName = userOverview?.person?.lastName || '';
+  const selfGender = userOverview?.person?.gender || 'unspecified';
   const fullName = `${firstName} ${lastName}`.trim() || currentUser?.displayName || 'GeoSmart Member';
   const tagline = userOverview?.profile?.tagline || userOverview?.profile?.occupation || '';
   const bio = userOverview?.profile?.bio || '';
@@ -591,6 +594,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         firstName: editFirstName.trim(),
         lastName: editLastName.trim(),
         tagline: editTagline.trim(),
+        gender: editGender,
       });
       await persistHeader({
         displayName: nextDisplayName,
@@ -903,6 +907,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   setEditFirstName(firstName);
                   setEditLastName(lastName);
                   setEditTagline(tagline);
+                  setEditGender(selfGender);
                   setEditingSection('header');
                 }}
                 className="mt-0.5 text-left text-[13px] font-semibold text-gs-green hover:underline"
@@ -935,6 +940,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     setEditFirstName(firstName);
                     setEditLastName(lastName);
                     setEditTagline(tagline);
+                    setEditGender(selfGender);
                     setEditingSection('header');
                   }}
                   className="text-[13px] font-bold text-gs-green hover:underline"
@@ -1003,6 +1009,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 placeholder="For example: Teacher, community organiser, or student"
                 className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 text-[14px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none"
               />
+            </div>
+            <div className="space-y-1">
+              <label
+                htmlFor="profile-edit-gender"
+                className="block text-[13px] font-semibold text-gs-text"
+              >
+                Gender (optional)
+              </label>
+              <select
+                id="profile-edit-gender"
+                value={editGender}
+                onChange={(e) => setEditGender(e.target.value)}
+                className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg px-3 text-[14px] text-gs-text focus:border-gs-green focus:outline-none"
+              >
+                {familyGenderOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[12px] text-gs-muted">
+                Used for family relationship labels like Husband, Wife, Son, or Daughter on shared trees.
+              </p>
             </div>
             <div className="flex flex-wrap justify-end gap-2">
               <button

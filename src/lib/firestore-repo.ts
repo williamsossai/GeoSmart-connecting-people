@@ -1447,6 +1447,7 @@ interface SharedBranchDoc {
   numericId: number;
   ownerUid: string;
   ownerName: string;
+  ownerGender?: string;
   branchId: string;
   branchScope: BranchScope;
   branchRootPersonId: number;
@@ -2819,6 +2820,7 @@ export async function updateUserProfileFs(
     firstName?: string;
     lastName?: string;
     otherNames?: string | null;
+    gender?: string | null;
     bio?: string | null;
     tagline?: string | null;
     occupation?: string | null;
@@ -2916,6 +2918,9 @@ export async function updateUserProfileFs(
 
     if (data.otherNames !== undefined) {
       payload.otherNames = clamp(data.otherNames, 120);
+    }
+    if (data.gender !== undefined) {
+      payload.gender = safeGender(data.gender);
     }
     if (data.bio !== undefined) {
       payload.bio = clamp(data.bio, 1500);
@@ -3049,6 +3054,9 @@ export async function updateUserProfileFs(
   void recordHomePlaceTransitionMetricFs(uid, hadHomePlace, hasHomePlace);
 
   await syncSharedProfileFs(uid);
+  if (data.gender !== undefined || data.firstName !== undefined || data.lastName !== undefined) {
+    void syncAllOwnerSharedBranchesFs(uid).catch(() => undefined);
+  }
   await syncAutoRecurringEventsFs(uid).catch(() => undefined);
   await recordActivityEventFs(uid, 'PROFILE_UPDATED', 'Personal profile information updated', 'profile');
 
@@ -3722,15 +3730,22 @@ export async function getUserFamilyFs(uid: string): Promise<FamilyMemberWithPers
       }
     }
 
-    const isLinkedAccount = Boolean(m.linkedUid);
+    let isLinkedAccount = Boolean(m.linkedUid);
+    if (isLinkedAccount && m.linkedUid && m.linkedUid !== uid && !sharedProfile) {
+      const accountDeleted = await isLinkedMemberAccountDeletedFs(uid, m.id, m.linkedUid);
+      if (accountDeleted) {
+        isLinkedAccount = false;
+        void unlinkDeletedFamilyMemberFs(uid, m.id);
+      }
+    }
+    const effectiveLinkedUid = isLinkedAccount ? m.linkedUid : '';
     const canViewSharedDetails = !isBlockedByViewer && (isLinkedAccount ? Boolean(sharedProfile) : !m.isLiving);
-    const effectiveGender = isLinkedAccount
-      ? (sharedProfile?.gender && sharedProfile.gender !== 'unspecified'
-          ? sharedProfile.gender
-          : null)
-      : m.gender && m.gender !== 'unspecified'
-      ? m.gender
-      : null;
+    const effectiveGender =
+      isLinkedAccount && sharedProfile?.gender && sharedProfile.gender !== 'unspecified'
+        ? sharedProfile.gender
+        : m.gender && m.gender !== 'unspecified'
+        ? m.gender
+        : null;
 
     const effectiveAnchorRel = chain.anchorRelationshipType;
     const rawCoAnchorId =
@@ -4736,10 +4751,19 @@ async function syncOwnerSharedBranchFs(
   branchScope: BranchScope,
   branchRootPersonId: number,
   branchLabel: string,
+  ownerGender?: string,
 ): Promise<void> {
   const safeBranchId = clamp(branchId, 48).replace(/[^a-zA-Z0-9_-]/g, '_') || 'all';
   const branchKey = `${ownerUid}__${safeBranchId}`;
   const branchRef = doc(db, 'sharedBranches', branchKey);
+
+  let resolvedOwnerGender = ownerGender ? safeGender(ownerGender) : 'unspecified';
+  if (resolvedOwnerGender === 'unspecified') {
+    const ownerSnap = await getDoc(doc(db, 'users', ownerUid)).catch(() => null);
+    if (ownerSnap && ownerSnap.exists()) {
+      resolvedOwnerGender = safeGender((ownerSnap.data() as UserAccountDoc).gender);
+    }
+  }
 
   let existingBranchSnap;
   try {
@@ -4775,6 +4799,7 @@ async function syncOwnerSharedBranchFs(
       numericId: toNumericId(branchKey),
       ownerUid,
       ownerName: clamp(ownerName, 120) || 'Branch Owner',
+      ownerGender: resolvedOwnerGender,
       branchId: safeBranchId,
       branchScope,
       branchRootPersonId: Math.max(0, branchRootPersonId || 0),
@@ -4788,6 +4813,7 @@ async function syncOwnerSharedBranchFs(
   } else {
     batch.update(branchRef, {
       ownerName: clamp(ownerName, 120) || 'Branch Owner',
+      ownerGender: resolvedOwnerGender,
       branchLabel: clamp(branchLabel, 120) || 'Whole Family Tree',
       updatedAt: serverTimestamp(),
     });
@@ -4812,10 +4838,10 @@ async function syncOwnerSharedBranchFs(
       ownerUid,
       sourceMemberId: docIdByNumeric.get(m.personId) || '',
       sourceMemberNumericId: m.personId,
-      linkedUid: rawDoc?.linkedUid || '',
+      linkedUid: m.linkedUid || '',
       firstName: clamp(m.firstName, 80) || 'Relative',
       lastName: clamp(maskedLastName, 80),
-      gender: safeGender(m.gender),
+      gender: safeGender(m.gender || rawDoc?.gender),
       isLiving: Boolean(m.isLiving),
       relationshipType: safeRelationship(m.relationshipType),
       relationshipConfidence: safeConfidence(m.relationshipConfidence),
@@ -4857,6 +4883,7 @@ async function syncAllOwnerSharedBranchesFs(ownerUid: string): Promise<void> {
   if (!userSnap.exists()) return;
   const userDoc = userSnap.data() as UserAccountDoc;
   const ownerName = clamp(userDoc.displayName || `${userDoc.firstName} ${userDoc.lastName}`, 120) || 'Branch Owner';
+  const ownerGender = safeGender(userDoc.gender);
   const branchSnap = await getDocs(query(collection(db, 'sharedBranches'), where('ownerUid', '==', ownerUid)));
   for (const d of branchSnap.docs) {
     const b = d.data() as SharedBranchDoc;
@@ -4867,6 +4894,7 @@ async function syncAllOwnerSharedBranchesFs(ownerUid: string): Promise<void> {
       safeBranchScope(b.branchScope),
       b.branchRootPersonId || 0,
       b.branchLabel,
+      ownerGender,
     );
   }
 }
@@ -5697,6 +5725,176 @@ export async function revokeFamilyInvitationFs(uid: string, inviteId: string): P
   await recordActivityEventFs(uid, 'FAMILY_INVITATION_REVOKED', `Revoked invitation for ${inv.personName || 'relative'}`, 'branch');
 }
 
+const deletedLinkedMemberCache = new Map<string, boolean>();
+const unlinkingLinkedMemberSet = new Set<string>();
+const deletedBranchGranteeCache = new Map<string, boolean>();
+const reconciledOwnedBranchesSessionSet = new Set<string>();
+
+async function isLinkedMemberAccountDeletedFs(
+  ownerUid: string,
+  memberId: string,
+  linkedUid: string,
+): Promise<boolean> {
+  if (!linkedUid) return false;
+  const checkId = `${ownerUid}__${memberId}__${linkedUid}`;
+  if (deletedLinkedMemberCache.has(checkId)) {
+    return deletedLinkedMemberCache.get(checkId)!;
+  }
+  try {
+    // Firestore rule only allows this get() when resource == null AND !exists(/users/{linkedUid}).
+    // Any active account or network error throws, guaranteeing zero false positives.
+    await getDoc(doc(db, 'deletedAccountChecks', checkId));
+    deletedLinkedMemberCache.set(checkId, true);
+    return true;
+  } catch {
+    deletedLinkedMemberCache.set(checkId, false);
+    return false;
+  }
+}
+
+async function unlinkDeletedFamilyMemberFs(ownerUid: string, memberId: string): Promise<void> {
+  const key = `${ownerUid}__${memberId}`;
+  if (unlinkingLinkedMemberSet.has(key)) return;
+  unlinkingLinkedMemberSet.add(key);
+  try {
+    await updateDoc(doc(db, 'users', ownerUid, 'familyMembers', memberId), {
+      linkedUid: '',
+      pendingInviteId: '',
+      updatedAt: serverTimestamp(),
+    });
+    await syncAllOwnerSharedBranchesFs(ownerUid).catch(() => undefined);
+  } catch {
+    // Non-blocking best-effort cleanup
+  }
+}
+
+async function isBranchGranteeAccountDeletedFs(permissionId: string): Promise<boolean> {
+  if (deletedBranchGranteeCache.has(permissionId)) {
+    return deletedBranchGranteeCache.get(permissionId)!;
+  }
+  try {
+    // Firestore rule only allows this get() when resource == null AND !exists(/users/{granteeUid}).
+    // Active accounts or transient errors throw, guaranteeing zero false positives.
+    await getDoc(doc(db, 'deletedAccountChecks', permissionId));
+    deletedBranchGranteeCache.set(permissionId, true);
+    return true;
+  } catch {
+    deletedBranchGranteeCache.set(permissionId, false);
+    return false;
+  }
+}
+
+async function purgeDeletedBranchGranteePermissionFs(
+  ownerUid: string,
+  perm: BranchPermissionDoc,
+): Promise<void> {
+  const branchKey = `${perm.ownerUid}__${perm.branchId}`;
+  const branchRef = doc(db, 'sharedBranches', branchKey);
+  const branchSnap = await getDoc(branchRef).catch(() => null);
+  const logId = generateSafeId('blog');
+  const batch = writeBatch(db);
+  if (branchSnap && branchSnap.exists()) {
+    const lists = await computeBranchAccessLists(ownerUid, perm.branchId, {
+      granteeUid: perm.granteeUid,
+      status: 'revoked',
+      permissionLevel: safePermissionLevel(perm.permissionLevel),
+    });
+    batch.update(branchRef, {
+      viewerUids: lists.viewerUids,
+      contributorUids: lists.contributorUids,
+      editorUids: lists.editorUids,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  batch.delete(doc(db, 'branchPermissions', perm.id));
+  batch.set(
+    doc(db, 'branchAuditLogs', logId),
+    buildBranchAuditPayload({
+      logId,
+      ownerUid,
+      actorUid: ownerUid,
+      actorName: perm.ownerName || 'Branch Owner',
+      action: 'PERMISSION_REVOKED',
+      branchId: perm.branchId,
+      branchLabel: perm.branchLabel,
+      invitationId: perm.invitationId,
+      permissionId: perm.id,
+      targetUid: perm.granteeUid,
+      targetName: perm.granteeName,
+      previousPermission: safePermissionLevel(perm.permissionLevel),
+      newPermission: '',
+      summary: `Removed ${perm.granteeName}'s access on "${perm.branchLabel}" because their GeoSmart account was deleted.`,
+    }),
+  );
+  try {
+    await batch.commit();
+  } catch {
+    // Non-blocking best-effort cleanup
+  }
+}
+
+export async function reconcileOwnedSharedBranchesFs(
+  ownerUid: string,
+  ownerMembers?: FamilyMemberWithPerson[],
+): Promise<void> {
+  if (!ownerUid || reconciledOwnedBranchesSessionSet.has(ownerUid)) return;
+  reconciledOwnedBranchesSessionSet.add(ownerUid);
+  try {
+    await getOwnerBranchPermissionsFs(ownerUid).catch(() => [] as BranchPermissionRecord[]);
+
+    const members = ownerMembers || (await getUserFamilyFs(ownerUid).catch(() => [] as FamilyMemberWithPerson[]));
+    if (members.length === 0) return;
+
+    const branchSnap = await getDocs(query(collection(db, 'sharedBranches'), where('ownerUid', '==', ownerUid)));
+    if (branchSnap.empty) return;
+
+    const memberByNumeric = new Map<number, FamilyMemberWithPerson>();
+    for (const m of members) memberByNumeric.set(m.personId, m);
+
+    const userSnap = await getDoc(doc(db, 'users', ownerUid));
+    if (!userSnap.exists()) return;
+    const userDoc = userSnap.data() as UserAccountDoc;
+    const ownerName = clamp(userDoc.displayName || `${userDoc.firstName} ${userDoc.lastName}`, 120) || 'Branch Owner';
+    const ownerGender = safeGender(userDoc.gender);
+
+    for (const bDoc of branchSnap.docs) {
+      const b = bDoc.data() as SharedBranchDoc;
+      const snapMembers = await getDocs(collection(db, 'sharedBranches', bDoc.id, 'members')).catch(() => null);
+      if (!snapMembers) continue;
+      let needsSync = safeGender(b.ownerGender) !== ownerGender && ownerGender !== 'unspecified';
+      if (!needsSync) {
+        for (const mDoc of snapMembers.docs) {
+          if (!mDoc.id.startsWith('src_')) continue;
+          const sm = mDoc.data() as SharedBranchMemberDoc;
+          const current = memberByNumeric.get(sm.sourceMemberNumericId || sm.numericId);
+          if (!current) continue;
+          const expectedGender = safeGender(current.gender);
+          const currentGender = safeGender(sm.gender);
+          const expectedLinked = current.linkedUid || '';
+          const currentLinked = sm.linkedUid || '';
+          if ((currentGender === 'unspecified' && expectedGender !== 'unspecified') || currentLinked !== expectedLinked) {
+            needsSync = true;
+            break;
+          }
+        }
+      }
+      if (needsSync) {
+        await syncOwnerSharedBranchFs(
+          ownerUid,
+          ownerName,
+          b.branchId,
+          safeBranchScope(b.branchScope),
+          b.branchRootPersonId || 0,
+          b.branchLabel,
+          ownerGender,
+        ).catch(() => undefined);
+      }
+    }
+  } catch {
+    // Non-blocking reconciliation
+  }
+}
+
 export async function getOwnerBranchPermissionsFs(uid: string): Promise<BranchPermissionRecord[]> {
   requireVerifiedCurrentUser();
   const path = 'branchPermissions';
@@ -5709,7 +5907,17 @@ export async function getOwnerBranchPermissionsFs(uid: string): Promise<BranchPe
     handleFirestoreError(error, OperationType.LIST, path);
   }
 
-  return [...docs]
+  const activeDocs: BranchPermissionDoc[] = [];
+  for (const p of docs) {
+    const isDeleted = await isBranchGranteeAccountDeletedFs(p.id);
+    if (isDeleted) {
+      void purgeDeletedBranchGranteePermissionFs(uid, p);
+      continue;
+    }
+    activeDocs.push(p);
+  }
+
+  return [...activeDocs]
     .sort((a, b) => tsToMs(b.updatedAt) - tsToMs(a.updatedAt))
     .map((p) => ({
       id: p.id,
@@ -6005,18 +6213,28 @@ export async function getBranchesSharedWithMeFs(uid: string): Promise<SharedBran
           updatedAt: tsToIso(m.updatedAt),
         }));
 
+      const ownerProfile = ownerProfileSnap && ownerProfileSnap.exists()
+        ? (ownerProfileSnap.data() as SharedProfileDoc)
+        : null;
+      let resolvedOwnerGender: string | null =
+        (ownerProfile?.gender && ownerProfile.gender !== 'unspecified' ? ownerProfile.gender : null) ||
+        (b.ownerGender && b.ownerGender !== 'unspecified' ? b.ownerGender : null);
+
       const linkedViewerMember = members.find((m) => m.linkedUid === uid);
       let viewerMemberNumericId: number | null =
         linkedViewerMember && linkedViewerMember.sourceMemberNumericId > 0
           ? linkedViewerMember.sourceMemberNumericId
           : null;
-      if (viewerMemberNumericId === null && perm.invitationId) {
+      if ((viewerMemberNumericId === null || !resolvedOwnerGender) && perm.invitationId) {
         try {
           const invSnap = await getDoc(doc(db, 'familyInvitations', perm.invitationId));
           if (invSnap.exists()) {
             const inv = invSnap.data() as FamilyInvitationDoc;
-            if (typeof inv.memberNumericId === 'number' && inv.memberNumericId > 0) {
+            if (viewerMemberNumericId === null && typeof inv.memberNumericId === 'number' && inv.memberNumericId > 0) {
               viewerMemberNumericId = inv.memberNumericId;
+            }
+            if (!resolvedOwnerGender && inv.inviterGender && inv.inviterGender !== 'unspecified') {
+              resolvedOwnerGender = inv.inviterGender;
             }
           }
         } catch {
@@ -6024,15 +6242,11 @@ export async function getBranchesSharedWithMeFs(uid: string): Promise<SharedBran
         }
       }
 
-      const ownerProfile = ownerProfileSnap && ownerProfileSnap.exists()
-        ? (ownerProfileSnap.data() as SharedProfileDoc)
-        : null;
-
       summaries.push({
         branchKey,
         ownerUid: perm.ownerUid,
         ownerName: b.ownerName || perm.ownerName,
-        ownerGender: ownerProfile?.gender || null,
+        ownerGender: resolvedOwnerGender,
         ownerAvatarUrl: ownerProfile?.avatarUrl || null,
         viewerMemberNumericId,
         branchId: perm.branchId,
@@ -6532,6 +6746,7 @@ export async function leaveSharedBranchFs(
   params: {
     branchKey: string;
     permissionId: string;
+    reason?: 'left' | 'account_deleted';
   },
 ): Promise<void> {
   const user = requireVerifiedCurrentUser();
@@ -6580,7 +6795,10 @@ export async function leaveSharedBranchFs(
       targetName: actorName,
       previousPermission: perm.permissionLevel,
       newPermission: '',
-      summary: `${actorName} left "${perm.branchLabel}".`,
+      summary:
+        params.reason === 'account_deleted'
+          ? `${actorName} left "${perm.branchLabel}" because their account was deleted.`
+          : `${actorName} left "${perm.branchLabel}".`,
     }),
   );
 
@@ -8649,7 +8867,7 @@ export async function deleteUserAccountFs(uid: string): Promise<void> {
       }
       await deleteDoc(bDoc.ref);
     }
-    // Also remove posts authored by this user inside branches shared with them
+    // Also remove posts authored by this user inside branches shared with them, then leave those shared branches cleanly
     const sharedWithUserBranches = await getBranchesSharedWithMeFs(uid).catch(() => [] as SharedBranchSummary[]);
     for (const sb of sharedWithUserBranches) {
       const sbPosts = await getDocs(
@@ -8659,6 +8877,26 @@ export async function deleteUserAccountFs(uid: string): Promise<void> {
         for (const wpDoc of sbPosts.docs) {
           await deleteWallPostCascadeFs(sb.branchKey, wpDoc.id, false).catch(() => undefined);
         }
+      }
+      await leaveSharedBranchFs(uid, {
+        branchKey: sb.branchKey,
+        permissionId: sb.permissionId,
+        reason: 'account_deleted',
+      }).catch(() => undefined);
+    }
+    // Also catch any active branchPermissions where this user is grantee even if the branch doc wasn't returned above
+    const granteePermsSnap = await getDocs(
+      query(collection(db, 'branchPermissions'), where('granteeUid', '==', uid)),
+    ).catch(() => null);
+    if (granteePermsSnap) {
+      for (const gpDoc of granteePermsSnap.docs) {
+        const gp = gpDoc.data() as BranchPermissionDoc;
+        if (gp.status !== 'active') continue;
+        await leaveSharedBranchFs(uid, {
+          branchKey: `${gp.ownerUid}__${gp.branchId}`,
+          permissionId: gp.id,
+          reason: 'account_deleted',
+        }).catch(() => undefined);
       }
     }
     const seenKinIds = new Set<string>();
@@ -21166,6 +21404,7 @@ export async function getPlacePageDataFs(
     userPlaces,
     publicOpps,
     discoverableSnap,
+    myBlocked,
     isPlatformAdmin,
   ] = await Promise.all([
     listPublicPlacesFs().catch(() => [] as PublicPlaceRecord[]),
@@ -21176,6 +21415,7 @@ export async function getPlacePageDataFs(
     getDocs(query(collection(db, 'discoverablePeople'), where('enabled', '==', true), limit(100))).catch(
       () => null,
     ),
+    listBlockedRelativesFs(uid).catch(() => [] as BlockedRelativeRecord[]),
     isCurrentUserPlatformAdminFs(auth.currentUser),
   ]);
 
@@ -21302,9 +21542,13 @@ export async function getPlacePageDataFs(
         mapDiscoverablePersonDoc(d.data() as Record<string, unknown>, d.id),
       )
     : [];
+  const blockedUids = new Set<string>(
+    myBlocked.map((b) => b.blockedUid).filter((id): id is string => Boolean(id)),
+  );
   const placeKey = countryLower ? normalizeDiscoverPlaceKey(displayName, country) : '';
   const peopleFromHere = allDiscoverable.filter((person) => {
     if (!person.enabled) return false;
+    if (person.uid === uid || blockedUids.has(person.uid)) return false;
     if (placeKey && person.placeKeys.some((k) => k.toLowerCase() === placeKey)) return true;
     if (nameLower && person.placeNames.some((n) => n.trim().toLowerCase() === nameLower)) return true;
     if (matchedCommunity && person.communityIds.includes(matchedCommunity.communityId)) return true;

@@ -237,15 +237,34 @@ export function buildPerspectiveSharedBranchTree(
     ownerRelLabel: 'Branch Owner',
   });
 
+  const ownNodeByLinkedUid = new Map<string, FamilyTreeNode>();
+  if (ownTree?.nodes) {
+    for (const n of ownTree.nodes) {
+      if (!n.isSelf && n.linkedUid) {
+        ownNodeByLinkedUid.set(n.linkedUid, n);
+      }
+    }
+  }
+
   const graphIdByMemberId = new Map<string, number>();
   let fallbackGraphId = 900_000;
   for (const m of branch.members) {
     const rawKey = m.sourceMemberNumericId > 0 ? m.sourceMemberNumericId : m.numericId;
     const graphId = rawKey > 0 && !people.has(rawKey) ? rawKey : ++fallbackGraphId;
     graphIdByMemberId.set(m.id, graphId);
+    const ownMatchedNode = m.linkedUid ? ownNodeByLinkedUid.get(m.linkedUid) : undefined;
+    const resolvedGender =
+      (m.gender && m.gender !== 'unspecified' ? m.gender : null) ||
+      (m.linkedUid && m.linkedUid === viewer.uid && viewer.gender && viewer.gender !== 'unspecified'
+        ? viewer.gender
+        : null) ||
+      (ownMatchedNode?.gender && ownMatchedNode.gender !== 'unspecified'
+        ? ownMatchedNode.gender
+        : null) ||
+      'unspecified';
     const ownerRelLabel = getDisplayRelationshipLabel({
       relationshipType: m.relationshipType,
-      gender: m.gender,
+      gender: resolvedGender,
     });
     people.set(graphId, {
       graphId,
@@ -253,12 +272,12 @@ export function buildPerspectiveSharedBranchTree(
       member: m,
       firstName: m.firstName,
       lastName: m.lastName,
-      gender: m.gender || 'unspecified',
+      gender: resolvedGender,
       isLiving: m.isLiving !== false,
       birthDate: m.birthDate || null,
       deathDate: m.deathDate || null,
       linkedUid: m.linkedUid || null,
-      avatarUrl: null,
+      avatarUrl: ownMatchedNode?.avatarUrl || null,
       originPlaceName: m.originPlaceName || '',
       originPlaceCountry: m.originPlaceCountry || '',
       notes: m.notes || '',

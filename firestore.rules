@@ -390,7 +390,7 @@ service cloud.firestore {
     }
 
     function _n6(data, branchKey) {
-      return ks(data, 13)
+      return (ks(data, 13) || (ks(data, 14) && 'ownerGender' in data && _c4(data.ownerGender)))
         && data.id == branchKey
         && _a7(data.numericId)
         && r2Str(data.ownerUid, 1, 128)
@@ -2076,6 +2076,22 @@ service cloud.firestore {
       allow delete: if _a0() && old().ownerUid == myUid();
     }
 
+    function _lk(k) {
+      return !k.hasAny(['firstName', 'lastName', 'otherNames', 'gender', 'isLiving', 'birthDate', 'deathDate', 'originPlaceName', 'originPlaceCountry']);
+    }
+
+    function _dac(cid) {
+      let s = cid.split('__');
+      let m = p2('users', myUid(), 'familyMembers', s[1]);
+      return _a0() && _a3(cid) && resource == null && s.size() == 3 && s[0] == myUid() && s[2] != ''
+        && !exists(uPath(s[2]))
+        && (exists(p1('branchPermissions', cid)) || (exists(m) && gd(m).linkedUid == s[2]));
+    }
+
+    match /deletedAccountChecks/{checkId} {
+      allow get: if _dac(checkId);
+    }
+
     function _d4(c, uid, storyId) {
       return c.ownerUid == uid && c.status == 'active' && c.storyId == storyId;
     }
@@ -2130,7 +2146,7 @@ service cloud.firestore {
           'updatedByUid', 'updatedByName', 'updatedAt'
         ])
         && (ex.ownerUid == me || (d.linkedUid == ex.linkedUid
-          && (ex.linkedUid == '' || !k.hasAny(['firstName', 'lastName', 'otherNames', 'gender', 'isLiving', 'birthDate', 'deathDate', 'originPlaceName', 'originPlaceCountry']))));
+          && (ex.linkedUid == '' || _lk(k))));
     }
 
     function _g4(branchKey, memberId) {
@@ -2666,9 +2682,8 @@ service cloud.firestore {
 
     function _g7(d, ex) {
       let k = d.diff(ex).affectedKeys();
-      return d.linkedUid == ex.linkedUid
-        && !k.hasAny(['id', 'numericId', 'ownerUid', 'linkedUid', 'createdAt'])
-        && (ex.linkedUid == '' || !k.hasAny(['firstName', 'lastName', 'otherNames', 'gender', 'isLiving', 'birthDate', 'deathDate', 'originPlaceName', 'originPlaceCountry']));
+      return (ex.linkedUid != '' && d.linkedUid == '' && !exists(uPath(ex.linkedUid)) && _a6(['linkedUid', 'pendingInviteId', 'updatedAt']))
+        || (d.linkedUid == ex.linkedUid && !k.hasAny(['id', 'numericId', 'ownerUid', 'createdAt']) && (ex.linkedUid == '' || _lk(k)));
     }
 
     function _g8(d, ex, me) {
@@ -2728,11 +2743,12 @@ service cloud.firestore {
     function _m1(d, ex, me) {
       let k = d.diff(ex).affectedKeys();
       return isSid(d.ownerName) && isSid(d.branchLabel)
+        && _c4(d.get('ownerGender', 'unspecified'))
         && d.viewerUids is list && d.viewerUids.size() <= 50
         && d.contributorUids is list && d.contributorUids.size() <= 50
         && d.editorUids is list && d.editorUids.size() <= 50
         && (
-          (ex.ownerUid == me && k.hasOnly(['ownerName', 'branchLabel', 'viewerUids', 'contributorUids', 'editorUids', 'updatedAt']))
+          (ex.ownerUid == me && k.hasOnly(['ownerName', 'ownerGender', 'branchLabel', 'viewerUids', 'contributorUids', 'editorUids', 'updatedAt']))
           || (ex.ownerUid != me && d.ownerName == ex.ownerName && d.branchLabel == ex.branchLabel
             && k.hasOnly(['viewerUids', 'contributorUids', 'editorUids', 'updatedAt'])
             && _f2(d.viewerUids, ex.viewerUids)

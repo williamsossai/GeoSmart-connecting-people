@@ -104,6 +104,7 @@ import {
   listGuardianChildProfilesFs,
   listIncomingKinSuggestionsFs,
   listMyClaimedChildProfilesFs,
+  reconcileOwnedSharedBranchesFs,
   removeMemberFromSharedBranchFs,
   removeRelationshipFs,
   updateMemberInSharedBranchFs,
@@ -627,6 +628,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
       setPendingSuggestionsCount(
         incomingSuggestions.filter((item) => item.status === 'pending').length,
       );
+      void reconcileOwnedSharedBranchesFs(currentUser.uid, lData);
       return tData;
     } catch (err) {
       console.error('Failed to load family data:', err);

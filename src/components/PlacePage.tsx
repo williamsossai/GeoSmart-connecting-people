@@ -525,7 +525,10 @@ export const PlacePage: React.FC<PlacePageProps> = ({
     Boolean(data.place?.summary) || factsBySection.aboutAndHistory.length > 0;
   const aboutPrimaryTrust: CommunityTrustLabel =
     factsBySection.aboutAndHistory[0]?.trustLabel || 'open_data';
-  const hasPeopleSection = data.peopleFromHere.length > 0;
+  const visiblePeopleFromHere = data.peopleFromHere.filter(
+    (person) => !currentUser?.uid || person.uid !== currentUser.uid,
+  );
+  const hasPeopleSection = visiblePeopleFromHere.length > 0;
   const hasServicesSection = factsBySection.services.length > 0;
   const hasNeedsSection = factsBySection.needs.length > 0 || needsOpportunities.length > 0;
   const hasResourcesOppsSection =
@@ -733,7 +736,7 @@ export const PlacePage: React.FC<PlacePageProps> = ({
         <section aria-label="People and families from here" className="space-y-2">
           <h2 className="text-[15px] font-bold text-gs-text">People and families from here</h2>
           <div className="flex flex-wrap items-center gap-2">
-            {data.peopleFromHere.slice(0, 4).map((person) => (
+            {visiblePeopleFromHere.slice(0, 4).map((person) => (
               <div
                 key={person.uid}
                 title={person.displayName}
@@ -766,7 +769,7 @@ export const PlacePage: React.FC<PlacePageProps> = ({
                 Only people who chose to be visible appear here.
               </p>
               <ul className="divide-y divide-gs-border">
-                {data.peopleFromHere.map((person) => (
+                {visiblePeopleFromHere.map((person) => (
                   <li key={person.uid} className="py-1.5 first:pt-0 last:pb-0">
                     <button
                       type="button"
