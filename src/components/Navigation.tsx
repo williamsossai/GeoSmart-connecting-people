@@ -276,7 +276,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                   )}
                 </label>
               </form>
-            ) : (
+            ) : section === 'discover' ? null : (
               <span className="hidden md:block truncate text-[16px] font-semibold text-gs-muted">
                 {screenTitle}
               </span>
