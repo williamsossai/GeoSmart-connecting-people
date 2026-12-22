@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
-  RefreshCw,
+  Filter,
+  X,
 } from 'lucide-react';
 import {
   adminListModerationReportsFs,
@@ -22,6 +24,7 @@ import type {
 import { useTranslation } from '../../i18n/LanguageContext.tsx';
 
 interface AdminApprovalsPanelProps {
+  refreshNonce?: number;
   onQueueMutated?: () => Promise<void> | void;
 }
 
@@ -32,7 +35,10 @@ function formatShortTimestamp(iso?: string): string {
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueueMutated }) => {
+export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({
+  refreshNonce = 0,
+  onQueueMutated,
+}) => {
   const { t } = useTranslation();
   const [subView, setSubView] = useState<'reports' | 'facts' | 'resources'>('reports');
   const [loading, setLoading] = useState(true);
@@ -45,6 +51,7 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
   const [reports, setReports] = useState<ModerationReportRecord[]>([]);
   const [openReportsCount, setOpenReportsCount] = useState(0);
   const [reportFilter, setReportFilter] = useState<'all' | ModerationReportStatus>('open');
+  const [reportFiltersOpen, setReportFiltersOpen] = useState(false);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notesById, setNotesById] = useState<Record<string, string>>({});
@@ -83,7 +90,7 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
 
   useEffect(() => {
     void loadAllQueues();
-  }, [loadAllQueues]);
+  }, [loadAllQueues, refreshNonce]);
 
   const handleFactDecision = async (
     fact: AdminPendingPlaceFactItem,
@@ -191,57 +198,90 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
     }
   };
 
-  return (
-    <div className="space-y-4">
-      {/* Sub-chips matching Content.dc.html: Reports N | Place facts N | Resources N */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 min-w-0 flex-1">
-          {[
-            {
-              id: 'reports' as const,
-              label: t('admin.content.approvals.reports', { count: openReportsCount }),
-            },
-            {
-              id: 'facts' as const,
-              label: t('admin.content.approvals.placeFacts', { count: facts.length }),
-            },
-            {
-              id: 'resources' as const,
-              label: t('admin.content.approvals.resources', { count: resources.length }),
-            },
-          ].map((item) => {
-            const active = subView === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setSubView(item.id)}
-                className={`min-h-11 px-4 rounded-full border text-[13px] font-semibold whitespace-nowrap shrink-0 transition tabular-nums ${
-                  active
-                    ? 'bg-gs-green border-gs-green text-gs-surface'
-                    : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-field'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+  const reportFilterOptions: Array<{
+    id: 'all' | ModerationReportStatus;
+    label: string;
+  }> = [
+    { id: 'open', label: t('admin.content.approvals.filterOpen') },
+    { id: 'reviewed', label: t('admin.content.approvals.filterReviewed') },
+    { id: 'actioned', label: t('admin.content.approvals.filterActioned') },
+    { id: 'dismissed', label: t('admin.content.approvals.filterDismissed') },
+    { id: 'all', label: t('admin.content.approvals.filterAll') },
+  ];
 
-        <button
-          type="button"
-          onClick={() => void loadAllQueues()}
-          disabled={loading}
-          aria-label={t('admin.content.approvals.refreshAria')}
-          className="inline-flex h-11 w-11 sm:w-auto sm:px-4 rounded-full border border-gs-border bg-gs-surface text-xs font-semibold text-gs-text hover:bg-gs-field items-center justify-center gap-1.5 shrink-0 disabled:opacity-60 transition"
-        >
-          <RefreshCw className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          <span className="hidden sm:inline">{t('admin.content.approvals.refresh')}</span>
-        </button>
+  const activeReportFilterOption = reportFilterOptions.find((o) => o.id === reportFilter);
+
+  const queueTabs = [
+    {
+      id: 'reports' as const,
+      label: t('admin.content.approvals.tabReports'),
+      count: openReportsCount,
+      tone: 'warning' as const,
+    },
+    {
+      id: 'facts' as const,
+      label: t('admin.content.approvals.tabPlaceFacts'),
+      count: facts.length,
+      tone: 'green' as const,
+    },
+    {
+      id: 'resources' as const,
+      label: t('admin.content.approvals.tabResources'),
+      count: resources.length,
+      tone: 'green' as const,
+    },
+  ];
+
+  const reportsCountLabel =
+    reports.length === 1
+      ? t('admin.content.approvals.reportsCountSingular', { count: reports.length })
+      : t('admin.content.approvals.reportsCountPlural', { count: reports.length });
+
+  return (
+    <div className="space-y-3">
+      {/* Full-width 3-column segmented control: fits 390px cleanly without clipping */}
+      <div
+        role="tablist"
+        aria-label={t('admin.content.approvals.tabListAria')}
+        className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-gs-field border border-gs-border/60"
+      >
+        {queueTabs.map((item) => {
+          const active = subView === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSubView(item.id)}
+              className={`min-h-11 px-1.5 rounded-xl text-[12px] sm:text-[13px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gs-green ${
+                active
+                  ? 'bg-gs-surface text-gs-text font-bold shadow-xs border border-gs-border/70'
+                  : 'text-gs-muted font-medium hover:text-gs-text border border-transparent'
+              }`}
+            >
+              <span>{item.label}</span>
+              {item.count > 0 && (
+                <span
+                  className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] leading-none font-bold inline-flex items-center justify-center tabular-nums shrink-0 ${
+                    item.tone === 'warning'
+                      ? 'bg-gs-warning-bg text-gs-warning-fg'
+                      : 'bg-gs-green-tint text-gs-green'
+                  }`}
+                >
+                  {item.count > 99 ? '99+' : item.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {noticeMsg && (
-        <div className="rounded-xl border border-gs-border bg-gs-success-bg px-4 py-3 text-xs font-medium text-gs-success-fg flex items-center gap-2">
+        <div
+          role="status"
+          className="rounded-xl border border-gs-border bg-gs-success-bg px-4 py-3 text-xs font-medium text-gs-success-fg flex items-center gap-2"
+        >
           <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span className="break-words">{noticeMsg}</span>
         </div>
@@ -258,11 +298,11 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
       )}
 
       {loading ? (
-        <div className="space-y-2.5" aria-busy="true">
+        <div className="space-y-3" aria-busy="true">
           {[0, 1].map((i) => (
             <div
               key={i}
-              className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-3 animate-pulse"
+              className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 sm:p-4 space-y-3 animate-pulse"
             >
               <div className="h-5 w-28 rounded-full bg-gs-field" />
               <div className="h-4 w-56 rounded bg-gs-field" />
@@ -276,36 +316,54 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
         </div>
       ) : subView === 'reports' ? (
         <div className="space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <p className="text-xs text-gs-muted">
-              {t('admin.content.approvals.reportsPrivacyNote')}
+          {/* Clean single-line toolbar: count on left, filter sheet button on right */}
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-gs-muted tabular-nums min-w-0 truncate">
+              {reportsCountLabel}
             </p>
-            <select
-              value={reportFilter}
-              onChange={(e) => setReportFilter(e.target.value as 'all' | ModerationReportStatus)}
+            <button
+              type="button"
+              onClick={() => setReportFiltersOpen(true)}
+              aria-expanded={reportFiltersOpen}
               aria-label={t('admin.content.approvals.filterReportsAria')}
-              className="min-h-11 px-3.5 py-2 rounded-full border border-gs-border bg-gs-field text-xs font-semibold text-gs-text shrink-0 focus:outline-none focus:ring-2 focus:ring-gs-green"
+              className={`min-h-11 px-3.5 rounded-full border text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition ${
+                reportFilter !== 'open'
+                  ? 'bg-gs-green-tint border-gs-green text-gs-green'
+                  : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-field'
+              }`}
             >
-              <option value="open">{t('admin.content.approvals.filterOpen')}</option>
-              <option value="reviewed">{t('admin.content.approvals.filterReviewed')}</option>
-              <option value="actioned">{t('admin.content.approvals.filterActioned')}</option>
-              <option value="dismissed">{t('admin.content.approvals.filterDismissed')}</option>
-              <option value="all">{t('admin.content.approvals.filterAll')}</option>
-            </select>
+              <Filter className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>
+                {activeReportFilterOption
+                  ? activeReportFilterOption.label
+                  : t('admin.content.approvals.filtersButton')}
+              </span>
+            </button>
           </div>
 
           {reports.length === 0 ? (
-            <div className="rounded-2xl border border-gs-border bg-gs-surface p-6 text-center text-xs text-gs-muted">
-              {t('admin.content.approvals.reportsEmpty')}
+            <div className="rounded-2xl border border-gs-border bg-gs-surface p-6 text-center space-y-2">
+              <div
+                aria-hidden="true"
+                className="w-9 h-9 rounded-full bg-gs-green-tint text-gs-green flex items-center justify-center mx-auto"
+              >
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+              <p className="text-sm font-semibold text-gs-text">
+                {t('admin.content.approvals.reportsEmptyTitle')}
+              </p>
+              <p className="text-xs text-gs-muted">
+                {t('admin.content.approvals.reportsEmpty')}
+              </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {reports.map((rep) => {
                 const formattedDate = formatShortTimestamp(rep.createdAt);
                 return (
-                  <div
+                  <article
                     key={rep.id}
-                    className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-3"
+                    className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 sm:p-4 space-y-3"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-gs-warning-bg text-gs-warning-fg">
@@ -323,7 +381,7 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
                     </div>
 
                     <div className="space-y-0.5">
-                      <p className="text-sm font-bold text-gs-text">
+                      <p className="text-[15px] font-bold text-gs-text leading-snug">
                         {rep.targetKind === 'wall_post'
                           ? t('admin.content.approvals.reportWallPost')
                           : t('admin.content.approvals.reportNotice')}
@@ -349,7 +407,7 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
                     )}
 
                     {rep.status === 'open' ? (
-                      <div className="space-y-2.5 pt-1">
+                      <div className="space-y-2.5 pt-3 border-t border-gs-border/70">
                         <input
                           type="text"
                           maxLength={400}
@@ -389,32 +447,48 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
                         </button>
                       </div>
                     ) : (
-                      <p className="text-[11px] text-gs-muted">
+                      <p className="text-[11px] text-gs-muted pt-2 border-t border-gs-border/70">
                         {t('admin.content.approvals.resolutionRecorded', {
                           note: rep.resolutionNote || t('admin.content.approvals.recordedFallback'),
                           time: new Date(rep.updatedAt).toLocaleString(),
                         })}
                       </p>
                     )}
-                  </div>
+                  </article>
                 );
               })}
             </div>
           )}
+
+          {/* Full-width subtle privacy note below the list so it is never squeezed */}
+          <p className="text-[11px] text-gs-muted leading-relaxed px-1">
+            {t('admin.content.approvals.reportsPrivacyNote')}
+          </p>
         </div>
       ) : subView === 'facts' ? (
         facts.length === 0 ? (
-          <div className="rounded-2xl border border-gs-border bg-gs-surface p-6 text-center text-xs text-gs-muted">
-            {t('admin.content.approvals.factsEmpty')}
+          <div className="rounded-2xl border border-gs-border bg-gs-surface p-6 text-center space-y-2">
+            <div
+              aria-hidden="true"
+              className="w-9 h-9 rounded-full bg-gs-green-tint text-gs-green flex items-center justify-center mx-auto"
+            >
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <p className="text-sm font-semibold text-gs-text">
+              {t('admin.content.approvals.factsEmptyTitle')}
+            </p>
+            <p className="text-xs text-gs-muted">
+              {t('admin.content.approvals.factsEmpty')}
+            </p>
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {facts.map((fact) => {
               const awardVerified = verifyFactById[fact.id] ?? true;
               return (
-                <div
+                <article
                   key={`${fact.placeId}_${fact.id}`}
-                  className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-3"
+                  className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 sm:p-4 space-y-3"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-gs-green-tint text-gs-green">
@@ -426,7 +500,9 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
                   </div>
 
                   <div className="space-y-0.5">
-                    <p className="text-sm font-bold text-gs-text break-words">{fact.title}</p>
+                    <p className="text-[15px] font-bold text-gs-text leading-snug break-words">
+                      {fact.title}
+                    </p>
                     <p className="text-xs text-gs-muted break-words">
                       {fact.placeName}
                       {fact.placeCountry ? `, ${fact.placeCountry}` : ''} ·{' '}
@@ -447,7 +523,7 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
                     </p>
                   )}
 
-                  <div className="space-y-2.5 pt-1">
+                  <div className="space-y-2.5 pt-3 border-t border-gs-border/70">
                     <input
                       type="text"
                       maxLength={240}
@@ -494,23 +570,34 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
                       </button>
                     </div>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
         )
       ) : (
-        <div className="space-y-5">
+        <div className="space-y-3">
           {resources.length === 0 ? (
-            <div className="rounded-2xl border border-gs-border bg-gs-surface p-6 text-center text-xs text-gs-muted">
-              {t('admin.content.approvals.resourcesEmpty')}
+            <div className="rounded-2xl border border-gs-border bg-gs-surface p-6 text-center space-y-2">
+              <div
+                aria-hidden="true"
+                className="w-9 h-9 rounded-full bg-gs-green-tint text-gs-green flex items-center justify-center mx-auto"
+              >
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+              <p className="text-sm font-semibold text-gs-text">
+                {t('admin.content.approvals.resourcesEmptyTitle')}
+              </p>
+              <p className="text-xs text-gs-muted">
+                {t('admin.content.approvals.resourcesEmpty')}
+              </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {resources.map((item) => (
-                <div
+                <article
                   key={`${item.communityId}_${item.id}`}
-                  className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-3"
+                  className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 sm:p-4 space-y-3"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-gs-green-tint text-gs-green">
@@ -522,7 +609,9 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
                   </div>
 
                   <div className="space-y-0.5">
-                    <p className="text-sm font-bold text-gs-text break-words">{item.title}</p>
+                    <p className="text-[15px] font-bold text-gs-text leading-snug break-words">
+                      {item.title}
+                    </p>
                     <p className="text-xs text-gs-muted break-words">
                       {item.communityName} · {item.kind} · {item.sensitiveKind} ·{' '}
                       {t('admin.content.approvals.resourceBy', { name: item.createdByName })}
@@ -535,7 +624,7 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
                     </p>
                   )}
 
-                  <div className="space-y-2.5 pt-1">
+                  <div className="space-y-2.5 pt-3 border-t border-gs-border/70">
                     <input
                       type="text"
                       maxLength={400}
@@ -566,13 +655,13 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
                       </button>
                     </div>
                   </div>
-                </div>
+                </article>
               ))}
             </div>
           )}
 
-          {/* Published public opportunities list retained */}
-          <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-5 space-y-3">
+          {/* Published public opportunities list */}
+          <div className="bg-gs-surface rounded-2xl border border-gs-border p-3.5 sm:p-5 space-y-3">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-gs-muted">
               {t('admin.content.approvals.opportunitiesHeading', { count: opportunities.length })}
             </h3>
@@ -600,6 +689,60 @@ export const AdminApprovalsPanel: React.FC<AdminApprovalsPanelProps> = ({ onQueu
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Report Status Filter Bottom Sheet */}
+      {reportFiltersOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="approvals-report-filters-title"
+          className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-gs-text/45 backdrop-blur-[1px]"
+          onClick={() => setReportFiltersOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full md:max-w-sm bg-gs-surface rounded-t-3xl md:rounded-2xl border-t md:border border-gs-border p-5 pb-[max(20px,env(safe-area-inset-bottom))] space-y-3 shadow-xl"
+          >
+            <div aria-hidden="true" className="w-10 h-1 rounded-full bg-gs-border mx-auto md:hidden" />
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="approvals-report-filters-title" className="text-base font-bold text-gs-text">
+                {t('admin.content.approvals.filtersSheetTitle')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReportFiltersOpen(false)}
+                aria-label={t('admin.content.approvals.filtersCloseAria')}
+                className="h-11 w-11 -mr-2 rounded-full flex items-center justify-center text-gs-muted hover:text-gs-text hover:bg-gs-field transition"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              {reportFilterOptions.map((opt) => {
+                const selected = reportFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setReportFilter(opt.id);
+                      setReportFiltersOpen(false);
+                    }}
+                    className={`w-full min-h-11 px-4 rounded-xl border text-left flex items-center justify-between gap-3 text-sm transition ${
+                      selected
+                        ? 'bg-gs-green-tint border-gs-green text-gs-green font-bold'
+                        : 'bg-gs-surface border-gs-border text-gs-text font-medium hover:bg-gs-field'
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    {selected && <Check className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthProvider, useAuth } from './components/AuthContext.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { Navigation } from './components/Navigation.tsx';
@@ -22,7 +22,7 @@ import {
   WorkspaceRoute,
   WorkspaceSection,
 } from './lib/workspace-routes.ts';
-import { ArrowLeft, MailCheck, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeft, MailCheck, RotateCw, ShieldCheck, X } from 'lucide-react';
 import {
   extractHandoverCodeFromLocation,
   extractInviteCodeFromLocation,
@@ -304,6 +304,8 @@ const MainAppContent: React.FC = () => {
     tab?: 'stewards';
     requestId?: string | null;
   } | null>(null);
+  const [adminRefreshNonce, setAdminRefreshNonce] = useState(0);
+  const [adminRefreshing, setAdminRefreshing] = useState(false);
 
   // Apply saved device text size preference on mount
   useEffect(() => {
@@ -336,6 +338,74 @@ const MainAppContent: React.FC = () => {
     window.addEventListener('popstate', syncRoute);
     return () => window.removeEventListener('popstate', syncRoute);
   }, []);
+
+  const wasSignedOutRef = useRef(false);
+  const lastAuthUidRef = useRef<string | null>(null);
+
+  const resetWorkspaceToHome = useCallback(() => {
+    if (window.location.pathname !== '/') {
+      window.history.replaceState(null, '', `/${window.location.search || ''}`);
+    }
+    setLocationState({
+      isAdminRoute: false,
+      workspaceRoute: { section: 'overview', familyView: 'overview' },
+    });
+    setVisitedSections(new Set<WorkspaceSection>(['overview']));
+    setHistoryBackStack([]);
+    setIsProfileMenuOpen(false);
+    setIsDeleteModalOpen(false);
+    setHandoverReviewProfile(null);
+    setHomeSearchQuery('');
+    setFamilySearchQuery('');
+    setCommunitySearchQuery('');
+    setDiscoverSearchQuery('');
+    setRequestedOpenCommunity(null);
+    setRequestedJoinCommunity(null);
+    setIsCommunityWorkspaceOpen(false);
+    setOpenCommunityName(undefined);
+    setOpenCommunitySubtitle(undefined);
+    setIsRelativeProfileOpen(false);
+    setActivePlaceTarget(null);
+    setSettingsSubScreen('root');
+    setPrivacySectionKey(null);
+    setPrivacyToolScreen(null);
+    setProfilePreviewMode('owner');
+    setActivePersonTarget(null);
+    setConnectionsRequestsOpen(false);
+    setConnectFlowState(null);
+    setSessionRequestedUids([]);
+    setRequestedWallAction(null);
+    setRequestedAddFamilyMember(null);
+    setStewardRequestModal(null);
+    setActiveStewardInviteModal(null);
+    setStewardInviteActionError(null);
+    setAdminLaunchState(null);
+    setMessagesSubView('list');
+    setFocusedFamilyGroupId(null);
+    setNewGroupStep('pick');
+    setActiveChatTarget(null);
+  }, []);
+
+  // Ensure every fresh sign-in lands on Home instead of a stale pre-sign-out route (e.g. /settings or /admin),
+  // while keeping signed-in page reloads and explicit invite deep links intact.
+  useEffect(() => {
+    if (loading) return;
+    if (!currentUser?.uid) {
+      wasSignedOutRef.current = true;
+      lastAuthUidRef.current = null;
+      resetWorkspaceToHome();
+      return;
+    }
+    const uid = currentUser.uid;
+    const isFreshSignIn =
+      wasSignedOutRef.current ||
+      (lastAuthUidRef.current !== null && lastAuthUidRef.current !== uid);
+    wasSignedOutRef.current = false;
+    lastAuthUidRef.current = uid;
+    if (isFreshSignIn) {
+      resetWorkspaceToHome();
+    }
+  }, [loading, currentUser?.uid, resetWorkspaceToHome]);
 
   // Redirect legacy /family/stories, /family/events, and /family/groups URLs to their redesigned homes
   useEffect(() => {
@@ -1310,13 +1380,31 @@ const MainAppContent: React.FC = () => {
           >
             <ArrowLeft className="h-6 w-6" aria-hidden="true" />
           </button>
-          <h1 className="text-[20px] font-bold text-gs-text truncate">Admin tools</h1>
+          <h1 className="text-[20px] font-bold text-gs-text truncate flex-1 min-w-0">
+            Admin tools
+          </h1>
+          {userOverview?.isPlatformAdmin && (
+            <button
+              type="button"
+              onClick={() => setAdminRefreshNonce((n) => n + 1)}
+              disabled={adminRefreshing}
+              aria-label={t('admin.refreshCurrentAreaAria')}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-text hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green disabled:opacity-60 transition"
+            >
+              <RotateCw
+                className={`h-5 w-5 ${adminRefreshing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+          )}
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
           <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>
             <AdminConsole
               initialTab={adminLaunchState?.tab}
               initialStewardRequestId={adminLaunchState?.requestId || null}
+              refreshNonce={adminRefreshNonce}
+              onRefreshingChange={setAdminRefreshing}
             />
           </Suspense>
         </div>
@@ -1508,6 +1596,13 @@ const MainAppContent: React.FC = () => {
                     setConnectionsRefreshNonce((n) => n + 1);
                     refreshWaitingConnectionsCount();
                   }}
+                  onMovedToFamily={() => {
+                    setConnectFlowState(null);
+                    setActivePersonTarget(null);
+                    setConnectionsRefreshNonce((n) => n + 1);
+                    refreshWaitingConnectionsCount();
+                    navigateTo('family', 'invitations');
+                  }}
                 />
               </Suspense>
             </section>
@@ -1538,7 +1633,7 @@ const MainAppContent: React.FC = () => {
                     setActivePersonTarget(null);
                     setConnectionsRefreshNonce((n) => n + 1);
                     refreshWaitingConnectionsCount();
-                    navigateTo('family');
+                    navigateTo('family', 'invitations');
                   }}
                   onConnectionsChanged={() => {
                     setConnectionsRefreshNonce((n) => n + 1);

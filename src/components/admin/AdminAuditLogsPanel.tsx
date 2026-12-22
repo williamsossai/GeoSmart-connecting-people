@@ -231,7 +231,7 @@ export const AdminAuditLogsPanel: React.FC<AdminAuditLogsPanelProps> = ({
         </div>
       ) : (
         <>
-          <div className="md:hidden space-y-2.5">
+          <div className="md:hidden space-y-3">
             {logs.map((l, idx) => {
               const isSuccess = l.result === 'SUCCESS' || !l.result;
               const adminLabel =

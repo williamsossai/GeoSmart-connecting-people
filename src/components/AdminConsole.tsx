@@ -7,11 +7,15 @@ import { AdminShell, type LegacyAdminTab } from './admin/AdminShell.tsx';
 export interface AdminConsoleProps {
   initialTab?: LegacyAdminTab;
   initialStewardRequestId?: string | null;
+  refreshNonce?: number;
+  onRefreshingChange?: (refreshing: boolean) => void;
 }
 
 export const AdminConsole: React.FC<AdminConsoleProps> = ({
   initialTab,
   initialStewardRequestId = null,
+  refreshNonce = 0,
+  onRefreshingChange,
 }) => {
   const { userOverview } = useAuth();
   const { t } = useTranslation();
@@ -32,6 +36,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     <AdminShell
       initialTab={initialTab}
       initialStewardRequestId={initialStewardRequestId}
+      refreshNonce={refreshNonce}
+      onRefreshingChange={onRefreshingChange}
     />
   );
 };

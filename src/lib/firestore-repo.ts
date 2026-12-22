@@ -6256,6 +6256,7 @@ export async function getBranchesSharedWithMeFs(uid: string): Promise<SharedBran
         myPermission: safePermissionLevel(perm.permissionLevel),
         permissionId: perm.id,
         members,
+        viewerUids: Array.isArray(b.viewerUids) ? b.viewerUids : [],
         updatedAt: tsToIso(b.updatedAt),
       });
     } catch {
@@ -21948,12 +21949,73 @@ export async function listMyConnectionRequestsFs(uid: string): Promise<{
   }
 }
 
+async function getSharedBranchFamilyLinksFs(
+  uid: string,
+): Promise<Map<string, { ownerName: string; branchLabel: string }>> {
+  const result = new Map<string, { ownerName: string; branchLabel: string }>();
+  const addLink = (targetUid: string | undefined | null, ownerName: string, branchLabel: string) => {
+    const clean = (targetUid || '').trim();
+    if (!clean || clean === uid || !isValidSafeDocId(clean)) return;
+    if (!result.has(clean)) {
+      result.set(clean, {
+        ownerName: ownerName.trim() || 'Family',
+        branchLabel: branchLabel.trim() || 'Shared Family Branch',
+      });
+    }
+  };
+
+  const [sharedWithMe, ownedBranchesSnap] = await Promise.all([
+    getBranchesSharedWithMeFs(uid).catch(() => [] as SharedBranchSummary[]),
+    getDocs(query(collection(db, 'sharedBranches'), where('ownerUid', '==', uid))).catch(() => null),
+  ]);
+
+  for (const branch of sharedWithMe) {
+    addLink(branch.ownerUid, branch.ownerName, branch.branchLabel);
+    for (const vUid of branch.viewerUids || []) {
+      addLink(vUid, branch.ownerName, branch.branchLabel);
+    }
+    for (const member of branch.members) {
+      if (member.linkedUid) {
+        addLink(member.linkedUid, branch.ownerName, branch.branchLabel);
+      }
+    }
+  }
+
+  if (ownedBranchesSnap) {
+    await Promise.all(
+      ownedBranchesSnap.docs.map(async (bDoc) => {
+        const b = bDoc.data() as SharedBranchDoc;
+        const ownerName = b.ownerName || 'Your family';
+        const branchLabel = b.branchLabel || 'Shared Family Branch';
+        for (const vUid of b.viewerUids || []) {
+          addLink(vUid, ownerName, branchLabel);
+        }
+        const branchKey = b.id || bDoc.id;
+        try {
+          const memSnap = await getDocs(collection(db, 'sharedBranches', branchKey, 'members'));
+          for (const d of memSnap.docs) {
+            const m = d.data() as SharedBranchMemberDoc;
+            if (m.linkedUid) {
+              addLink(m.linkedUid, ownerName, branchLabel);
+            }
+          }
+        } catch {
+          // Ignore unreadable branch members
+        }
+      }),
+    );
+  }
+
+  return result;
+}
+
 export async function listPeopleYouMayKnowFs(uid: string): Promise<PeopleSuggestionItem[]> {
   requireVerifiedCurrentUser();
   const [
     myPlaces,
     myMemberships,
     myFamily,
+    sharedBranchFamily,
     myBlocked,
     myConnections,
     myRequests,
@@ -21963,6 +22025,9 @@ export async function listPeopleYouMayKnowFs(uid: string): Promise<PeopleSuggest
     getUserPlacesFs(uid).catch(() => [] as PlaceWithConnection[]),
     listMyCommunityMembershipsFs(uid).catch(() => [] as CommunityMembershipSummary[]),
     getUserFamilyFs(uid).catch(() => [] as FamilyMemberWithPerson[]),
+    getSharedBranchFamilyLinksFs(uid).catch(
+      () => new Map<string, { ownerName: string; branchLabel: string }>(),
+    ),
     listBlockedRelativesFs(uid).catch(() => [] as BlockedRelativeRecord[]),
     listMyConnectionsFs(uid).catch(() => [] as PersonConnectionRecord[]),
     listMyConnectionRequestsFs(uid).catch(() => ({
@@ -21980,6 +22045,9 @@ export async function listPeopleYouMayKnowFs(uid: string): Promise<PeopleSuggest
   const excluded = new Set<string>([uid]);
   for (const fm of myFamily) {
     if (fm.linkedUid) excluded.add(fm.linkedUid);
+  }
+  for (const sharedUid of sharedBranchFamily.keys()) {
+    excluded.add(sharedUid);
   }
   for (const b of myBlocked) {
     if (b.blockedUid) excluded.add(b.blockedUid);
@@ -22307,16 +22375,32 @@ export async function moveSuggestedPersonToFamilyFs(
   const firstName = clamp(parts[0] || 'Family', 80);
   const lastName = clamp(parts.slice(1).join(' ') || 'Member', 80);
 
-  await addFamilyMemberFs(uid, {
-    firstName,
-    lastName,
-    relationshipType: input.relationshipType,
-    isLiving: true,
-    notes: 'Confirmed as relative from GeoSmart suggestions.',
-    originPlace: input.placeName
-      ? { name: input.placeName, country: input.placeCountry || '' }
-      : undefined,
-  });
+  const existingFamily = await listOwnerSubcollection<FamilyMemberDoc>(uid, 'familyMembers').catch(
+    () => [] as FamilyMemberDoc[],
+  );
+  const normFirst = firstName.trim().toLowerCase();
+  const normLast = lastName.trim().toLowerCase();
+  const alreadyInTree = existingFamily.some(
+    (m) =>
+      m.linkedUid === cleanTarget ||
+      (m.isLiving !== false &&
+        !m.linkedUid &&
+        (m.firstName || '').trim().toLowerCase() === normFirst &&
+        (m.lastName || '').trim().toLowerCase() === normLast),
+  );
+
+  if (!alreadyInTree) {
+    await addFamilyMemberFs(uid, {
+      firstName,
+      lastName,
+      relationshipType: input.relationshipType,
+      isLiving: true,
+      notes: 'Confirmed as relative from GeoSmart suggestions.',
+      originPlace: input.placeName
+        ? { name: input.placeName, country: input.placeCountry || '' }
+        : undefined,
+    });
+  }
 
   // Remove from suggestions and any non-relative connection / pending request
   await dismissPersonSuggestionFs(uid, cleanTarget).catch(() => undefined);
@@ -22582,6 +22666,7 @@ export async function getOtherPersonProfileFs(
       commonItems: [],
       suggestionReasons: fallback?.suggestionReasons || [],
       privateLabel: null,
+      sharedFamilyBranchContext: null,
     };
   }
 
@@ -22596,6 +22681,7 @@ export async function getOtherPersonProfileFs(
     connSnap,
     myReqs,
     myFamily,
+    sharedBranchFamily,
     myPlaces,
     myComms,
     myConns,
@@ -22611,6 +22697,9 @@ export async function getOtherPersonProfileFs(
       outgoing: [] as ConnectionRequestRecord[],
     })),
     getUserFamilyFs(viewerUid).catch(() => [] as FamilyMemberWithPerson[]),
+    getSharedBranchFamilyLinksFs(viewerUid).catch(
+      () => new Map<string, { ownerName: string; branchLabel: string }>(),
+    ),
     getUserPlacesFs(viewerUid).catch(() => [] as PlaceWithConnection[]),
     getUserCommunitiesFs(viewerUid).catch(() => [] as CommunityWithConnection[]),
     listMyConnectionsFs(viewerUid).catch(() => [] as PersonConnectionRecord[]),
@@ -22763,6 +22852,10 @@ export async function getOtherPersonProfileFs(
     }
   }
 
+  const sharedFamilyBranchContext = isFamily
+    ? null
+    : sharedBranchFamily.get(cleanTarget) || null;
+
   return {
     uid: cleanTarget,
     header,
@@ -22773,6 +22866,7 @@ export async function getOtherPersonProfileFs(
     privateLabel,
     commonItems: commonItems.slice(0, 6),
     suggestionReasons: fallback?.suggestionReasons || [],
+    sharedFamilyBranchContext,
   };
 }
 

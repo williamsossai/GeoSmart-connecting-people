@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle, Plus, RotateCw } from 'lucide-react';
+import { AlertTriangle, CheckCircle, Plus } from 'lucide-react';
 import {
   adminListCommunitiesFs,
   adminUpdateCommunityThresholdFs,
@@ -32,6 +32,7 @@ interface CommunitiesAreaProps {
   onPreselectInviteCommunity: (id: string | null) => void;
   createCommunityOpen: boolean;
   onCreateCommunityOpenChange: (open: boolean) => void;
+  refreshNonce?: number;
   onBadgeCountsChanged: () => Promise<void> | void;
 }
 
@@ -48,6 +49,7 @@ export const CommunitiesArea: React.FC<CommunitiesAreaProps> = ({
   onPreselectInviteCommunity,
   createCommunityOpen,
   onCreateCommunityOpenChange,
+  refreshNonce = 0,
   onBadgeCountsChanged,
 }) => {
   const { t } = useTranslation();
@@ -56,7 +58,6 @@ export const CommunitiesArea: React.FC<CommunitiesAreaProps> = ({
     Array<{ community: Release2Community; counters: CommunityCounterLedger | null }>
   >([]);
   const [communitiesLoading, setCommunitiesLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [stewardsRefreshNonce, setStewardsRefreshNonce] = useState(0);
   const [oversightRefreshNonce, setOversightRefreshNonce] = useState(0);
   const [recentNotice, setRecentNotice] = useState<{
@@ -87,20 +88,19 @@ export const CommunitiesArea: React.FC<CommunitiesAreaProps> = ({
     void loadCommunities();
   }, [loadCommunities]);
 
-  const handleRefreshArea = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      if (subSection === 'stewards') {
-        setStewardsRefreshNonce((n) => n + 1);
-      } else if (subSection === 'oversight') {
-        setOversightRefreshNonce((n) => n + 1);
-      } else {
-        await loadCommunities();
-      }
-    } finally {
-      setRefreshing(false);
+  // Refresh only the currently active Communities sub-section when the shared top-bar refresh runs
+  useEffect(() => {
+    if (!refreshNonce) return;
+    if (subSection === 'stewards') {
+      setStewardsRefreshNonce((n) => n + 1);
+    } else if (subSection === 'oversight') {
+      setOversightRefreshNonce((n) => n + 1);
+    } else {
+      void loadCommunities();
     }
-  }, [subSection, loadCommunities]);
+    // Trigger strictly on refreshNonce increments
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshNonce]);
 
   const handleCommunitiesChanged = useCallback(async () => {
     await Promise.allSettled([loadCommunities(), Promise.resolve(onBadgeCountsChanged())]);
@@ -112,72 +112,92 @@ export const CommunitiesArea: React.FC<CommunitiesAreaProps> = ({
       : t('admin.communities.countPlural', { count: communitiesList.length });
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-6 space-y-5">
-      <div className="flex items-start sm:items-center justify-between gap-3">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-3 pb-6 space-y-3">
+      {/* Header: title with count and Create button only */}
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[26px] font-bold leading-tight text-gs-text tracking-tight">
+          <h2 className="text-[24px] sm:text-[26px] font-bold leading-tight text-gs-text tracking-tight">
             {t('admin.communities.title')}
           </h2>
           <p className="text-[13px] text-gs-muted mt-0.5 tabular-nums">{countLabel}</p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => void handleRefreshArea()}
-            disabled={refreshing}
-            aria-label={t('admin.communities.refreshAria')}
-            className="h-11 w-11 rounded-full border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field inline-flex items-center justify-center shrink-0 transition disabled:opacity-60"
-          >
-            <RotateCw
-              className={`w-[18px] h-[18px] ${refreshing ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => onCreateCommunityOpenChange(true)}
-            className="min-h-11 px-4 rounded-full bg-gs-green text-gs-surface text-[13px] font-bold inline-flex items-center justify-center gap-1.5 shrink-0 hover:opacity-95 transition"
-          >
-            <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{t('admin.communities.createButton')}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => onCreateCommunityOpenChange(true)}
+          className="min-h-11 px-4 rounded-full bg-gs-green text-gs-surface text-[13px] font-bold inline-flex items-center justify-center gap-1.5 shrink-0 hover:opacity-95 transition"
+        >
+          <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{t('admin.communities.createButton')}</span>
+        </button>
       </div>
 
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
+      {/* Text-only underline tabs with hidden scrollbars */}
+      <div
+        role="tablist"
+        aria-label={t('admin.communities.title')}
+        className="flex items-center gap-5 overflow-x-auto gs-no-scrollbar border-b border-gs-border -mx-4 px-4 sm:mx-0 sm:px-0"
+      >
         {(
           [
-            { id: 'communities' as const, label: t('admin.communities.chip.communities') },
+            {
+              id: 'communities' as const,
+              label: t('admin.communities.chip.communities'),
+              count: 0,
+              showDot: false,
+            },
             {
               id: 'stewards' as const,
-              label:
-                pendingStewardRequestsCount > 0
-                  ? `${t('admin.communities.chip.stewards')} (${pendingStewardRequestsCount})`
-                  : t('admin.communities.chip.stewards'),
+              label: t('admin.communities.chip.stewards'),
+              count: pendingStewardRequestsCount,
+              showDot: false,
             },
             {
               id: 'oversight' as const,
-              label:
-                openDisputesCount > 0
-                  ? `${t('admin.communities.chip.oversight')} (${openDisputesCount})`
-                  : t('admin.communities.chip.oversight'),
+              label: t('admin.communities.chip.oversight'),
+              count: openDisputesCount,
+              showDot: openDisputesCount > 0,
             },
-            { id: 'thresholds' as const, label: t('admin.communities.chip.thresholds') },
+            {
+              id: 'thresholds' as const,
+              label: t('admin.communities.chip.thresholds'),
+              count: 0,
+              showDot: false,
+            },
           ] as const
-        ).map((sub) => (
-          <button
-            key={sub.id}
-            type="button"
-            onClick={() => onSubSectionChange(sub.id)}
-            className={`min-h-11 px-4 py-2 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition ${
-              subSection === sub.id
-                ? 'bg-gs-green text-gs-surface border-gs-green'
-                : 'bg-gs-surface text-gs-text border-gs-border hover:bg-gs-field'
-            }`}
-          >
-            {sub.label}
-          </button>
-        ))}
+        ).map((sub) => {
+          const isSelected = subSection === sub.id;
+          return (
+            <button
+              key={sub.id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              onClick={() => onSubSectionChange(sub.id)}
+              className={`min-h-11 py-2.5 text-[13px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border-b-2 -mb-px transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gs-green ${
+                isSelected
+                  ? 'border-gs-green text-gs-green font-bold'
+                  : 'border-transparent text-gs-muted font-medium hover:text-gs-text'
+              }`}
+            >
+              <span>
+                {sub.id === 'stewards' && sub.count > 0
+                  ? `${sub.label} (${sub.count})`
+                  : sub.label}
+              </span>
+              {sub.showDot && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-gs-error-fg shrink-0"
+                  />
+                  <span className="sr-only">
+                    {t('admin.communities.oversightDotAria', { count: sub.count })}
+                  </span>
+                </>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {subSection === 'communities' && (

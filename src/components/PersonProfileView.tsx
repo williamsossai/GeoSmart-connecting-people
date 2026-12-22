@@ -277,6 +277,14 @@ export const PersonProfileView: React.FC<PersonProfileViewProps> = ({
           onClick: handleOpenChangeLabelFlow,
         },
         {
+          id: 'confirm-relative',
+          label: 'Move to Family (relative)',
+          onClick: () => {
+            setConfirmRemove(false);
+            setConfirmRelativeOpen(true);
+          },
+        },
+        {
           id: 'remove-connection',
           label: 'Remove connection',
           danger: true,
@@ -408,6 +416,11 @@ export const PersonProfileView: React.FC<PersonProfileViewProps> = ({
                   Family
                 </span>
               )}
+              {data.relationStatus !== 'family' && data.sharedFamilyBranchContext && (
+                <span className="inline-flex items-center rounded-xl bg-gs-green-tint px-2.5 py-0.5 text-[12px] font-bold text-gs-green">
+                  Shared family branch
+                </span>
+              )}
               {placeOriginName &&
                 (onOpenPlace ? (
                   <button
@@ -465,6 +478,31 @@ export const PersonProfileView: React.FC<PersonProfileViewProps> = ({
           <p className="mt-2.5 rounded-xl bg-gs-bg px-3 py-2 text-[13px] leading-relaxed text-gs-text break-words">
             “{data.pendingRequest.message}”
           </p>
+        )}
+
+        {data.relationStatus !== 'family' && data.sharedFamilyBranchContext && (
+          <div className="mt-2.5 rounded-xl border border-gs-border bg-gs-green-tint/70 px-3 py-2.5 space-y-2">
+            <p className="text-[13px] leading-relaxed text-gs-text">
+              In <strong>{data.sharedFamilyBranchContext.ownerName}</strong>&apos;s shared family
+              branch ({data.sharedFamilyBranchContext.branchLabel}).
+              {data.relationStatus === 'connected'
+                ? ` Since ${firstName} is part of your shared family, you can move them from Connections to Family.`
+                : ` Add ${firstName} to your own Family tree and invite them to confirm the family link.`}
+            </p>
+            {data.relationStatus === 'connected' && !confirmRelativeOpen && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmRemove(false);
+                  setConfirmRelativeOpen(true);
+                }}
+                className="min-h-11 rounded-[22px] bg-gs-green px-4 text-[13px] font-bold text-gs-surface transition hover:opacity-95 disabled:opacity-60"
+              >
+                Move to Family
+              </button>
+            )}
+          </div>
         )}
 
         {/* Main action */}
@@ -527,6 +565,28 @@ export const PersonProfileView: React.FC<PersonProfileViewProps> = ({
                 People you ignore are not told.
               </p>
             </div>
+          ) : data.sharedFamilyBranchContext ? (
+            <div className="space-y-1">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmRemove(false);
+                  setConfirmRelativeOpen(true);
+                }}
+                className="min-h-11 w-full rounded-[22px] bg-gs-green px-5 text-[15px] font-bold text-gs-surface transition hover:opacity-95 disabled:opacity-60"
+              >
+                Add to my Family
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleNotNow()}
+                className="flex min-h-11 w-full items-center justify-center text-[14px] font-semibold text-gs-muted hover:text-gs-text"
+              >
+                Not now
+              </button>
+            </div>
           ) : (
             <div className="space-y-1">
               <button
@@ -584,8 +644,9 @@ export const PersonProfileView: React.FC<PersonProfileViewProps> = ({
                 Move {firstName} to your Family?
               </p>
               <p className="text-[13px] leading-relaxed text-gs-muted">
-                Relatives belong in Family, not Connections. Choose how {firstName} is related to
-                you.
+                {data.relationStatus === 'connected'
+                  ? `Relatives belong in Family, not Connections. Moving ${firstName} will remove them from Connections, add them to your Family tree, and open Family Invitations so you can invite them to confirm.`
+                  : `Relatives belong in Family, not Connections. Choose how ${firstName} is related to you — then send a family invitation so they can confirm the link.`}
               </p>
             </div>
             <label className="block space-y-1">

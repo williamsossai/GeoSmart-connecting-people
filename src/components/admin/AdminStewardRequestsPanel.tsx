@@ -4,10 +4,12 @@ import {
   ArrowLeft,
   BadgeCheck,
   Building2,
+  Check,
   CheckCircle2,
   ChevronRight,
   Clock,
   FileText,
+  Filter,
   Mail,
   Plus,
   ShieldCheck,
@@ -110,6 +112,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
     initialRequestId ? 'requests' : initialSubView || 'requests',
   );
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('pending');
+  const [queueFiltersOpen, setQueueFiltersOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [requests, setRequests] = useState<StewardRequestRecord[]>([]);
   const [invites, setInvites] = useState<StewardInviteRecord[]>([]);
@@ -468,11 +471,93 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
     }
   };
 
+  const pendingInvitesCount = invites.filter((inv) => inv.status === 'pending').length;
+
+  const stewardTabs = [
+    {
+      id: 'requests' as const,
+      label: t('admin.stewards.tabRequests'),
+      count: counts.pending,
+      tone: 'warning' as const,
+    },
+    {
+      id: 'invite' as const,
+      label: t('admin.stewards.tabInvite'),
+      count: pendingInvitesCount,
+      tone: 'green' as const,
+    },
+    {
+      id: 'communities' as const,
+      label: t('admin.stewards.tabRosters'),
+      count: 0,
+      tone: 'green' as const,
+    },
+  ];
+
+  const queueFilterOptions = [
+    { id: 'pending' as const, label: t('admin.stewards.filterPending'), count: counts.pending },
+    { id: 'needs_info' as const, label: t('admin.stewards.filterNeedsInfo'), count: counts.needsInfo },
+    { id: 'decided' as const, label: t('admin.stewards.filterDecided'), count: counts.decided },
+  ];
+
+  const activeQueueFilterOption = queueFilterOptions.find((o) => o.id === queueFilter);
+
+  const requestsCountLabel =
+    filteredRequests.length === 1
+      ? t('admin.stewards.requestsCountSingular', { count: filteredRequests.length })
+      : t('admin.stewards.requestsCountPlural', { count: filteredRequests.length });
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
+      {/* Full-width 3-column segmented control matching Content > Approvals */}
+      {!selectedRequest && (
+        <div
+          role="tablist"
+          aria-label={t('admin.stewards.tabListAria')}
+          className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-gs-field border border-gs-border/60"
+        >
+          {stewardTabs.map((tab) => {
+            const active = subView === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  setSelectedRequestId(null);
+                  setSubView(tab.id);
+                }}
+                className={`min-h-11 px-1.5 rounded-xl text-[12px] sm:text-[13px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gs-green ${
+                  active
+                    ? 'bg-gs-surface text-gs-text font-bold shadow-xs border border-gs-border/70'
+                    : 'text-gs-muted font-medium hover:text-gs-text border border-transparent'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.count > 0 && (
+                  <span
+                    className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] leading-none font-bold inline-flex items-center justify-center tabular-nums shrink-0 ${
+                      tab.tone === 'warning'
+                        ? 'bg-gs-warning-bg text-gs-warning-fg'
+                        : 'bg-gs-green-tint text-gs-green'
+                    }`}
+                  >
+                    {tab.count > 99 ? '99+' : tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {noticeMsg && (
-        <div className="rounded-xl border border-gs-border bg-gs-success-bg px-4 py-3 text-xs font-medium text-gs-success-fg flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
+        <div
+          role="status"
+          className="rounded-xl border border-gs-border bg-gs-success-bg px-4 py-3 text-xs font-medium text-gs-success-fg flex items-center gap-2"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span className="break-words">{noticeMsg}</span>
         </div>
       )}
@@ -482,7 +567,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
           role="alert"
           className="rounded-xl border border-gs-border bg-gs-error-bg px-4 py-3 text-xs font-medium text-gs-error-fg flex items-center gap-2"
         >
-          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span className="break-words">{errorMsg}</span>
         </div>
       )}
@@ -491,69 +576,38 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
           VIEW 1: STEWARD REQUESTS QUEUE & REVIEW SCREEN
          ============================================================ */}
       {subView === 'requests' && !selectedRequest && (
-        <div className="space-y-4">
-          {/* Top action bar with prominent Invite a steward button */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h3 className="text-base font-bold text-gs-text">{t('admin.stewards.heading')}</h3>
-              <p className="text-xs text-gs-muted mt-0.5">{t('admin.stewards.subtitle')}</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedRequestId(null);
-                  setSubView('invite');
-                }}
-                className="min-h-11 px-4 py-2 rounded-full bg-gs-green text-gs-surface text-xs font-bold hover:opacity-95 inline-flex items-center justify-center gap-1.5 transition"
-              >
-                <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{t('admin.stewards.inviteButton')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedRequestId(null);
-                  setSubView('communities');
-                }}
-                className="min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface text-gs-text text-xs font-semibold hover:bg-gs-field inline-flex items-center justify-center gap-1.5 transition"
-              >
-                <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{t('admin.stewards.rostersButton', { count: communities.length })}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Queue filter chips */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
-            {(
-              [
-                { id: 'pending' as const, label: t('admin.stewards.filterPending'), count: counts.pending },
-                { id: 'needs_info' as const, label: t('admin.stewards.filterNeedsInfo'), count: counts.needsInfo },
-                { id: 'decided' as const, label: t('admin.stewards.filterDecided'), count: counts.decided },
-              ] as const
-            ).map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => setQueueFilter(chip.id)}
-                className={`min-h-11 px-3.5 py-2 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition ${
-                  queueFilter === chip.id
-                    ? 'bg-gs-green-tint text-gs-green border-gs-green'
-                    : 'bg-gs-surface text-gs-text border-gs-border hover:bg-gs-field'
-                }`}
-              >
-                {chip.label} ({chip.count})
-              </button>
-            ))}
+        <div className="space-y-3">
+          {/* Clean single-line toolbar: count on left, filter sheet button on right */}
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-gs-muted tabular-nums min-w-0 truncate">
+              {requestsCountLabel}
+            </p>
+            <button
+              type="button"
+              onClick={() => setQueueFiltersOpen(true)}
+              aria-expanded={queueFiltersOpen}
+              aria-label={t('admin.stewards.filterRequestsAria')}
+              className={`min-h-11 px-3.5 rounded-full border text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition ${
+                queueFilter !== 'pending'
+                  ? 'bg-gs-green-tint border-gs-green text-gs-green'
+                  : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-field'
+              }`}
+            >
+              <Filter className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>
+                {activeQueueFilterOption
+                  ? activeQueueFilterOption.label
+                  : t('admin.stewards.filterPending')}
+              </span>
+            </button>
           </div>
 
           {loading ? (
-            <div className="space-y-2.5" aria-busy="true">
+            <div className="space-y-3" aria-busy="true">
               {[0, 1, 2].map((i) => (
                 <div
                   key={i}
-                  className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-2 animate-pulse"
+                  className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 sm:p-4 space-y-2 animate-pulse"
                 >
                   <div className="h-4 w-44 rounded bg-gs-field" />
                   <div className="h-3 w-64 rounded bg-gs-field" />
@@ -562,23 +616,26 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
               ))}
             </div>
           ) : filteredRequests.length === 0 ? (
-            <div className="rounded-2xl border border-gs-border bg-gs-surface p-8 text-center space-y-3">
-              <ShieldCheck className="w-8 h-8 text-gs-muted mx-auto" />
-              <div className="space-y-1">
-                <p className="text-sm font-semibold text-gs-text">
-                  {queueFilter === 'pending'
-                    ? t('admin.stewards.emptyPending')
-                    : queueFilter === 'needs_info'
-                      ? t('admin.stewards.emptyNeedsInfo')
-                      : t('admin.stewards.emptyDecided')}
-                </p>
-                <p className="text-xs text-gs-muted max-w-md mx-auto">
-                  {t('admin.stewards.emptyHint')}
-                </p>
+            <div className="rounded-2xl border border-gs-border bg-gs-surface p-6 text-center space-y-2">
+              <div
+                aria-hidden="true"
+                className="w-9 h-9 rounded-full bg-gs-green-tint text-gs-green flex items-center justify-center mx-auto"
+              >
+                <ShieldCheck className="w-5 h-5" />
               </div>
+              <p className="text-sm font-semibold text-gs-text">
+                {queueFilter === 'pending'
+                  ? t('admin.stewards.emptyPending')
+                  : queueFilter === 'needs_info'
+                    ? t('admin.stewards.emptyNeedsInfo')
+                    : t('admin.stewards.emptyDecided')}
+              </p>
+              <p className="text-xs text-gs-muted max-w-md mx-auto">
+                {t('admin.stewards.emptyHint')}
+              </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {filteredRequests.map((req) => {
                 const dup = findDuplicateCommunityForRequest(req, communities);
                 return (
@@ -653,6 +710,11 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
               })}
             </div>
           )}
+
+          {/* Subtle full-width privacy note below the queue */}
+          <p className="text-[11px] text-gs-muted leading-relaxed px-1">
+            {t('admin.stewards.subtitle')}
+          </p>
         </div>
       )}
 
@@ -929,34 +991,13 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
           VIEW 2: INVITE A STEWARD (Pilot Direct Invitation)
          ============================================================ */}
       {subView === 'invite' && (
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedRequestId(null);
-                setSubView('requests');
-              }}
-              className="min-h-11 inline-flex items-center gap-2 text-sm font-semibold text-gs-green hover:underline"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>{t('admin.stewards.backToRequests')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubView('communities')}
-              className="min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface text-gs-text text-xs font-semibold hover:bg-gs-field inline-flex items-center gap-1.5 transition"
-            >
-              <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{t('admin.stewards.rostersButton', { count: communities.length })}</span>
-            </button>
-          </div>
+        <div className="space-y-3">
           <form
             onSubmit={handleSendStewardInvite}
-            className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-4"
+            className="bg-gs-surface rounded-2xl border border-gs-border p-3.5 sm:p-5 space-y-4"
           >
             <div className="border-b border-gs-border pb-3">
-              <h2 className="text-lg font-bold text-gs-text">{t('admin.stewards.inviteHeading')}</h2>
+              <h2 className="text-[15px] font-bold text-gs-text">{t('admin.stewards.inviteHeading')}</h2>
               <p className="text-xs text-gs-muted mt-0.5">{t('admin.stewards.inviteSubtitle')}</p>
             </div>
 
@@ -1053,8 +1094,8 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
           </form>
 
           {/* Sent Steward Invitations */}
-          <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-4">
-            <h3 className="text-base font-bold text-gs-text">
+          <div className="bg-gs-surface rounded-2xl border border-gs-border p-3.5 sm:p-5 space-y-3">
+            <h3 className="text-[15px] font-bold text-gs-text">
               {t('admin.stewards.sentInvitesHeading', { count: invites.length })}
             </h3>
             {invites.length === 0 ? (
@@ -1118,32 +1159,11 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
           VIEW 3: COMMUNITIES & VETTED STEWARDS (Pilot Creation + Activation)
          ============================================================ */}
       {subView === 'communities' && (
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedRequestId(null);
-                setSubView('requests');
-              }}
-              className="min-h-11 inline-flex items-center gap-2 text-sm font-semibold text-gs-green hover:underline"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>{t('admin.stewards.backToRequests')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubView('invite')}
-              className="min-h-11 px-4 py-2 rounded-full bg-gs-green text-gs-surface text-xs font-bold hover:opacity-95 inline-flex items-center gap-1.5 transition"
-            >
-              <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>{t('admin.stewards.inviteButton')}</span>
-            </button>
-          </div>
-          <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-4">
+        <div className="space-y-3">
+          <div className="bg-gs-surface rounded-2xl border border-gs-border p-3.5 sm:p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-bold text-gs-text">{t('admin.stewards.rostersHeading')}</h2>
+                <h2 className="text-[15px] font-bold text-gs-text">{t('admin.stewards.rostersHeading')}</h2>
                 <p className="text-xs text-gs-muted mt-0.5">{t('admin.stewards.rostersSubtitle')}</p>
               </div>
               <button
@@ -1521,6 +1541,62 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                   className="max-w-full max-h-[70vh] object-contain rounded-xl border border-gs-border"
                 />
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Request Status Filter Bottom Sheet */}
+      {queueFiltersOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="steward-queue-filters-title"
+          className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-gs-text/45 backdrop-blur-[1px]"
+          onClick={() => setQueueFiltersOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full md:max-w-sm bg-gs-surface rounded-t-3xl md:rounded-2xl border-t md:border border-gs-border p-5 pb-[max(20px,env(safe-area-inset-bottom))] space-y-3 shadow-xl"
+          >
+            <div aria-hidden="true" className="w-10 h-1 rounded-full bg-gs-border mx-auto md:hidden" />
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="steward-queue-filters-title" className="text-base font-bold text-gs-text">
+                {t('admin.stewards.filtersSheetTitle')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setQueueFiltersOpen(false)}
+                aria-label={t('admin.stewards.filtersCloseAria')}
+                className="h-11 w-11 -mr-2 rounded-full flex items-center justify-center text-gs-muted hover:text-gs-text hover:bg-gs-field transition"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              {queueFilterOptions.map((opt) => {
+                const selected = queueFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setQueueFilter(opt.id);
+                      setQueueFiltersOpen(false);
+                    }}
+                    className={`w-full min-h-11 px-4 rounded-xl border text-left flex items-center justify-between gap-3 text-sm transition tabular-nums ${
+                      selected
+                        ? 'bg-gs-green-tint border-gs-green text-gs-green font-bold'
+                        : 'bg-gs-surface border-gs-border text-gs-text font-medium hover:bg-gs-field'
+                    }`}
+                  >
+                    <span>
+                      {opt.label}
+                      {opt.count > 0 ? ` (${opt.count})` : ''}
+                    </span>
+                    {selected && <Check className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
