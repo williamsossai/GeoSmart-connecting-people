@@ -1300,7 +1300,7 @@ const MainAppContent: React.FC = () => {
     }
 
     return (
-      <div className="min-h-dvh flex flex-col bg-gs-bg text-gs-text">
+      <div className="h-dvh flex flex-col bg-gs-bg text-gs-text overflow-hidden">
         <header className="h-16 shrink-0 border-b border-gs-border bg-gs-bg px-3 sm:px-6 flex items-center gap-2">
           <button
             type="button"
@@ -1312,7 +1312,7 @@ const MainAppContent: React.FC = () => {
           </button>
           <h1 className="text-[20px] font-bold text-gs-text truncate">Admin tools</h1>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
           <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>
             <AdminConsole
               initialTab={adminLaunchState?.tab}
