@@ -22,7 +22,7 @@ import {
   WorkspaceRoute,
   WorkspaceSection,
 } from './lib/workspace-routes.ts';
-import { ArrowLeft, MailCheck, RotateCw, ShieldCheck, X } from 'lucide-react';
+import { Home, LogOut, MailCheck, RotateCw, ShieldCheck, X } from 'lucide-react';
 import {
   extractHandoverCodeFromLocation,
   extractInviteCodeFromLocation,
@@ -306,6 +306,7 @@ const MainAppContent: React.FC = () => {
   } | null>(null);
   const [adminRefreshNonce, setAdminRefreshNonce] = useState(0);
   const [adminRefreshing, setAdminRefreshing] = useState(false);
+  const [adminSigningOut, setAdminSigningOut] = useState(false);
 
   // Apply saved device text size preference on mount
   useEffect(() => {
@@ -341,6 +342,7 @@ const MainAppContent: React.FC = () => {
 
   const wasSignedOutRef = useRef(false);
   const lastAuthUidRef = useRef<string | null>(null);
+  const pendingAdminLandingUidRef = useRef<string | null>(null);
 
   const resetWorkspaceToHome = useCallback(() => {
     if (window.location.pathname !== '/') {
@@ -386,13 +388,14 @@ const MainAppContent: React.FC = () => {
     setActiveChatTarget(null);
   }, []);
 
-  // Ensure every fresh sign-in lands on Home instead of a stale pre-sign-out route (e.g. /settings or /admin),
+  // Ensure every fresh sign-in resets stale pre-sign-out state,
   // while keeping signed-in page reloads and explicit invite deep links intact.
   useEffect(() => {
     if (loading) return;
     if (!currentUser?.uid) {
       wasSignedOutRef.current = true;
       lastAuthUidRef.current = null;
+      pendingAdminLandingUidRef.current = null;
       resetWorkspaceToHome();
       return;
     }
@@ -404,8 +407,47 @@ const MainAppContent: React.FC = () => {
     lastAuthUidRef.current = uid;
     if (isFreshSignIn) {
       resetWorkspaceToHome();
+      pendingAdminLandingUidRef.current = uid;
     }
   }, [loading, currentUser?.uid, resetWorkspaceToHome]);
+
+  // Land platform administrators on the Admin console right after sign-in,
+  // unless they are opening an invite deep link or finishing first-time onboarding.
+  useEffect(() => {
+    if (loading || !currentUser?.uid || emailVerificationRequired) return;
+    if (pendingAdminLandingUidRef.current !== currentUser.uid) return;
+    if (!userOverview) return;
+
+    pendingAdminLandingUidRef.current = null;
+
+    if (
+      !userOverview.isPlatformAdmin ||
+      !userOverview.user.onboardingCompleted ||
+      userOverview.user.status === 'suspended'
+    ) {
+      return;
+    }
+
+    const hasInviteDeepLink =
+      Boolean(getPendingInviteCode()) ||
+      Boolean(getPendingHandoverCode()) ||
+      new URLSearchParams(window.location.search).has('communityInvite');
+    if (hasInviteDeepLink) return;
+
+    setAdminLaunchState(null);
+    if (window.location.pathname !== '/admin') {
+      window.history.replaceState(null, '', '/admin');
+    }
+    setLocationState({
+      isAdminRoute: true,
+      workspaceRoute: { section: 'overview', familyView: 'overview' },
+    });
+  }, [
+    loading,
+    currentUser?.uid,
+    emailVerificationRequired,
+    userOverview,
+  ]);
 
   // Redirect legacy /family/stories, /family/events, and /family/groups URLs to their redesigned homes
   useEffect(() => {
@@ -1371,18 +1413,19 @@ const MainAppContent: React.FC = () => {
 
     return (
       <div className="h-dvh flex flex-col bg-gs-bg text-gs-text overflow-hidden">
-        <header className="h-16 shrink-0 border-b border-gs-border bg-gs-bg px-3 sm:px-6 flex items-center gap-2">
+        <header className="h-16 shrink-0 border-b border-gs-border bg-gs-bg px-3 sm:px-6 flex items-center gap-1.5 sm:gap-2">
+          <h1 className="text-[20px] font-bold text-gs-text truncate flex-1 min-w-0">
+            {t('admin.shellTitle')}
+          </h1>
           <button
             type="button"
-            onClick={handleBack}
-            aria-label="Back"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-text hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+            onClick={() => navigateTo('overview')}
+            aria-label={t('admin.openAppAria')}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-3.5 text-[13px] font-semibold text-gs-text whitespace-nowrap hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green transition"
           >
-            <ArrowLeft className="h-6 w-6" aria-hidden="true" />
+            <Home className="h-4 w-4 shrink-0 text-gs-green" aria-hidden="true" />
+            <span>{t('admin.openApp')}</span>
           </button>
-          <h1 className="text-[20px] font-bold text-gs-text truncate flex-1 min-w-0">
-            Admin tools
-          </h1>
           {userOverview?.isPlatformAdmin && (
             <button
               type="button"
@@ -1397,6 +1440,25 @@ const MainAppContent: React.FC = () => {
               />
             </button>
           )}
+          <button
+            type="button"
+            disabled={adminSigningOut}
+            onClick={async () => {
+              if (adminSigningOut) return;
+              setAdminSigningOut(true);
+              try {
+                await signOut();
+              } finally {
+                setAdminSigningOut(false);
+              }
+            }}
+            aria-label={t('admin.signOut')}
+            title={t('admin.signOut')}
+            className="inline-flex h-11 w-11 sm:w-auto sm:px-3.5 shrink-0 items-center justify-center sm:gap-1.5 rounded-full sm:border sm:border-gs-border sm:bg-gs-surface text-[13px] font-semibold text-gs-muted whitespace-nowrap hover:bg-gs-error-bg hover:text-gs-error-fg hover:border-gs-error-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green disabled:opacity-60 transition"
+          >
+            <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">{t('admin.signOut')}</span>
+          </button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
           <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>

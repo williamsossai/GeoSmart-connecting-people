@@ -1,4 +1,4 @@
-const CACHE_NAME = 'geosmart-shell-v3';
+const CACHE_NAME = 'geosmart-shell-v4';
 const SHELL_PATH = '/index.html';
 
 self.addEventListener('install', (event) => {
@@ -20,10 +20,12 @@ self.addEventListener('install', (event) => {
 
     await Promise.all([
       ...assetUrls.map((url) => cache.add(url.href).catch(() => undefined)),
-      cache.add('/manifest.webmanifest').catch(() => undefined),
+      cache.add('/manifest.webmanifest?v=2').catch(() => undefined),
       cache.add('/geosmart-icon.svg').catch(() => undefined),
-      cache.add('/apple-touch-icon.png').catch(() => undefined),
-      cache.add('/icons/icon-192.png').catch(() => undefined),
+      cache.add('/apple-touch-icon.png?v=2').catch(() => undefined),
+      cache.add('/icons/icon-192.png?v=2').catch(() => undefined),
+      cache.add('/icons/maskable-192.png?v=2').catch(() => undefined),
+      cache.add('/icons/maskable-512.png?v=2').catch(() => undefined),
     ]);
     await self.skipWaiting();
   })());

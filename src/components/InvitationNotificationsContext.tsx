@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { auth } from '../lib/firebase.ts';
 import { useAuth } from './AuthContext.tsx';
 import {
   getFamilyInvitationNotificationStateFs,
@@ -40,12 +41,20 @@ export const InvitationNotificationsProvider: React.FC<{ children: React.ReactNo
   const isVerifiedReady = Boolean(currentUser?.uid && !emailVerificationRequired);
 
   const refreshInvitationNotifications = useCallback(async () => {
-    if (!currentUser?.uid || emailVerificationRequired) {
+    if (
+      !currentUser?.uid ||
+      emailVerificationRequired ||
+      !auth.currentUser ||
+      auth.currentUser.uid !== currentUser.uid ||
+      !auth.currentUser.emailVerified
+    ) {
       setState(defaultState);
       return;
     }
+    const activeUid = currentUser.uid;
     try {
-      const data = await getFamilyInvitationNotificationStateFs(currentUser.uid);
+      const data = await getFamilyInvitationNotificationStateFs(activeUid);
+      if (auth.currentUser?.uid !== activeUid) return;
       setState({
         pendingCount: Number(data.pendingCount || 0),
         groupsPendingCount: Number(data.groupsPendingCount || 0),
@@ -53,6 +62,10 @@ export const InvitationNotificationsProvider: React.FC<{ children: React.ReactNo
         alertsEnabled: Boolean(data.alertsEnabled),
       });
     } catch (error) {
+      if (!auth.currentUser || auth.currentUser.uid !== activeUid) {
+        setState(defaultState);
+        return;
+      }
       console.error('Failed to refresh invitation notifications:', error);
     }
   }, [currentUser?.uid, emailVerificationRequired]);
