@@ -1753,6 +1753,9 @@ async function recordActivityEventFs(
 }
 
 async function listOwnerSubcollection<T>(uid: string, subcollectionName: string): Promise<T[]> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) {
+    return [];
+  }
   const path = `users/${uid}/${subcollectionName}`;
   try {
     const q = query(
@@ -1762,6 +1765,9 @@ async function listOwnerSubcollection<T>(uid: string, subcollectionName: string)
     const snap = await getDocs(q);
     return snap.docs.map((d) => d.data() as T);
   } catch (error) {
+    if (!auth.currentUser || auth.currentUser.uid !== uid) {
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -5217,6 +5223,9 @@ export async function getSentFamilyInvitationsFs(uid: string): Promise<FamilyInv
 }
 
 async function listReceivedPendingInvitations(email: string, uid: string): Promise<FamilyInvitationDoc[]> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid || !auth.currentUser.emailVerified) {
+    return [];
+  }
   const emailLower = email.trim().toLowerCase();
   const path = 'familyInvitations';
   let docs: FamilyInvitationDoc[] = [];
@@ -5225,9 +5234,15 @@ async function listReceivedPendingInvitations(email: string, uid: string): Promi
     const snap = await getDocs(q);
     docs = snap.docs.map((d) => ({ ...(d.data() as FamilyInvitationDoc), id: d.id }));
   } catch (error) {
+    if (!auth.currentUser || auth.currentUser.uid !== uid) {
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 
+  if (!auth.currentUser || auth.currentUser.uid !== uid) {
+    return [];
+  }
   const { blockedUids } = await getBlockedLookupSetsFs(uid);
   const now = Date.now();
   return docs.filter(
@@ -6813,16 +6828,26 @@ export async function leaveSharedBranchFs(
 export async function getFamilyInvitationNotificationStateFs(
   uid: string,
 ): Promise<{ pendingCount: number; groupsPendingCount: number; hasUnreadActivity: boolean; alertsEnabled: boolean }> {
+  const emptyState = {
+    pendingCount: 0,
+    groupsPendingCount: 0,
+    hasUnreadActivity: false,
+    alertsEnabled: true,
+  };
   const fbUser = auth.currentUser;
+  if (!fbUser || fbUser.uid !== uid || !fbUser.emailVerified) {
+    return emptyState;
+  }
   const userPath = `users/${uid}`;
   let userSnap;
   try {
     userSnap = await getDoc(doc(db, 'users', uid));
   } catch (error) {
+    if (!auth.currentUser || auth.currentUser.uid !== uid) return emptyState;
     handleFirestoreError(error, OperationType.GET, userPath);
   }
-  if (!userSnap.exists()) {
-    return { pendingCount: 0, groupsPendingCount: 0, hasUnreadActivity: false, alertsEnabled: true };
+  if (!auth.currentUser || auth.currentUser.uid !== uid || !userSnap.exists()) {
+    return emptyState;
   }
   const userDoc = userSnap.data() as UserAccountDoc;
   const readMs = tsToMs(userDoc.activityReadAt);
@@ -6834,13 +6859,23 @@ export async function getFamilyInvitationNotificationStateFs(
     const snap = await getDocs(q);
     sentInvites = snap.docs.map((d) => d.data() as FamilyInvitationDoc);
   } catch (error) {
+    if (!auth.currentUser || auth.currentUser.uid !== uid) return emptyState;
     handleFirestoreError(error, OperationType.LIST, 'familyInvitations');
   }
 
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return emptyState;
+
   let receivedPending: FamilyInvitationDoc[] = [];
-  if (fbUser && fbUser.emailVerified && fbUser.email) {
-    receivedPending = await listReceivedPendingInvitations(fbUser.email, uid);
+  if (fbUser.emailVerified && fbUser.email) {
+    try {
+      receivedPending = await listReceivedPendingInvitations(fbUser.email, uid);
+    } catch (error) {
+      if (!auth.currentUser || auth.currentUser.uid !== uid) return emptyState;
+      throw error;
+    }
   }
+
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return emptyState;
 
   let incomingGroupInvites: FamilyGroupInvitationDoc[] = [];
   try {
@@ -6848,8 +6883,11 @@ export async function getFamilyInvitationNotificationStateFs(
     const gSnap = await getDocs(gq);
     incomingGroupInvites = gSnap.docs.map((d) => d.data() as FamilyGroupInvitationDoc);
   } catch (error) {
+    if (!auth.currentUser || auth.currentUser.uid !== uid) return emptyState;
     handleFirestoreError(error, OperationType.LIST, 'familyGroupInvitations');
   }
+
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return emptyState;
 
   const { blockedUids } = await getBlockedLookupSetsFs(uid);
   const pendingGroupInvites = incomingGroupInvites.filter(

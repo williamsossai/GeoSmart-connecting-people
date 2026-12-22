@@ -218,11 +218,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const handleSignOut = async () => {
     localStorage.removeItem(LEGACY_SESSION_KEY);
-    try {
-      await fbSignOut(auth);
-    } catch (err) {
-      console.warn('Firebase signout skipped:', err);
-    }
     welcomeEmailCheckedRef.current.clear();
     setCurrentUser(null);
     setOfflineUserScope(null);
@@ -230,6 +225,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setEmailVerificationRequired(false);
     setUserOverview(null);
     setServiceError(null);
+    try {
+      await fbSignOut(auth);
+    } catch (err) {
+      console.warn('Firebase signout skipped:', err);
+    }
   };
 
   return (
