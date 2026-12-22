@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle,
+  Check,
+  CheckCircle2,
+  Filter,
   Link2,
-  Lock,
   Plus,
-  RotateCw,
   Search,
   Tag,
+  X,
   XCircle,
 } from 'lucide-react';
 import { adminReviewTraitSuggestionFs } from '../../lib/firestore-repo.ts';
@@ -32,6 +33,7 @@ interface ContentAreaProps {
   contentBadgeCount: number;
   traitSuggestions: TraitSuggestionRecord[];
   traitCatalog: TraitCatalogEntry[];
+  approvalsRefreshNonce?: number;
   onRefreshApprovalsCounts: () => Promise<void> | void;
   onRefreshTraits: () => Promise<void> | void;
 }
@@ -42,6 +44,7 @@ export const ContentArea: React.FC<ContentAreaProps> = ({
   contentBadgeCount,
   traitSuggestions,
   traitCatalog,
+  approvalsRefreshNonce = 0,
   onRefreshApprovalsCounts,
   onRefreshTraits,
 }) => {
@@ -49,21 +52,14 @@ export const ContentArea: React.FC<ContentAreaProps> = ({
 
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogCategoryFilter, setCatalogCategoryFilter] = useState<TraitCategory | 'all'>('all');
+  const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
   const [traitReviewNotice, setTraitReviewNotice] = useState<string | null>(null);
-  const [refreshingTraits, setRefreshingTraits] = useState(false);
-
-  const handleRefreshTraitsClick = async () => {
-    setRefreshingTraits(true);
-    try {
-      await onRefreshTraits();
-    } finally {
-      setRefreshingTraits(false);
-    }
-  };
 
   const pendingTraitSuggestions = traitSuggestions.filter((s) => s.status === 'pending');
   const reviewedTraitSuggestions = traitSuggestions.filter((s) => s.status !== 'pending');
   const pendingTraitsCount = pendingTraitSuggestions.length;
+  const approvalsWaitingCount = Math.max(0, contentBadgeCount - pendingTraitsCount);
+
   const filteredAdminCatalog = filterTraitCatalog(
     traitCatalog,
     catalogSearch,
@@ -71,96 +67,100 @@ export const ContentArea: React.FC<ContentAreaProps> = ({
   );
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-6 space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-[26px] font-bold leading-tight text-gs-text tracking-tight">
-            {t('admin.content.title')}
-          </h2>
-          <p className="text-xs text-gs-muted mt-0.5 tabular-nums">
-            {t(
-              contentBadgeCount === 1
-                ? 'admin.content.waitingSingular'
-                : 'admin.content.waitingPlural',
-              { count: contentBadgeCount },
-            )}
-          </p>
-        </div>
-        {subSection === 'traits' && (
-          <button
-            type="button"
-            onClick={() => void handleRefreshTraitsClick()}
-            disabled={refreshingTraits}
-            aria-label={t('admin.content.traits.refreshAria')}
-            className="h-11 w-11 rounded-full border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field inline-flex items-center justify-center shrink-0 transition disabled:opacity-60"
-          >
-            <RotateCw
-              className={`w-[18px] h-[18px] ${refreshingTraits ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-          </button>
-        )}
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-3 pb-6 space-y-3">
+      {/* Header: title and waiting count only (refresh lives in shared top bar) */}
+      <div className="min-w-0">
+        <h2 className="text-[24px] sm:text-[26px] font-bold leading-tight text-gs-text tracking-tight">
+          {t('admin.content.title')}
+        </h2>
+        <p className="text-[13px] text-gs-muted mt-0.5 tabular-nums">
+          {t(
+            contentBadgeCount === 1
+              ? 'admin.content.waitingSingular'
+              : 'admin.content.waitingPlural',
+            { count: contentBadgeCount },
+          )}
+        </p>
       </div>
 
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
+      {/* Text-only underline tabs with hidden scrollbars */}
+      <div
+        role="tablist"
+        aria-label={t('admin.content.title')}
+        className="flex items-center gap-5 overflow-x-auto gs-no-scrollbar border-b border-gs-border -mx-4 px-4 sm:mx-0 sm:px-0"
+      >
         {(
           [
-            { id: 'approvals' as const, label: t('admin.content.chip.approvals') },
+            {
+              id: 'approvals' as const,
+              label: t('admin.content.chip.approvals'),
+              showDot: approvalsWaitingCount > 0,
+              dotAria: t('admin.content.approvalsDotAria', { count: approvalsWaitingCount }),
+            },
             {
               id: 'traits' as const,
-              label:
-                pendingTraitsCount > 0
-                  ? `${t('admin.content.chip.traits')} (${pendingTraitsCount})`
-                  : t('admin.content.chip.traits'),
+              label: t('admin.content.chip.traits'),
+              showDot: pendingTraitsCount > 0,
+              dotAria: t('admin.content.traitsDotAria', { count: pendingTraitsCount }),
             },
           ] as const
-        ).map((sub) => (
-          <button
-            key={sub.id}
-            type="button"
-            onClick={() => onSubSectionChange(sub.id)}
-            className={`min-h-11 px-4 rounded-full text-[13px] font-semibold border whitespace-nowrap shrink-0 transition ${
-              subSection === sub.id
-                ? 'bg-gs-green text-gs-surface border-gs-green'
-                : 'bg-gs-surface text-gs-text border-gs-border hover:bg-gs-field'
-            }`}
-          >
-            {sub.label}
-          </button>
-        ))}
+        ).map((sub) => {
+          const isSelected = subSection === sub.id;
+          return (
+            <button
+              key={sub.id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              onClick={() => onSubSectionChange(sub.id)}
+              className={`min-h-11 py-2.5 text-[13px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border-b-2 -mb-px transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gs-green ${
+                isSelected
+                  ? 'border-gs-green text-gs-green font-bold'
+                  : 'border-transparent text-gs-muted font-medium hover:text-gs-text'
+              }`}
+            >
+              <span>{sub.label}</span>
+              {sub.showDot && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-gs-error-fg shrink-0"
+                  />
+                  <span className="sr-only">{sub.dotAria}</span>
+                </>
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {subSection === 'approvals' && (
-        <AdminApprovalsPanel onQueueMutated={onRefreshApprovalsCounts} />
+        <AdminApprovalsPanel
+          refreshNonce={approvalsRefreshNonce}
+          onQueueMutated={onRefreshApprovalsCounts}
+        />
       )}
 
       {subSection === 'traits' && (
-        <div className="space-y-5">
-          {/* 1. Pending Suggestions Queue first */}
-          <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h3 className="text-base font-bold text-gs-text">
+        <div className="space-y-3">
+          {/* 1. Pending Suggestions Queue */}
+          <section className="bg-gs-surface rounded-2xl border border-gs-border p-3.5 sm:p-5 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-[15px] font-bold text-gs-text">
                   {t('admin.content.traits.pendingHeading', {
                     count: pendingTraitSuggestions.length,
                   })}
                 </h3>
                 <p className="text-xs text-gs-muted mt-0.5">
-                  Unmatched terms submitted by profile owners. Only the submitting user and admins
-                  can view pending suggestions until they are approved into the catalog or mapped
-                  as an alias.
+                  {t('admin.content.traits.pendingSubtitle')}
                 </p>
               </div>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full border border-gs-border px-3 py-1 text-xs font-semibold shrink-0 self-start sm:self-auto ${
-                  pendingTraitsCount > 0
-                    ? 'bg-gs-warning-bg text-gs-warning-fg'
-                    : 'bg-gs-bg text-gs-muted'
-                }`}
-              >
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>{pendingTraitsCount} pending</span>
-              </span>
+              {pendingTraitsCount > 0 && (
+                <span className="inline-flex items-center rounded-full bg-gs-warning-bg text-gs-warning-fg px-2.5 py-0.5 text-[11px] font-bold shrink-0 tabular-nums">
+                  {t('admin.content.traits.pendingCountBadge', { count: pendingTraitsCount })}
+                </span>
+              )}
             </div>
 
             {traitReviewNotice && (
@@ -168,14 +168,19 @@ export const ContentArea: React.FC<ContentAreaProps> = ({
                 role="status"
                 className="rounded-xl border border-gs-border bg-gs-success-bg px-3.5 py-2.5 text-xs font-medium text-gs-success-fg flex items-center gap-2"
               >
-                <CheckCircle className="w-4 h-4 text-gs-success-fg shrink-0" />
-                <span>{traitReviewNotice}</span>
+                <CheckCircle2 className="w-4 h-4 text-gs-success-fg shrink-0" aria-hidden="true" />
+                <span className="break-words">{traitReviewNotice}</span>
               </div>
             )}
 
             {pendingTraitSuggestions.length === 0 ? (
-              <div className="rounded-xl border border-gs-border bg-gs-bg p-5 text-xs text-gs-muted">
-                {t('admin.content.traits.pendingEmpty')}
+              <div className="rounded-xl border border-gs-border bg-gs-bg px-4 py-4 text-center space-y-1">
+                <p className="text-xs font-semibold text-gs-text">
+                  {t('admin.content.traits.pendingEmptyTitle')}
+                </p>
+                <p className="text-xs text-gs-muted">
+                  {t('admin.content.traits.pendingEmpty')}
+                </p>
               </div>
             ) : (
               <div className="space-y-3">
@@ -192,105 +197,107 @@ export const ContentArea: React.FC<ContentAreaProps> = ({
                 ))}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* 2. Active Catalog Browser (with 7 allowed categories) */}
-          <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-bold text-gs-text">
-                  {t('admin.content.traits.catalogHeading', { count: traitCatalog.length })}
-                </h3>
-                <p className="text-xs text-gs-muted mt-0.5">
-                  Limited strictly to Talent, Hobby, Skill, Passion, Language, Sport, and Craft.
-                  Faith, belief, values, cause, and personality categories are excluded.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                <div className="relative flex-1 min-w-0 sm:flex-initial">
-                  <Search className="w-4 h-4 text-gs-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={catalogSearch}
-                    onChange={(e) => setCatalogSearch(e.target.value)}
-                    placeholder="Filter catalog or aliases..."
-                    className="min-h-11 pl-9 pr-3 py-2 text-xs bg-gs-field border border-gs-border text-gs-text rounded-full focus:outline-none focus:ring-2 focus:ring-gs-green w-full sm:w-56"
-                  />
-                </div>
-                {catalogCategoryFilter !== 'all' && (
+          {/* 2. Active Catalog Browser */}
+          <section className="bg-gs-surface rounded-2xl border border-gs-border p-3.5 sm:p-5 space-y-3">
+            <div className="min-w-0">
+              <h3 className="text-[15px] font-bold text-gs-text tabular-nums">
+                {t('admin.content.traits.catalogHeading', { count: traitCatalog.length })}
+              </h3>
+              <p className="text-xs text-gs-muted mt-0.5">
+                {t('admin.content.traits.catalogSubtitle')}
+              </p>
+            </div>
+
+            {/* Single-row Search + Category Filter sheet trigger (matches Communities / People) */}
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0 flex items-center">
+                <Search
+                  className="w-[18px] h-[18px] text-gs-muted absolute left-4 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={catalogSearch}
+                  onChange={(e) => setCatalogSearch(e.target.value)}
+                  placeholder={t('admin.content.traits.searchPlaceholder')}
+                  aria-label={t('admin.content.traits.searchAria')}
+                  className="w-full min-h-11 pl-11 pr-11 rounded-full bg-gs-field border border-transparent focus:border-gs-green text-sm text-gs-text placeholder:text-gs-muted focus:outline-none focus:ring-2 focus:ring-gs-green/25 transition"
+                />
+                {catalogSearch && (
                   <button
                     type="button"
-                    onClick={() => setCatalogCategoryFilter('all')}
-                    className="min-h-11 px-4 rounded-full border border-gs-border bg-gs-surface text-xs font-semibold text-gs-text hover:bg-gs-bg shrink-0 transition"
+                    onClick={() => setCatalogSearch('')}
+                    aria-label={t('admin.content.traits.clearSearchAria')}
+                    className="absolute right-0 h-11 w-11 rounded-full flex items-center justify-center text-gs-muted hover:text-gs-text"
                   >
-                    All categories
+                    <X className="w-4 h-4" aria-hidden="true" />
                   </button>
                 )}
               </div>
+              <button
+                type="button"
+                onClick={() => setCategoryFilterOpen(true)}
+                aria-expanded={categoryFilterOpen}
+                className={`min-h-11 px-3.5 rounded-full border text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition ${
+                  catalogCategoryFilter !== 'all'
+                    ? 'bg-gs-green-tint border-gs-green text-gs-green'
+                    : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-field'
+                }`}
+              >
+                <Filter className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {catalogCategoryFilter !== 'all'
+                    ? TRAIT_CATEGORY_LABELS[catalogCategoryFilter]
+                    : t('admin.content.traits.categoryFilterButton')}
+                </span>
+              </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
-              {TRAIT_CATEGORIES.map((category) => {
-                const count = traitCatalog.filter((c) => c.category === category).length;
-                return (
-                  <button
-                    key={category}
-                    type="button"
-                    onClick={() =>
-                      setCatalogCategoryFilter((prev) => (prev === category ? 'all' : category))
-                    }
-                    className={`min-h-11 p-3 rounded-xl border text-left transition ${
-                      catalogCategoryFilter === category
-                        ? 'border-gs-green bg-gs-green text-gs-surface'
-                        : 'border-gs-border bg-gs-bg hover:bg-gs-field text-gs-text'
-                    }`}
+            {filteredAdminCatalog.length === 0 ? (
+              <div className="rounded-xl border border-gs-border bg-gs-bg p-5 text-center text-xs text-gs-muted">
+                {t('admin.content.traits.catalogEmpty')}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {filteredAdminCatalog.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="rounded-xl border border-gs-border bg-gs-bg p-3 flex items-start justify-between gap-2"
                   >
-                    <p
-                      className={`text-[11px] font-semibold uppercase tracking-wide ${
-                        catalogCategoryFilter === category
-                          ? 'text-gs-on-green-label'
-                          : 'text-gs-muted'
-                      }`}
-                    >
-                      {TRAIT_CATEGORY_LABELS[category]}
-                    </p>
-                    <p className="text-xl font-bold mt-0.5 tabular-nums">{count}</p>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {filteredAdminCatalog.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="rounded-xl border border-gs-border bg-gs-bg p-3 flex items-start justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-gs-text">{entry.name}</span>
-                      <span className="rounded-full border border-gs-border bg-gs-surface px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gs-muted">
-                        {TRAIT_CATEGORY_LABELS[entry.category]}
-                      </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-gs-text break-words">
+                          {entry.name}
+                        </span>
+                        <span className="rounded-full border border-gs-border bg-gs-surface px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gs-muted">
+                          {TRAIT_CATEGORY_LABELS[entry.category]}
+                        </span>
+                      </div>
+                      {entry.aliases.length > 0 && (
+                        <p className="text-[11px] text-gs-muted mt-1 break-words">
+                          {t('admin.content.traits.aliasesLine', {
+                            aliases: entry.aliases.join(', '),
+                          })}
+                        </p>
+                      )}
                     </div>
-                    {entry.aliases.length > 0 && (
-                      <p className="text-[11px] text-gs-muted mt-1">
-                        Aliases: {entry.aliases.join(', ')}
-                      </p>
-                    )}
+                    <span className="text-[10px] font-mono text-gs-muted shrink-0">
+                      {entry.source === 'starter'
+                        ? t('admin.content.traits.sourceStarter')
+                        : t('admin.content.traits.sourceCatalog')}
+                    </span>
                   </div>
-                  <span className="text-[10px] font-mono text-gs-muted shrink-0">
-                    {entry.source === 'starter' ? 'starter' : 'catalog'}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
+                ))}
+              </div>
+            )}
+          </section>
 
           {/* 3. Reviewed History */}
           {reviewedTraitSuggestions.length > 0 && (
-            <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-3">
-              <h3 className="text-base font-bold text-gs-text">
+            <section className="bg-gs-surface rounded-2xl border border-gs-border p-3.5 sm:p-5 space-y-3">
+              <h3 className="text-[15px] font-bold text-gs-text tabular-nums">
                 {t('admin.content.traits.reviewedHeading', {
                   count: reviewedTraitSuggestions.length,
                 })}
@@ -338,6 +345,85 @@ export const ContentArea: React.FC<ContentAreaProps> = ({
                   </div>
                 ))}
               </div>
+            </section>
+          )}
+
+          {/* Trait Category Filter Bottom Sheet */}
+          {categoryFilterOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="traits-category-sheet-title"
+              className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-gs-text/45 backdrop-blur-[1px]"
+              onClick={() => setCategoryFilterOpen(false)}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full md:max-w-sm bg-gs-surface rounded-t-3xl md:rounded-2xl border-t md:border border-gs-border p-5 pb-[max(20px,env(safe-area-inset-bottom))] space-y-3 shadow-xl max-h-[82dvh] flex flex-col"
+              >
+                <div
+                  aria-hidden="true"
+                  className="w-10 h-1 rounded-full bg-gs-border mx-auto md:hidden shrink-0"
+                />
+                <div className="flex items-center justify-between gap-2 shrink-0">
+                  <h3 id="traits-category-sheet-title" className="text-base font-bold text-gs-text">
+                    {t('admin.content.traits.categorySheetTitle')}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFilterOpen(false)}
+                    aria-label={t('admin.content.traits.categoryCloseAria')}
+                    className="h-11 w-11 -mr-2 rounded-full flex items-center justify-center text-gs-muted hover:text-gs-text hover:bg-gs-field transition"
+                  >
+                    <X className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="space-y-1.5 overflow-y-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCatalogCategoryFilter('all');
+                      setCategoryFilterOpen(false);
+                    }}
+                    className={`w-full min-h-11 px-4 rounded-xl border text-left flex items-center justify-between gap-3 text-sm transition tabular-nums ${
+                      catalogCategoryFilter === 'all'
+                        ? 'bg-gs-green-tint border-gs-green text-gs-green font-bold'
+                        : 'bg-gs-surface border-gs-border text-gs-text font-medium hover:bg-gs-field'
+                    }`}
+                  >
+                    <span>
+                      {t('admin.content.traits.allCategories', { count: traitCatalog.length })}
+                    </span>
+                    {catalogCategoryFilter === 'all' && (
+                      <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+                  {TRAIT_CATEGORIES.map((category) => {
+                    const count = traitCatalog.filter((c) => c.category === category).length;
+                    const selected = catalogCategoryFilter === category;
+                    return (
+                      <button
+                        key={category}
+                        type="button"
+                        onClick={() => {
+                          setCatalogCategoryFilter(category);
+                          setCategoryFilterOpen(false);
+                        }}
+                        className={`w-full min-h-11 px-4 rounded-xl border text-left flex items-center justify-between gap-3 text-sm transition tabular-nums ${
+                          selected
+                            ? 'bg-gs-green-tint border-gs-green text-gs-green font-bold'
+                            : 'bg-gs-surface border-gs-border text-gs-text font-medium hover:bg-gs-field'
+                        }`}
+                      >
+                        <span>
+                          {TRAIT_CATEGORY_LABELS[category]} ({count})
+                        </span>
+                        {selected && <Check className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -357,6 +443,7 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
   catalog,
   onReviewed,
 }) => {
+  const { t } = useTranslation();
   const [mode, setMode] = useState<'approve_new' | 'merge_existing' | 'reject'>('approve_new');
   const [canonicalName, setCanonicalName] = useState(suggestion.term);
   const [category, setCategory] = useState<TraitCategory>(suggestion.category);
@@ -392,14 +479,17 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
       });
       const summaryMsg =
         mode === 'approve_new'
-          ? `Added "${canonicalName.trim() || suggestion.term}" (${TRAIT_CATEGORY_LABELS[category]}) to the catalog.`
+          ? t('admin.content.traits.addedNotice', {
+              name: canonicalName.trim() || suggestion.term,
+              category: TRAIT_CATEGORY_LABELS[category],
+            })
           : mode === 'merge_existing'
-            ? `Mapped "${suggestion.term}" as an alias in the catalog.`
-            : `Marked suggestion "${suggestion.term}" as not added.`;
+            ? t('admin.content.traits.mappedNotice', { term: suggestion.term })
+            : t('admin.content.traits.rejectedNotice', { term: suggestion.term });
       await onReviewed(summaryMsg);
     } catch (err) {
       console.error('Could not save trait review decision:', err);
-      setErrMsg("We couldn't save that decision right now. Check your connection and try again.");
+      setErrMsg(t('admin.content.traits.reviewError'));
     } finally {
       setSubmitting(false);
     }
@@ -408,18 +498,22 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
   return (
     <form
       onSubmit={handleSubmit}
-      className="rounded-xl border border-gs-border bg-gs-bg p-4 space-y-3"
+      className="rounded-xl border border-gs-border bg-gs-bg p-3.5 sm:p-4 space-y-3"
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-center gap-2 flex-wrap">
-          <Tag className="w-4 h-4 text-gs-green shrink-0" />
-          <span className="text-sm font-bold text-gs-text">{suggestion.term}</span>
+          <Tag className="w-4 h-4 text-gs-green shrink-0" aria-hidden="true" />
+          <span className="text-sm font-bold text-gs-text break-words">{suggestion.term}</span>
           <span className="rounded-full border border-gs-border bg-gs-surface px-2.5 py-0.5 text-[10px] font-semibold uppercase text-gs-muted">
-            Suggested: {TRAIT_CATEGORY_LABELS[suggestion.category]}
+            {t('admin.content.traits.suggestedBadge', {
+              category: TRAIT_CATEGORY_LABELS[suggestion.category],
+            })}
           </span>
         </div>
         <span className="text-[11px] text-gs-muted tabular-nums">
-          Submitted {new Date(suggestion.createdAt).toLocaleDateString()}
+          {t('admin.content.traits.submittedDate', {
+            date: new Date(suggestion.createdAt).toLocaleDateString(),
+          })}
         </span>
       </div>
 
@@ -428,38 +522,38 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
         <button
           type="button"
           onClick={() => setMode('approve_new')}
-          className={`min-h-11 px-4 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+          className={`min-h-11 px-3.5 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
             mode === 'approve_new'
               ? 'bg-gs-green-tint border-gs-green text-gs-green'
               : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-field'
           }`}
         >
-          <Plus className="w-3.5 h-3.5 shrink-0" />
-          <span>Add to catalog</span>
+          <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('admin.content.traits.modeAdd')}</span>
         </button>
         <button
           type="button"
           onClick={() => setMode('merge_existing')}
-          className={`min-h-11 px-4 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+          className={`min-h-11 px-3.5 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
             mode === 'merge_existing'
               ? 'bg-gs-green-tint border-gs-green text-gs-green'
               : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-field'
           }`}
         >
-          <Link2 className="w-3.5 h-3.5 shrink-0" />
-          <span>Map as alias to existing</span>
+          <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('admin.content.traits.modeMerge')}</span>
         </button>
         <button
           type="button"
           onClick={() => setMode('reject')}
-          className={`min-h-11 px-4 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+          className={`min-h-11 px-3.5 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
             mode === 'reject'
               ? 'bg-gs-error-bg border-gs-error-fg text-gs-error-fg'
               : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-field'
           }`}
         >
-          <XCircle className="w-3.5 h-3.5 shrink-0" />
-          <span>Do not add</span>
+          <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('admin.content.traits.modeReject')}</span>
         </button>
       </div>
 
@@ -467,7 +561,7 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="block text-[11px] font-semibold text-gs-text mb-1">
-              Canonical name
+              {t('admin.content.traits.canonicalLabel')}
             </label>
             <input
               type="text"
@@ -480,7 +574,7 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
           </div>
           <div>
             <label className="block text-[11px] font-semibold text-gs-text mb-1">
-              Allowed category
+              {t('admin.content.traits.categoryLabel')}
             </label>
             <select
               value={category}
@@ -496,13 +590,13 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
           </div>
           <div>
             <label className="block text-[11px] font-semibold text-gs-text mb-1">
-              Extra aliases (comma-separated)
+              {t('admin.content.traits.extraAliasesLabel')}
             </label>
             <input
               type="text"
               value={aliasesInput}
               onChange={(e) => setAliasesInput(e.target.value)}
-              placeholder="e.g. local name, alternate spelling"
+              placeholder={t('admin.content.traits.extraAliasesPlaceholder')}
               className="w-full min-h-11 px-3 py-2 text-xs bg-gs-surface border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
             />
           </div>
@@ -512,7 +606,7 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
       {mode === 'merge_existing' && (
         <div>
           <label className="block text-[11px] font-semibold text-gs-text mb-1">
-            Add &ldquo;{suggestion.term}&rdquo; as an alias for:
+            {t('admin.content.traits.mergeTargetLabel', { term: suggestion.term })}
           </label>
           <select
             value={targetTraitId}
@@ -534,7 +628,7 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
           maxLength={240}
           value={adminNote}
           onChange={(e) => setAdminNote(e.target.value)}
-          placeholder="Optional admin note..."
+          placeholder={t('admin.content.traits.adminNotePlaceholder')}
           className="flex-1 min-h-11 px-3 py-2 text-xs bg-gs-surface border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
         />
         <button
@@ -547,12 +641,12 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
           }`}
         >
           {submitting
-            ? 'Saving...'
+            ? t('common.saving')
             : mode === 'approve_new'
-              ? 'Approve & Add to Catalog'
+              ? t('admin.content.traits.submitApprove')
               : mode === 'merge_existing'
-                ? 'Map Alias'
-                : 'Reject Suggestion'}
+                ? t('admin.content.traits.submitMerge')
+                : t('admin.content.traits.submitReject')}
         </button>
       </div>
 
@@ -561,7 +655,7 @@ const TraitSuggestionReviewCard: React.FC<TraitSuggestionReviewCardProps> = ({
           role="alert"
           className="rounded-xl border border-gs-border bg-gs-error-bg px-3.5 py-2.5 text-xs font-medium text-gs-error-fg flex items-center gap-2"
         >
-          <AlertTriangle className="w-4 h-4 text-gs-error-fg shrink-0" />
+          <AlertTriangle className="w-4 h-4 text-gs-error-fg shrink-0" aria-hidden="true" />
           <span>{errMsg}</span>
         </div>
       )}

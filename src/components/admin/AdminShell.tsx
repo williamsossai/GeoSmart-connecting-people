@@ -55,6 +55,8 @@ type AdminArea = 'attention' | 'communities' | 'people' | 'content' | 'system';
 export interface AdminShellProps {
   initialTab?: LegacyAdminTab;
   initialStewardRequestId?: string | null;
+  refreshNonce?: number;
+  onRefreshingChange?: (refreshing: boolean) => void;
 }
 
 interface ResolvedAdminLocation {
@@ -113,6 +115,8 @@ function formatBadgeCount(count: number): string {
 export const AdminShell: React.FC<AdminShellProps> = ({
   initialTab,
   initialStewardRequestId = null,
+  refreshNonce = 0,
+  onRefreshingChange,
 }) => {
   const { currentUser } = useAuth();
   const { t } = useTranslation();
@@ -170,6 +174,11 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const [traitsStatus, setTraitsStatus] = useState<AdminSourceStatus>('loading');
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
   const [attentionRefreshing, setAttentionRefreshing] = useState(false);
+  const [insightsRefreshNonce, setInsightsRefreshNonce] = useState(0);
+  const [communitiesRefreshNonce, setCommunitiesRefreshNonce] = useState(0);
+  const [peopleRefreshNonce, setPeopleRefreshNonce] = useState(0);
+  const [approvalsRefreshNonce, setApprovalsRefreshNonce] = useState(0);
+  const [systemRefreshNonce, setSystemRefreshNonce] = useState(0);
 
   const loadHealthSource = useCallback(async () => {
     setHealthStatus((prev) => (prev === 'ok' ? prev : 'loading'));
@@ -277,6 +286,51 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   useEffect(() => {
     void loadAttentionSources();
   }, [loadAttentionSources]);
+
+  // Dispatch shared top-bar refresh button to the currently active area only
+  useEffect(() => {
+    if (!refreshNonce) return;
+    let active = true;
+    onRefreshingChange?.(true);
+
+    const run = async () => {
+      try {
+        if (activeArea === 'attention') {
+          if (showInsights) {
+            setInsightsRefreshNonce((n) => n + 1);
+            await refreshInsightsCoreMetrics();
+          } else {
+            await loadAttentionSources();
+          }
+        } else if (activeArea === 'communities') {
+          setCommunitiesRefreshNonce((n) => n + 1);
+        } else if (activeArea === 'people') {
+          setPeopleRefreshNonce((n) => n + 1);
+        } else if (activeArea === 'content') {
+          if (contentSub === 'approvals') {
+            setApprovalsRefreshNonce((n) => n + 1);
+          } else {
+            await loadTraitsSource();
+          }
+        } else if (activeArea === 'system') {
+          setSystemRefreshNonce((n) => n + 1);
+        }
+      } finally {
+        if (active) {
+          window.setTimeout(() => {
+            onRefreshingChange?.(false);
+          }, 350);
+        }
+      }
+    };
+
+    void run();
+    return () => {
+      active = false;
+    };
+    // Trigger strictly when refreshNonce increments from the top bar
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshNonce]);
 
   const pendingTraitsCount = traitSuggestions.filter((s) => s.status === 'pending').length;
 
@@ -453,6 +507,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
             internalMetricsLoading={internalMetricsLoading}
             liveHealth={liveHealth}
             topLevelCounts={topLevelCounts}
+            refreshNonce={insightsRefreshNonce}
             onRefreshCoreMetrics={refreshInsightsCoreMetrics}
           />
         )}
@@ -474,6 +529,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
             onPreselectInviteCommunity={setPreselectedInviteCommunityId}
             createCommunityOpen={createCommunityOpen}
             onCreateCommunityOpenChange={setCreateCommunityOpen}
+            refreshNonce={communitiesRefreshNonce}
             onBadgeCountsChanged={refreshCommunitiesBadges}
           />
         )}
@@ -482,6 +538,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         {activeArea === 'people' && (
           <PeopleArea
             totalAccountsCount={topLevelCounts?.usersCount}
+            refreshNonce={peopleRefreshNonce}
             onUserStatusChanged={() => void loadCountsSource()}
           />
         )}
@@ -494,6 +551,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
             contentBadgeCount={contentBadgeCount}
             traitSuggestions={traitSuggestions}
             traitCatalog={traitCatalog}
+            approvalsRefreshNonce={approvalsRefreshNonce}
             onRefreshApprovalsCounts={refreshApprovalsBadges}
             onRefreshTraits={loadTraitsSource}
           />
@@ -504,6 +562,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           <SystemArea
             subSection={systemSub}
             onSubSectionChange={setSystemSub}
+            refreshNonce={systemRefreshNonce}
             onConfigChanged={() => void loadCountsSource()}
           />
         )}
@@ -523,23 +582,25 @@ export const AdminShell: React.FC<AdminShellProps> = ({
               type="button"
               aria-current={isActive ? 'page' : undefined}
               onClick={() => openArea(item.id)}
-              className={`relative flex-1 min-w-0 min-h-[56px] flex flex-col items-center justify-center gap-0.5 px-1 transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gs-green ${
+              className={`flex-1 min-w-0 min-h-[56px] flex flex-col items-center justify-center gap-1 px-0.5 pt-1.5 pb-1 transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gs-green ${
                 isActive ? 'text-gs-green' : 'text-gs-muted'
               }`}
             >
-              <Icon className="w-[22px] h-[22px] shrink-0" aria-hidden={true} />
+              <span className="relative inline-flex items-center justify-center w-6 h-6 shrink-0">
+                <Icon className="w-[21px] h-[21px] shrink-0" aria-hidden={true} />
+                {item.badgeCount > 0 && (
+                  <span className="absolute -top-1 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-gs-error-fg text-gs-surface text-[10px] leading-none font-bold flex items-center justify-center tabular-nums">
+                    {formatBadgeCount(item.badgeCount)}
+                  </span>
+                )}
+              </span>
               <span
-                className={`text-[11px] leading-tight truncate max-w-full ${
+                className={`text-[10px] leading-none whitespace-nowrap ${
                   isActive ? 'font-bold' : 'font-medium'
                 }`}
               >
                 {item.label}
               </span>
-              {item.badgeCount > 0 && (
-                <span className="absolute top-1 left-[calc(50%+6px)] min-w-[18px] h-[18px] px-1 rounded-full bg-gs-error-fg text-gs-surface text-[11px] font-bold flex items-center justify-center tabular-nums">
-                  {formatBadgeCount(item.badgeCount)}
-                </span>
-              )}
             </button>
           );
         })}

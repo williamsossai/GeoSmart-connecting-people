@@ -21,6 +21,7 @@ interface InsightsViewProps {
   internalMetricsLoading: boolean;
   liveHealth: AdminLiveHealth | null;
   topLevelCounts: AdminTopLevelCounts | null;
+  refreshNonce?: number;
   onRefreshCoreMetrics: () => Promise<void>;
 }
 
@@ -30,6 +31,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   internalMetricsLoading,
   liveHealth,
   topLevelCounts,
+  refreshNonce = 0,
   onRefreshCoreMetrics,
 }) => {
   const { t } = useTranslation();
@@ -66,7 +68,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
 
   useEffect(() => {
     void loadInsightsOwnData();
-  }, [loadInsightsOwnData]);
+  }, [loadInsightsOwnData, refreshNonce]);
 
   const handleRefreshInsights = useCallback(async () => {
     setRefreshing(true);

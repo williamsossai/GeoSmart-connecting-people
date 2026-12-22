@@ -421,6 +421,7 @@ export interface SharedBranchSummary {
   myPermission: BranchPermissionLevel;
   permissionId: string;
   members: SharedBranchMemberRecord[];
+  viewerUids?: string[];
   updatedAt: string;
 }
 
@@ -1995,6 +1996,10 @@ export interface OtherPersonProfileData {
   privateLabel: ConnectionLabelType | null;
   commonItems: string[];
   suggestionReasons: string[];
+  sharedFamilyBranchContext?: {
+    ownerName: string;
+    branchLabel: string;
+  } | null;
 }
 
 // ============================================================================

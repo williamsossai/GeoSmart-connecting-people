@@ -71,3 +71,13 @@ html[data-text-size="large"] {
 html[data-text-size="large"] .gs-two-col-cards {
   grid-template-columns: minmax(0, 1fr);
 }
+
+.gs-no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.gs-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+

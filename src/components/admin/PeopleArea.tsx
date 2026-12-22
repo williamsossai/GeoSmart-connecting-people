@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, RotateCw, Search, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, Check, Filter, Search, ShieldCheck, X } from 'lucide-react';
 import {
   adminUpdateUserStatusFs,
   getAdminDashboardDataFs,
@@ -22,6 +22,7 @@ type PeopleStatusFilter = 'all' | 'active' | 'suspended';
 
 interface PeopleAreaProps {
   totalAccountsCount?: number;
+  refreshNonce?: number;
   onUserStatusChanged?: () => Promise<void> | void;
 }
 
@@ -37,6 +38,7 @@ function getInitials(displayName?: string | null, email?: string): string {
 
 export const PeopleArea: React.FC<PeopleAreaProps> = ({
   totalAccountsCount,
+  refreshNonce = 0,
   onUserStatusChanged,
 }) => {
   const { t } = useTranslation();
@@ -45,6 +47,7 @@ export const PeopleArea: React.FC<PeopleAreaProps> = ({
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<PeopleStatusFilter>('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<AdminDirectoryUser | null>(null);
   const [actionReason, setActionReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -73,6 +76,12 @@ export const PeopleArea: React.FC<PeopleAreaProps> = ({
     void loadUsers('');
   }, [loadUsers]);
 
+  useEffect(() => {
+    if (!refreshNonce) return;
+    void loadUsers(searchQuery);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshNonce]);
+
   const handleSearchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     await loadUsers(searchQuery);
@@ -88,6 +97,14 @@ export const PeopleArea: React.FC<PeopleAreaProps> = ({
     return { all: usersList.length, active, suspended };
   }, [usersList]);
 
+  const headerTotal =
+    typeof totalAccountsCount === 'number' && totalAccountsCount >= usersList.length
+      ? totalAccountsCount
+      : usersList.length;
+
+  const showSearchAndFilters =
+    headerTotal >= 6 || searchQuery.trim().length > 0 || statusFilter !== 'all';
+
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return usersList.filter((u) => {
@@ -101,15 +118,22 @@ export const PeopleArea: React.FC<PeopleAreaProps> = ({
     });
   }, [usersList, statusFilter, searchQuery]);
 
-  const headerTotal =
-    typeof totalAccountsCount === 'number' && totalAccountsCount >= usersList.length
-      ? totalAccountsCount
-      : usersList.length;
-
   const accountCountLabel =
     headerTotal === 1
       ? t('admin.people.countSingular', { count: headerTotal })
       : t('admin.people.countPlural', { count: headerTotal });
+
+  const filterOptions = [
+    { id: 'all' as const, label: t('admin.people.filterAll'), count: counts.all },
+    { id: 'active' as const, label: t('admin.people.filterActive'), count: counts.active },
+    {
+      id: 'suspended' as const,
+      label: t('admin.people.filterSuspended'),
+      count: counts.suspended,
+    },
+  ];
+
+  const activeFilterOption = filterOptions.find((o) => o.id === statusFilter);
 
   const openUserSheet = (user: AdminDirectoryUser) => {
     setSelectedUser(user);
@@ -153,102 +177,70 @@ export const PeopleArea: React.FC<PeopleAreaProps> = ({
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-6 space-y-4">
-      {/* Header matching People.dc.html */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-[26px] font-bold leading-tight text-gs-text tracking-tight">
-            {t('admin.people.title')}
-          </h2>
-          <p className="text-xs text-gs-muted mt-0.5 tabular-nums">{accountCountLabel}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void loadUsers(searchQuery)}
-          disabled={loading}
-          aria-label={t('admin.people.refreshAria')}
-          className="h-11 w-11 rounded-full border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field inline-flex items-center justify-center shrink-0 transition disabled:opacity-60"
-        >
-          <RotateCw
-            className={`w-[18px] h-[18px] ${loading ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-        </button>
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-3 pb-6 space-y-3">
+      {/* Header: title and account count only (refresh lives in shared top bar) */}
+      <div className="min-w-0">
+        <h2 className="text-[24px] sm:text-[26px] font-bold leading-tight text-gs-text tracking-tight">
+          {t('admin.people.title')}
+        </h2>
+        <p className="text-[13px] text-gs-muted mt-0.5 tabular-nums">{accountCountLabel}</p>
       </div>
 
-      {/* Search bar (Search button visible on mobile & desktop) */}
-      <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-        <div className="relative flex-1 min-w-0">
-          <Search
-            className="w-4 h-4 text-gs-muted absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={t('admin.people.searchPlaceholder')}
-            aria-label={t('admin.people.searchAria')}
-            className="w-full min-h-11 pl-10 pr-11 py-2 rounded-full bg-gs-field border border-transparent focus:border-gs-green text-sm text-gs-text placeholder:text-gs-muted focus:outline-none focus:ring-2 focus:ring-gs-green/25 transition"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery('');
-                void loadUsers('');
-              }}
-              aria-label={t('admin.people.clearSearchAria')}
-              className="absolute right-0 top-1/2 -translate-y-1/2 h-11 w-11 rounded-full flex items-center justify-center text-gs-muted hover:text-gs-text"
-            >
-              <X className="w-4 h-4" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-        <button
-          type="submit"
-          className="inline-flex min-h-11 px-4 sm:px-5 rounded-full bg-gs-green text-gs-surface text-xs font-semibold items-center justify-center shrink-0 hover:opacity-95 transition"
-        >
-          {t('admin.people.searchButton')}
-        </button>
-      </form>
-
-      {/* Filter chips: All, Active, Suspended */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
-        {(
-          [
-            { id: 'all' as const, label: t('admin.people.filterAll'), count: counts.all },
-            { id: 'active' as const, label: t('admin.people.filterActive'), count: counts.active },
-            {
-              id: 'suspended' as const,
-              label: t('admin.people.filterSuspended'),
-              count: counts.suspended,
-            },
-          ] as const
-        ).map((chip) => {
-          const isActive = statusFilter === chip.id;
-          return (
-            <button
-              key={chip.id}
-              type="button"
-              onClick={() => setStatusFilter(chip.id)}
-              className={`min-h-11 px-4 rounded-full text-[13px] font-semibold border whitespace-nowrap shrink-0 transition tabular-nums ${
-                isActive
-                  ? 'bg-gs-green text-gs-surface border-gs-green'
-                  : 'bg-gs-surface text-gs-text border-gs-border hover:bg-gs-field'
-              }`}
-            >
-              {chip.label}
-              {chip.id !== 'all' && chip.count > 0 ? ` (${chip.count})` : ''}
-            </button>
-          );
-        })}
-      </div>
+      {/* Search bar + single Filters button (shown only when there are 6+ accounts or active filter/search) */}
+      {showSearchAndFilters && (
+        <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0 flex items-center">
+            <Search
+              className="w-[18px] h-[18px] text-gs-muted absolute left-4 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              enterKeyHint="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t('admin.people.searchPlaceholder')}
+              aria-label={t('admin.people.searchAria')}
+              className="w-full min-h-11 pl-11 pr-11 rounded-full bg-gs-field border border-transparent focus:border-gs-green text-sm text-gs-text placeholder:text-gs-muted focus:outline-none focus:ring-2 focus:ring-gs-green/25 transition"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  void loadUsers('');
+                }}
+                aria-label={t('admin.people.clearSearchAria')}
+                className="absolute right-0 h-11 w-11 rounded-full flex items-center justify-center text-gs-muted hover:text-gs-text"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setFiltersOpen(true)}
+            aria-expanded={filtersOpen}
+            className={`min-h-11 px-3.5 rounded-full border text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition ${
+              statusFilter !== 'all'
+                ? 'bg-gs-green-tint border-gs-green text-gs-green'
+                : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-field'
+            }`}
+          >
+            <Filter className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              {statusFilter !== 'all' && activeFilterOption
+                ? activeFilterOption.label
+                : t('admin.people.filtersButton')}
+            </span>
+          </button>
+        </form>
+      )}
 
       {/* Mobile list of user cards (< 768px) */}
-      <div className="md:hidden space-y-2.5">
+      <div className="md:hidden space-y-3">
         {loading && usersList.length === 0 ? (
-          <div className="space-y-2.5" aria-busy="true">
+          <div className="space-y-3" aria-busy="true">
             {[0, 1, 2].map((i) => (
               <div
                 key={i}
@@ -423,6 +415,63 @@ export const PeopleArea: React.FC<PeopleAreaProps> = ({
           </div>
         )}
       </div>
+
+      {/* Status Filter Bottom Sheet */}
+      {filtersOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="people-filters-sheet-title"
+          className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-gs-text/45 backdrop-blur-[1px]"
+          onClick={() => setFiltersOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full md:max-w-sm bg-gs-surface rounded-t-3xl md:rounded-2xl border-t md:border border-gs-border p-5 pb-[max(20px,env(safe-area-inset-bottom))] space-y-3 shadow-xl"
+          >
+            <div aria-hidden="true" className="w-10 h-1 rounded-full bg-gs-border mx-auto md:hidden" />
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="people-filters-sheet-title" className="text-base font-bold text-gs-text">
+                {t('admin.people.filtersSheetTitle')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setFiltersOpen(false)}
+                aria-label={t('admin.people.filtersCloseAria')}
+                className="h-11 w-11 -mr-2 rounded-full flex items-center justify-center text-gs-muted hover:text-gs-text hover:bg-gs-field transition"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              {filterOptions.map((opt) => {
+                const selected = statusFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(opt.id);
+                      setFiltersOpen(false);
+                    }}
+                    className={`w-full min-h-11 px-4 rounded-xl border text-left flex items-center justify-between gap-3 text-sm transition tabular-nums ${
+                      selected
+                        ? 'bg-gs-green-tint border-gs-green text-gs-green font-bold'
+                        : 'bg-gs-surface border-gs-border text-gs-text font-medium hover:bg-gs-field'
+                    }`}
+                  >
+                    <span>
+                      {opt.label}
+                      {opt.count > 0 && opt.id !== 'all' ? ` (${opt.count})` : ''}
+                    </span>
+                    {selected && <Check className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* User Details Bottom Sheet (mobile) / Centered Dialog (desktop) */}
       {selectedUser && (

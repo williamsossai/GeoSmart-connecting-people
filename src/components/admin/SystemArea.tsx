@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCw, Search } from 'lucide-react';
+import { Check, Filter, Search, X } from 'lucide-react';
 import { getAdminDashboardDataFs } from '../../lib/firestore-repo.ts';
 import { adminListPaginatedLogsFs } from '../../lib/admin-repo.ts';
 import type { AdminAccessLogEntry } from '../../types.ts';
@@ -12,12 +12,14 @@ export type SystemSubSection = 'config' | 'activity' | 'logs';
 interface SystemAreaProps {
   subSection: SystemSubSection;
   onSubSectionChange: (next: SystemSubSection) => void;
+  refreshNonce?: number;
   onConfigChanged?: () => Promise<void> | void;
 }
 
 export const SystemArea: React.FC<SystemAreaProps> = ({
   subSection,
   onSubSectionChange,
+  refreshNonce = 0,
   onConfigChanged,
 }) => {
   const { t } = useTranslation();
@@ -28,7 +30,7 @@ export const SystemArea: React.FC<SystemAreaProps> = ({
   const [fallbackLogs, setFallbackLogs] = useState<any[]>([]);
   const [activityTypeFilter, setActivityTypeFilter] = useState<string>('all');
   const [activitySearch, setActivitySearch] = useState<string>('');
-  const [refreshing, setRefreshing] = useState(false);
+  const [activityFiltersOpen, setActivityFiltersOpen] = useState(false);
   const [configRefreshNonce, setConfigRefreshNonce] = useState(0);
   const loadedDirectoryRef = useRef(false);
 
@@ -100,21 +102,19 @@ export const SystemArea: React.FC<SystemAreaProps> = ({
     }
   }, [subSection, loadDirectoryAndActivity, loadAdminLogs]);
 
-  const handleRefreshArea = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      if (subSection === 'config') {
-        setConfigRefreshNonce((n) => n + 1);
-        await loadDirectoryAndActivity();
-      } else if (subSection === 'activity') {
-        await loadDirectoryAndActivity();
-      } else {
-        await loadAdminLogs(0, true);
-      }
-    } finally {
-      setRefreshing(false);
+  // Refresh only the currently active System sub-section when the shared top-bar refresh runs
+  useEffect(() => {
+    if (!refreshNonce) return;
+    if (subSection === 'config') {
+      setConfigRefreshNonce((n) => n + 1);
+      void loadDirectoryAndActivity();
+    } else if (subSection === 'activity') {
+      void loadDirectoryAndActivity();
+    } else {
+      void loadAdminLogs(0, true);
     }
-  }, [subSection, loadDirectoryAndActivity, loadAdminLogs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshNonce]);
 
   const activityEventTypes = useMemo(() => {
     const types = new Set<string>();
@@ -123,6 +123,9 @@ export const SystemArea: React.FC<SystemAreaProps> = ({
     }
     return Array.from(types).sort();
   }, [activity]);
+
+  const showActivitySearchAndFilters =
+    activity.length >= 6 || activitySearch.trim().length > 0 || activityTypeFilter !== 'all';
 
   const filteredActivity = useMemo(() => {
     const q = activitySearch.trim().toLowerCase();
@@ -189,51 +192,46 @@ export const SystemArea: React.FC<SystemAreaProps> = ({
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-6 space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-[26px] font-bold leading-tight text-gs-text tracking-tight">
-            {t('admin.system.title')}
-          </h2>
-          <p className="text-xs text-gs-muted mt-0.5">{t('admin.system.subtitle')}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void handleRefreshArea()}
-          disabled={refreshing || (subSection === 'logs' && logsLoadingMore)}
-          aria-label={t('admin.system.refreshAria')}
-          className="h-11 w-11 rounded-full border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field inline-flex items-center justify-center shrink-0 transition disabled:opacity-60"
-        >
-          <RotateCw
-            className={`w-[18px] h-[18px] ${
-              refreshing || (subSection === 'logs' && logsLoadingMore) ? 'animate-spin' : ''
-            }`}
-            aria-hidden="true"
-          />
-        </button>
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-3 pb-6 space-y-3">
+      {/* Header: title and subtitle only (refresh lives in shared top bar) */}
+      <div className="min-w-0">
+        <h2 className="text-[24px] sm:text-[26px] font-bold leading-tight text-gs-text tracking-tight">
+          {t('admin.system.title')}
+        </h2>
+        <p className="text-[13px] text-gs-muted mt-0.5">{t('admin.system.subtitle')}</p>
       </div>
 
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
+      {/* Text-only underline tabs with hidden scrollbars */}
+      <div
+        role="tablist"
+        aria-label={t('admin.system.title')}
+        className="flex items-center gap-5 overflow-x-auto gs-no-scrollbar border-b border-gs-border -mx-4 px-4 sm:mx-0 sm:px-0"
+      >
         {(
           [
             { id: 'config' as const, label: t('admin.system.chip.config') },
             { id: 'activity' as const, label: t('admin.system.chip.activity') },
             { id: 'logs' as const, label: t('admin.system.chip.logs') },
           ] as const
-        ).map((sub) => (
-          <button
-            key={sub.id}
-            type="button"
-            onClick={() => onSubSectionChange(sub.id)}
-            className={`min-h-11 px-4 rounded-full text-[13px] font-semibold border whitespace-nowrap shrink-0 transition ${
-              subSection === sub.id
-                ? 'bg-gs-green text-gs-surface border-gs-green'
-                : 'bg-gs-surface text-gs-text border-gs-border hover:bg-gs-field'
-            }`}
-          >
-            {sub.label}
-          </button>
-        ))}
+        ).map((sub) => {
+          const isSelected = subSection === sub.id;
+          return (
+            <button
+              key={sub.id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              onClick={() => onSubSectionChange(sub.id)}
+              className={`min-h-11 py-2.5 text-[13px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border-b-2 -mb-px transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gs-green ${
+                isSelected
+                  ? 'border-gs-green text-gs-green font-bold'
+                  : 'border-transparent text-gs-muted font-medium hover:text-gs-text'
+              }`}
+            >
+              <span>{sub.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {subSection === 'config' && (
@@ -249,37 +247,53 @@ export const SystemArea: React.FC<SystemAreaProps> = ({
 
       {subSection === 'activity' && (
         <div className="space-y-3">
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <div className="relative flex-1 min-w-0">
-              <Search
-                className="w-4 h-4 text-gs-muted absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                value={activitySearch}
-                onChange={(e) => setActivitySearch(e.target.value)}
-                placeholder={t('admin.system.activity.searchPlaceholder')}
-                aria-label={t('admin.system.activity.searchAria')}
-                className="w-full min-h-11 pl-10 pr-4 py-2 rounded-full bg-gs-field border border-transparent focus:border-gs-green text-sm text-gs-text placeholder:text-gs-muted focus:outline-none focus:ring-2 focus:ring-gs-green/25 transition"
-              />
+          {/* Search bar + single Filters button (shown when 6+ events or active search/filter) */}
+          {showActivitySearchAndFilters && (
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0 flex items-center">
+                <Search
+                  className="w-[18px] h-[18px] text-gs-muted absolute left-4 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={activitySearch}
+                  onChange={(e) => setActivitySearch(e.target.value)}
+                  placeholder={t('admin.system.activity.searchPlaceholder')}
+                  aria-label={t('admin.system.activity.searchAria')}
+                  className="w-full min-h-11 pl-11 pr-11 rounded-full bg-gs-field border border-transparent focus:border-gs-green text-sm text-gs-text placeholder:text-gs-muted focus:outline-none focus:ring-2 focus:ring-gs-green/25 transition"
+                />
+                {activitySearch && (
+                  <button
+                    type="button"
+                    onClick={() => setActivitySearch('')}
+                    aria-label={t('admin.system.activity.clearSearchAria')}
+                    className="absolute right-0 h-11 w-11 rounded-full text-gs-muted hover:text-gs-text flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivityFiltersOpen(true)}
+                aria-expanded={activityFiltersOpen}
+                aria-label={t('admin.system.activity.filterAria')}
+                className={`min-h-11 px-3.5 rounded-full border text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition max-w-[44%] ${
+                  activityTypeFilter !== 'all'
+                    ? 'bg-gs-green-tint border-gs-green text-gs-green'
+                    : 'bg-gs-surface border-gs-border text-gs-text hover:bg-gs-field'
+                }`}
+              >
+                <Filter className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {activityTypeFilter !== 'all'
+                    ? activityTypeFilter
+                    : t('admin.system.activity.filtersButton')}
+                </span>
+              </button>
             </div>
-            <select
-              value={activityTypeFilter}
-              onChange={(e) => setActivityTypeFilter(e.target.value)}
-              aria-label={t('admin.system.activity.filterAria')}
-              className="w-full sm:w-64 min-h-11 px-4 py-2 rounded-full bg-gs-field border border-transparent focus:border-gs-green text-[13px] font-semibold text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green/25"
-            >
-              <option value="all">
-                {t('admin.system.activity.allTypes', { count: activity.length })}
-              </option>
-              {activityEventTypes.map((evType) => (
-                <option key={evType} value={evType}>
-                  {evType}
-                </option>
-              ))}
-            </select>
-          </div>
+          )}
 
           {filteredActivity.length === 0 ? (
             <div className="rounded-2xl border border-gs-border bg-gs-surface p-6 text-center text-xs text-gs-muted">
@@ -288,7 +302,7 @@ export const SystemArea: React.FC<SystemAreaProps> = ({
           ) : (
             <>
               {/* Stacked cards below 768px */}
-              <div className="md:hidden space-y-2.5">
+              <div className="md:hidden space-y-3">
                 {filteredActivity.map((ev) => (
                   <div
                     key={ev.id}
@@ -353,6 +367,77 @@ export const SystemArea: React.FC<SystemAreaProps> = ({
                 </div>
               </div>
             </>
+          )}
+
+          {/* Event Type Filter Bottom Sheet */}
+          {activityFiltersOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="activity-filters-sheet-title"
+              className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-gs-text/45 backdrop-blur-[1px]"
+              onClick={() => setActivityFiltersOpen(false)}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full md:max-w-sm bg-gs-surface rounded-t-3xl md:rounded-2xl border-t md:border border-gs-border p-5 pb-[max(20px,env(safe-area-inset-bottom))] space-y-3 shadow-xl max-h-[80dvh] flex flex-col"
+              >
+                <div aria-hidden="true" className="w-10 h-1 rounded-full bg-gs-border mx-auto md:hidden shrink-0" />
+                <div className="flex items-center justify-between gap-2 shrink-0">
+                  <h3 id="activity-filters-sheet-title" className="text-base font-bold text-gs-text">
+                    {t('admin.system.activity.filtersSheetTitle')}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setActivityFiltersOpen(false)}
+                    aria-label={t('admin.system.activity.filtersCloseAria')}
+                    className="h-11 w-11 -mr-2 rounded-full flex items-center justify-center text-gs-muted hover:text-gs-text hover:bg-gs-field transition"
+                  >
+                    <X className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="space-y-1.5 overflow-y-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivityTypeFilter('all');
+                      setActivityFiltersOpen(false);
+                    }}
+                    className={`w-full min-h-11 px-4 rounded-xl border text-left flex items-center justify-between gap-3 text-sm transition tabular-nums ${
+                      activityTypeFilter === 'all'
+                        ? 'bg-gs-green-tint border-gs-green text-gs-green font-bold'
+                        : 'bg-gs-surface border-gs-border text-gs-text font-medium hover:bg-gs-field'
+                    }`}
+                  >
+                    <span>{t('admin.system.activity.allTypes', { count: activity.length })}</span>
+                    {activityTypeFilter === 'all' && (
+                      <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+                  {activityEventTypes.map((evType) => {
+                    const selected = activityTypeFilter === evType;
+                    return (
+                      <button
+                        key={evType}
+                        type="button"
+                        onClick={() => {
+                          setActivityTypeFilter(evType);
+                          setActivityFiltersOpen(false);
+                        }}
+                        className={`w-full min-h-11 px-4 rounded-xl border text-left flex items-center justify-between gap-3 text-sm transition ${
+                          selected
+                            ? 'bg-gs-green-tint border-gs-green text-gs-green font-bold'
+                            : 'bg-gs-surface border-gs-border text-gs-text font-medium hover:bg-gs-field'
+                        }`}
+                      >
+                        <span className="break-words">{evType}</span>
+                        {selected && <Check className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           )}
         </div>
       )}
