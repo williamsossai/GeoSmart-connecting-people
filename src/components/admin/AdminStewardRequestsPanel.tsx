@@ -41,9 +41,15 @@ import type {
   StewardRefereeStatus,
   StewardRequestRecord,
 } from '../../types.ts';
+import { useTranslation } from '../../i18n/LanguageContext.tsx';
 
 interface AdminStewardRequestsPanelProps {
   initialRequestId?: string | null;
+  initialSubView?: AdminStewardSubView;
+  openCreateCommunity?: boolean;
+  preselectedCommunityId?: string | null;
+  launchNonce?: number;
+  refreshNonce?: number;
   onChanged?: () => Promise<void> | void;
 }
 
@@ -62,13 +68,6 @@ function formatFileSize(bytes?: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function formatKindLabel(kind: string): string {
-  if (kind === 'clan') return 'Clan';
-  if (kind === 'association') return 'Association';
-  if (kind === 'other') return 'Other';
-  return 'Community';
 }
 
 function findDuplicateCommunityForRequest(
@@ -98,9 +97,18 @@ function findDuplicateCommunityForRequest(
 
 export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps> = ({
   initialRequestId = null,
+  initialSubView,
+  openCreateCommunity = false,
+  preselectedCommunityId = null,
+  launchNonce = 0,
+  refreshNonce = 0,
   onChanged,
 }) => {
-  const [subView, setSubView] = useState<AdminStewardSubView>('requests');
+  const { t } = useTranslation();
+
+  const [subView, setSubView] = useState<AdminStewardSubView>(
+    initialRequestId ? 'requests' : initialSubView || 'requests',
+  );
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('pending');
   const [loading, setLoading] = useState(true);
   const [requests, setRequests] = useState<StewardRequestRecord[]>([]);
@@ -123,12 +131,12 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
 
   // Invite a steward form
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteCommunityId, setInviteCommunityId] = useState('');
+  const [inviteCommunityId, setInviteCommunityId] = useState(preselectedCommunityId || '');
   const [inviteRole, setInviteRole] = useState<'steward' | 'founding_steward' | 'elder_advisor'>('steward');
   const [inviteMessage, setInviteMessage] = useState('');
 
   // Create community form (pilot admin creation)
-  const [showCreateCommunity, setShowCreateCommunity] = useState(false);
+  const [showCreateCommunity, setShowCreateCommunity] = useState(openCreateCommunity);
   const [newCommKind, setNewCommKind] = useState<Release2CommunityKind>('village');
   const [newCommName, setNewCommName] = useState('');
   const [newCommCountry, setNewCommCountry] = useState('');
@@ -143,6 +151,20 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
   const [communityStewardsMap, setCommunityStewardsMap] = useState<Record<string, CommunitySteward[]>>({});
   const [stewardActionReason, setStewardActionReason] = useState('');
 
+  const formatKindLabel = (kind: string): string => {
+    if (kind === 'clan') return t('admin.communities.kindClan');
+    if (kind === 'association') return t('admin.communities.kindAssociation');
+    if (kind === 'other') return t('admin.communities.kindOther');
+    return t('admin.communities.kindCommunity');
+  };
+
+  const formatStewardRoleLabel = (role: string): string => {
+    if (role === 'founding_steward') return t('admin.stewards.roleFounding');
+    if (role === 'elder_advisor') return t('admin.stewards.roleElder');
+    if (role === 'steward') return t('admin.stewards.roleSteward');
+    return role.replace('_', ' ');
+  };
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
@@ -156,22 +178,37 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
       setInvites(invs);
       setCommunities(comms);
     } catch {
-      setErrorMsg("We couldn't load steward requests right now. Please try refreshing.");
+      setErrorMsg(t('admin.stewards.loadError'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadAll();
-  }, [loadAll]);
+  }, [loadAll, refreshNonce]);
 
   useEffect(() => {
     if (initialRequestId) {
       setSelectedRequestId(initialRequestId);
       setSubView('requests');
+      setShowCreateCommunity(false);
     }
   }, [initialRequestId]);
+
+  useEffect(() => {
+    if (!launchNonce) return;
+    if (initialSubView) {
+      setSubView(initialSubView);
+      if (initialSubView !== 'requests') {
+        setSelectedRequestId(null);
+      }
+    }
+    if (preselectedCommunityId) {
+      setInviteCommunityId(preselectedCommunityId);
+    }
+    setShowCreateCommunity(Boolean(openCreateCommunity));
+  }, [launchNonce, initialSubView, openCreateCommunity, preselectedCommunityId]);
 
   useEffect(() => {
     return () => {
@@ -219,7 +256,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
         return { fileName, url, contentType };
       });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'This document could not be opened.');
+      setErrorMsg(err instanceof Error ? err.message : t('admin.stewards.openDocError'));
     } finally {
       setBusyKey(null);
     }
@@ -237,7 +274,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
       await adminUpdateStewardRequestRefereesFs(req.id, updated);
       setRequests((prev) => prev.map((item) => (item.id === req.id ? { ...item, referees: updated } : item)));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not update referee check.');
+      setErrorMsg(err instanceof Error ? err.message : t('admin.stewards.refereeUpdateError'));
     } finally {
       setBusyKey(null);
     }
@@ -255,14 +292,21 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
           activateCommunity: selectedRequest.requestKind === 'start_new' ? activateOnApprove : false,
         });
         setNoticeMsg(
-          `Approved ${selectedRequest.applicantName} as a vetted steward for ${selectedRequest.communityName}.`,
+          t('admin.stewards.approvedNotice', {
+            applicant: selectedRequest.applicantName,
+            community: selectedRequest.communityName,
+          }),
         );
       } else if (action === 'needs_info') {
         await adminAskMoreInfoStewardRequestFs(selectedRequest.id, reviewerNote.trim());
-        setNoticeMsg(`Sent a request for more information to ${selectedRequest.applicantName}.`);
+        setNoticeMsg(
+          t('admin.stewards.needsInfoNotice', { applicant: selectedRequest.applicantName }),
+        );
       } else {
         await adminDeclineStewardRequestFs(selectedRequest.id, reviewerNote.trim());
-        setNoticeMsg(`Declined steward request for ${selectedRequest.communityName}.`);
+        setNoticeMsg(
+          t('admin.stewards.declinedNotice', { community: selectedRequest.communityName }),
+        );
       }
       setReviewerNote('');
       setActivateOnApprove(false);
@@ -270,7 +314,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
       await loadAll();
       await onChanged?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not save this decision.');
+      setErrorMsg(err instanceof Error ? err.message : t('admin.stewards.saveDecisionError'));
     } finally {
       setBusyKey(null);
     }
@@ -280,7 +324,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
     e.preventDefault();
     const comm = communities.find((c) => c.id === inviteCommunityId);
     if (!comm) {
-      setErrorMsg('Choose a community before sending an invite.');
+      setErrorMsg(t('admin.stewards.chooseCommunityError'));
       return;
     }
     setBusyKey('send_invite');
@@ -296,13 +340,11 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
       });
       setInviteEmail('');
       setInviteMessage('');
-      setNoticeMsg(
-        `Steward invitation sent for ${comm.name}. They will become a vetted steward only after accepting.`,
-      );
+      setNoticeMsg(t('admin.stewards.inviteSentNotice', { community: comm.name }));
       await loadAll();
       await onChanged?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not send steward invite.');
+      setErrorMsg(err instanceof Error ? err.message : t('admin.stewards.inviteSendError'));
     } finally {
       setBusyKey(null);
     }
@@ -314,11 +356,11 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
     setNoticeMsg(null);
     try {
       await adminRevokeStewardInviteFs(inviteId, 'Revoked via Admin tools');
-      setNoticeMsg('Steward invitation revoked.');
+      setNoticeMsg(t('admin.stewards.inviteRevokedNotice'));
       await loadAll();
       await onChanged?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not revoke this invitation.');
+      setErrorMsg(err instanceof Error ? err.message : t('admin.stewards.inviteRevokeError'));
     } finally {
       setBusyKey(null);
     }
@@ -348,13 +390,11 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
       setNewCommDesc('');
       setNewCommRules('');
       setShowCreateCommunity(false);
-      setNoticeMsg(
-        `Created "${created.name}" as Pending. Invite vetted stewards from the Invite a steward tab, then activate when ready.`,
-      );
+      setNoticeMsg(t('admin.stewards.createdPendingNotice', { name: created.name }));
       await loadAll();
       await onChanged?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not create community.');
+      setErrorMsg(err instanceof Error ? err.message : t('admin.communities.errorCreateFailed'));
     } finally {
       setBusyKey(null);
     }
@@ -366,11 +406,11 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
     setNoticeMsg(null);
     try {
       await adminActivateCommunityFs(comm.id, `Activated "${comm.name}" via Admin tools`);
-      setNoticeMsg(`"${comm.name}" is now active.`);
+      setNoticeMsg(t('admin.stewards.activatedNotice', { name: comm.name }));
       await loadAll();
       await onChanged?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not activate community.');
+      setErrorMsg(err instanceof Error ? err.message : t('admin.communities.activateError'));
     } finally {
       setBusyKey(null);
     }
@@ -387,7 +427,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
       const list = await adminListCommunityStewardsFs(communityId);
       setCommunityStewardsMap((prev) => ({ ...prev, [communityId]: list }));
     } catch {
-      setErrorMsg('Could not load stewards for this community.');
+      setErrorMsg(t('admin.stewards.loadStewardsError'));
     }
   };
 
@@ -414,15 +454,15 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
       setStewardActionReason('');
       setNoticeMsg(
         mode === 'handover'
-          ? `Recorded stewardship handover for ${stew.personDisplayName}.`
-          : `Removed steward role for ${stew.personDisplayName}.`,
+          ? t('admin.stewards.handoverNotice', { name: stew.personDisplayName })
+          : t('admin.stewards.removedNotice', { name: stew.personDisplayName }),
       );
       const updated = await adminListCommunityStewardsFs(communityId);
       setCommunityStewardsMap((prev) => ({ ...prev, [communityId]: updated }));
       await loadAll();
       await onChanged?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not update steward role.');
+      setErrorMsg(err instanceof Error ? err.message : t('admin.stewards.updateRoleError'));
     } finally {
       setBusyKey(null);
     }
@@ -447,100 +487,98 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
         </div>
       )}
 
-      {/* Sub-navigation inside Admin tools -> Steward governance */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            setSubView('requests');
-            setSelectedRequestId(null);
-          }}
-          className={`min-h-11 px-4 py-2 rounded-full text-xs font-semibold border transition ${
-            subView === 'requests'
-              ? 'bg-gs-green text-gs-surface border-gs-green'
-              : 'bg-gs-surface text-gs-text border-gs-border hover:bg-gs-bg'
-          }`}
-        >
-          Steward requests{counts.pending > 0 ? ` (${counts.pending})` : ''}
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubView('invite')}
-          className={`min-h-11 px-4 py-2 rounded-full text-xs font-semibold border transition ${
-            subView === 'invite'
-              ? 'bg-gs-green text-gs-surface border-gs-green'
-              : 'bg-gs-surface text-gs-text border-gs-border hover:bg-gs-bg'
-          }`}
-        >
-          Invite a steward
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubView('communities')}
-          className={`min-h-11 px-4 py-2 rounded-full text-xs font-semibold border transition ${
-            subView === 'communities'
-              ? 'bg-gs-green text-gs-surface border-gs-green'
-              : 'bg-gs-surface text-gs-text border-gs-border hover:bg-gs-bg'
-          }`}
-        >
-          Communities &amp; stewards ({communities.length})
-        </button>
-      </div>
-
       {/* ============================================================
           VIEW 1: STEWARD REQUESTS QUEUE & REVIEW SCREEN
          ============================================================ */}
       {subView === 'requests' && !selectedRequest && (
-        <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gs-border pb-4">
+        <div className="space-y-4">
+          {/* Top action bar with prominent Invite a steward button */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="text-lg font-bold text-gs-text">Steward requests</h2>
-              <p className="text-xs text-gs-muted mt-0.5">
-                Review requests to start a community or join as a vetted steward. Requests and proof documents are private to the applicant and reviewers.
-              </p>
+              <h3 className="text-base font-bold text-gs-text">{t('admin.stewards.heading')}</h3>
+              <p className="text-xs text-gs-muted mt-0.5">{t('admin.stewards.subtitle')}</p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              {(
-                [
-                  { id: 'pending' as const, label: 'Pending', count: counts.pending },
-                  { id: 'needs_info' as const, label: 'Needs info', count: counts.needsInfo },
-                  { id: 'decided' as const, label: 'Decided', count: counts.decided },
-                ] as const
-              ).map((chip) => (
-                <button
-                  key={chip.id}
-                  type="button"
-                  onClick={() => setQueueFilter(chip.id)}
-                  className={`min-h-11 px-3.5 py-2 rounded-full text-xs font-semibold border transition ${
-                    queueFilter === chip.id
-                      ? 'bg-gs-green-soft text-gs-green border-gs-green'
-                      : 'bg-gs-bg text-gs-text border-gs-border hover:bg-gs-surface'
-                  }`}
-                >
-                  {chip.label} ({chip.count})
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedRequestId(null);
+                  setSubView('invite');
+                }}
+                className="min-h-11 px-4 py-2 rounded-full bg-gs-green text-gs-surface text-xs font-bold hover:opacity-95 inline-flex items-center justify-center gap-1.5 transition"
+              >
+                <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{t('admin.stewards.inviteButton')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedRequestId(null);
+                  setSubView('communities');
+                }}
+                className="min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface text-gs-text text-xs font-semibold hover:bg-gs-field inline-flex items-center justify-center gap-1.5 transition"
+              >
+                <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{t('admin.stewards.rostersButton', { count: communities.length })}</span>
+              </button>
             </div>
           </div>
 
+          {/* Queue filter chips */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
+            {(
+              [
+                { id: 'pending' as const, label: t('admin.stewards.filterPending'), count: counts.pending },
+                { id: 'needs_info' as const, label: t('admin.stewards.filterNeedsInfo'), count: counts.needsInfo },
+                { id: 'decided' as const, label: t('admin.stewards.filterDecided'), count: counts.decided },
+              ] as const
+            ).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setQueueFilter(chip.id)}
+                className={`min-h-11 px-3.5 py-2 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition ${
+                  queueFilter === chip.id
+                    ? 'bg-gs-green-tint text-gs-green border-gs-green'
+                    : 'bg-gs-surface text-gs-text border-gs-border hover:bg-gs-field'
+                }`}
+              >
+                {chip.label} ({chip.count})
+              </button>
+            ))}
+          </div>
+
           {loading ? (
-            <p className="text-sm text-gs-muted py-8 text-center">Loading steward requests…</p>
+            <div className="space-y-2.5" aria-busy="true">
+              {[0, 1, 2].map((i) => (
+                <div
+                  key={i}
+                  className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-2 animate-pulse"
+                >
+                  <div className="h-4 w-44 rounded bg-gs-field" />
+                  <div className="h-3 w-64 rounded bg-gs-field" />
+                  <div className="h-3 w-36 rounded bg-gs-field" />
+                </div>
+              ))}
+            </div>
           ) : filteredRequests.length === 0 ? (
-            <div className="rounded-xl border border-gs-border bg-gs-bg p-8 text-center space-y-2">
+            <div className="rounded-2xl border border-gs-border bg-gs-surface p-8 text-center space-y-3">
               <ShieldCheck className="w-8 h-8 text-gs-muted mx-auto" />
-              <p className="text-sm font-semibold text-gs-text">
-                {queueFilter === 'pending'
-                  ? 'No pending steward requests'
-                  : queueFilter === 'needs_info'
-                    ? 'No requests waiting for more information'
-                    : 'No decided requests yet'}
-              </p>
-              <p className="text-xs text-gs-muted max-w-md mx-auto">
-                During the pilot, platform administrators can create communities and invite stewards directly using the Invite a steward tab.
-              </p>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-gs-text">
+                  {queueFilter === 'pending'
+                    ? t('admin.stewards.emptyPending')
+                    : queueFilter === 'needs_info'
+                      ? t('admin.stewards.emptyNeedsInfo')
+                      : t('admin.stewards.emptyDecided')}
+                </p>
+                <p className="text-xs text-gs-muted max-w-md mx-auto">
+                  {t('admin.stewards.emptyHint')}
+                </p>
+              </div>
             </div>
           ) : (
-            <div className="divide-y divide-gs-border rounded-xl border border-gs-border overflow-hidden">
+            <div className="space-y-2.5">
               {filteredRequests.map((req) => {
                 const dup = findDuplicateCommunityForRequest(req, communities);
                 return (
@@ -552,46 +590,60 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                       setReviewerNote(req.reviewerMessage || '');
                       setActivateOnApprove(false);
                     }}
-                    className="w-full text-left p-4 bg-gs-surface hover:bg-gs-bg transition flex items-start justify-between gap-3"
+                    className="w-full text-left p-4 rounded-2xl border border-gs-border bg-gs-surface hover:bg-gs-field/50 transition flex items-start justify-between gap-3"
                   >
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-bold text-gs-text break-words">
+                        <span className="text-[15px] font-bold text-gs-text break-words">
                           {req.communityName}
                         </span>
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gs-bg text-gs-muted border border-gs-border">
-                          {req.requestKind === 'join_steward' ? 'Join as steward' : `New ${formatKindLabel(req.communityKind)}`}
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-gs-bg text-gs-muted border border-gs-border">
+                          {req.requestKind === 'join_steward'
+                            ? t('admin.stewards.joinAsSteward')
+                            : t('admin.stewards.newKind', { kind: formatKindLabel(req.communityKind) })}
                         </span>
+                        {req.status === 'pending' && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-gs-warning-bg text-gs-warning-fg">
+                            {t('admin.stewards.statusPendingReview')}
+                          </span>
+                        )}
                         {req.status === 'approved' && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gs-success-bg text-gs-success-fg">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-gs-success-bg text-gs-success-fg">
                             <CheckCircle2 className="w-3 h-3" />
-                            Approved
+                            {t('admin.stewards.statusApproved')}
                           </span>
                         )}
                         {req.status === 'declined' && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gs-error-bg text-gs-error-fg">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-gs-error-bg text-gs-error-fg">
                             <XCircle className="w-3 h-3" />
-                            Declined
+                            {t('admin.stewards.statusDeclined')}
                           </span>
                         )}
                         {req.status === 'needs_info' && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gs-warning-bg text-gs-warning-fg">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-gs-warning-bg text-gs-warning-fg">
                             <Clock className="w-3 h-3" />
-                            Needs info
+                            {t('admin.stewards.statusNeedsInfo')}
                           </span>
                         )}
                       </div>
                       <p className="text-xs text-gs-muted break-words">
                         <span className="font-semibold text-gs-text">{req.applicantName}</span> · {req.placeName}
-                        {req.createdAt ? ` · Sent ${formatShortDate(req.createdAt)}` : ''}
+                        {req.createdAt
+                          ? ` · ${t('admin.stewards.sentDate', { date: formatShortDate(req.createdAt) })}`
+                          : ''}
                       </p>
                       <p className="text-xs text-gs-muted">
-                        {req.evidenceFiles.length} proof {req.evidenceFiles.length === 1 ? 'document' : 'documents'} · {req.referees.length} referees
+                        {t(
+                          req.evidenceFiles.length === 1
+                            ? 'admin.stewards.evidenceAndRefereesSingular'
+                            : 'admin.stewards.evidenceAndRefereesPlural',
+                          { docs: req.evidenceFiles.length, refs: req.referees.length },
+                        )}
                       </p>
                       {dup && (
                         <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gs-warning-bg text-gs-warning-fg text-xs font-medium mt-1">
                           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                          <span>A community already exists for {dup.village || dup.name}</span>
+                          <span>{t('admin.stewards.duplicateBanner', { place: dup.village || dup.name })}</span>
                         </div>
                       )}
                     </div>
@@ -615,7 +667,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
             className="min-h-11 inline-flex items-center gap-2 text-sm font-semibold text-gs-green hover:underline"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Back to steward requests</span>
+            <span>{t('admin.stewards.backToRequests')}</span>
           </button>
 
           {selectedDuplicate && (
@@ -623,10 +675,23 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
               <AlertTriangle className="w-5 h-5 text-gs-warning-fg shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <p className="text-sm font-bold text-gs-warning-fg">
-                  A community already exists for {selectedDuplicate.village || selectedRequest.placeName}
+                  {t('admin.stewards.duplicateBanner', {
+                    place: selectedDuplicate.village || selectedRequest.placeName,
+                  })}
                 </p>
                 <p className="text-xs text-gs-warning-fg mt-0.5 break-words">
-                  Existing record: <span className="font-semibold">{selectedDuplicate.name}</span> ({selectedDuplicate.status === 'active' ? 'Active' : 'Pending'}, {selectedDuplicate.stewardCount} vetted {selectedDuplicate.stewardCount === 1 ? 'steward' : 'stewards'}). Ask the applicant to join the existing community as a steward instead of creating a duplicate.
+                  {t('admin.stewards.duplicateDetail', {
+                    name: selectedDuplicate.name,
+                    status:
+                      selectedDuplicate.status === 'active'
+                        ? t('admin.communities.statusActive')
+                        : t('admin.communities.statusPending'),
+                    count: selectedDuplicate.stewardCount,
+                    stewardWord:
+                      selectedDuplicate.stewardCount === 1
+                        ? t('admin.stewards.stewardSingular')
+                        : t('admin.stewards.stewardPlural'),
+                  })}
                 </p>
               </div>
             </div>
@@ -634,7 +699,9 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
 
           {/* Applicant Card */}
           <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wide text-gs-muted">Applicant</h3>
+            <h3 className="text-xs font-bold uppercase tracking-wide text-gs-muted">
+              {t('admin.stewards.applicantHeading')}
+            </h3>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-base font-bold text-gs-text break-words">
@@ -642,49 +709,52 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                 </p>
                 <p className="text-xs text-gs-muted break-all">{selectedRequest.applicantEmail}</p>
                 <p className="text-xs text-gs-muted mt-1">
-                  Origin: <span className="text-gs-text font-medium">{selectedRequest.applicantOriginPlace}</span>
+                  {t('admin.stewards.originLabel')}{' '}
+                  <span className="text-gs-text font-medium">{selectedRequest.applicantOriginPlace}</span>
                 </p>
               </div>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gs-success-bg text-gs-success-fg text-xs font-semibold self-start">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                Verified email
+                {t('admin.stewards.verifiedEmail')}
               </span>
             </div>
           </div>
 
           {/* Request Details Card */}
           <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wide text-gs-muted">Request details</h3>
+            <h3 className="text-xs font-bold uppercase tracking-wide text-gs-muted">
+              {t('admin.stewards.detailsHeading')}
+            </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <div>
-                <p className="text-xs text-gs-muted">Request type</p>
+                <p className="text-xs text-gs-muted">{t('admin.stewards.requestTypeLabel')}</p>
                 <p className="font-semibold text-gs-text">
                   {selectedRequest.requestKind === 'join_steward'
-                    ? 'Join an existing community as steward'
-                    : 'Start a new community'}
+                    ? t('admin.stewards.requestTypeJoin')
+                    : t('admin.stewards.requestTypeStart')}
                 </p>
               </div>
               <div>
-                <p className="text-xs text-gs-muted">Kind</p>
+                <p className="text-xs text-gs-muted">{t('admin.communities.fieldKind')}</p>
                 <p className="font-semibold text-gs-text">
                   {formatKindLabel(selectedRequest.communityKind)}
                 </p>
               </div>
               <div>
-                <p className="text-xs text-gs-muted">Community name</p>
+                <p className="text-xs text-gs-muted">{t('admin.communities.fieldName')}</p>
                 <p className="font-semibold text-gs-text break-words">
                   {selectedRequest.communityName}
                 </p>
               </div>
               <div>
-                <p className="text-xs text-gs-muted">Place</p>
+                <p className="text-xs text-gs-muted">{t('admin.stewards.placeLabel')}</p>
                 <p className="font-semibold text-gs-text break-words">
                   {selectedRequest.placeName}
                 </p>
               </div>
             </div>
             <div className="pt-2 border-t border-gs-border">
-              <p className="text-xs text-gs-muted mb-1">Why they are the right steward</p>
+              <p className="text-xs text-gs-muted mb-1">{t('admin.stewards.whyStewardLabel')}</p>
               <p className="text-sm text-gs-text whitespace-pre-wrap break-words leading-relaxed">
                 {selectedRequest.reason}
               </p>
@@ -694,7 +764,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
           {/* Evidence Files Card */}
           <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wide text-gs-muted">
-              Proof documents ({selectedRequest.evidenceFiles.length})
+              {t('admin.stewards.proofDocsHeading', { count: selectedRequest.evidenceFiles.length })}
             </h3>
             <div className="divide-y divide-gs-border rounded-xl border border-gs-border overflow-hidden">
               {selectedRequest.evidenceFiles.map((file) => (
@@ -708,7 +778,9 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                       <p className="text-sm font-semibold text-gs-text truncate">{file.fileName}</p>
                       <p className="text-xs text-gs-muted">
                         {formatFileSize(file.sizeBytes)}
-                        {file.uploadedAtIso ? ` · Uploaded ${formatShortDate(file.uploadedAtIso)}` : ''}
+                        {file.uploadedAtIso
+                          ? ` · ${t('admin.stewards.uploadedDate', { date: formatShortDate(file.uploadedAtIso) })}`
+                          : ''}
                       </p>
                     </div>
                   </div>
@@ -716,9 +788,9 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                     type="button"
                     disabled={busyKey === `ev_${file.id}`}
                     onClick={() => void handleOpenEvidence(selectedRequest.id, file.id, file.fileName)}
-                    className="min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface text-xs font-semibold text-gs-text hover:bg-gs-green-soft hover:text-gs-green shrink-0 disabled:opacity-60"
+                    className="min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface text-xs font-semibold text-gs-text hover:bg-gs-green-tint hover:text-gs-green shrink-0 disabled:opacity-60"
                   >
-                    {busyKey === `ev_${file.id}` ? 'Opening…' : 'Open'}
+                    {busyKey === `ev_${file.id}` ? t('admin.stewards.opening') : t('admin.stewards.open')}
                   </button>
                 </div>
               ))}
@@ -727,7 +799,9 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
 
           {/* Referees Card */}
           <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wide text-gs-muted">Referees</h3>
+            <h3 className="text-xs font-bold uppercase tracking-wide text-gs-muted">
+              {t('admin.stewards.refereesHeading')}
+            </h3>
             <div className="space-y-3">
               {selectedRequest.referees.map((ref, idx) => (
                 <div
@@ -741,9 +815,9 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                   <div className="flex flex-wrap gap-2">
                     {(
                       [
-                        { id: 'not_contacted' as const, label: 'Not yet contacted' },
-                        { id: 'confirmed' as const, label: 'Confirmed' },
-                        { id: 'unconfirmed' as const, label: 'Unconfirmed' },
+                        { id: 'not_contacted' as const, label: t('admin.stewards.refNotContacted') },
+                        { id: 'confirmed' as const, label: t('admin.stewards.refConfirmed') },
+                        { id: 'unconfirmed' as const, label: t('admin.stewards.refUnconfirmed') },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -776,16 +850,18 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
           {/* Decision Controls */}
           {selectedRequest.status === 'pending' || selectedRequest.status === 'needs_info' ? (
             <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-4">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-gs-muted">Decision</h3>
+              <h3 className="text-xs font-bold uppercase tracking-wide text-gs-muted">
+                {t('admin.stewards.decisionHeading')}
+              </h3>
               <div>
                 <label className="block text-xs font-semibold text-gs-text mb-1.5">
-                  Message to applicant (required if asking for more information or declining)
+                  {t('admin.stewards.messageLabel')}
                 </label>
                 <textarea
                   rows={3}
                   value={reviewerNote}
                   onChange={(e) => setReviewerNote(e.target.value)}
-                  placeholder="Write a clear, helpful message for the applicant…"
+                  placeholder={t('admin.stewards.messagePlaceholder')}
                   className="w-full px-3.5 py-2.5 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
                 />
               </div>
@@ -798,10 +874,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                     onChange={(e) => setActivateOnApprove(e.target.checked)}
                     className="mt-0.5 w-4 h-4 accent-gs-green"
                   />
-                  <span>
-                    Activate this community immediately on approval (otherwise it starts as{' '}
-                    <strong>Pending</strong> until you activate it).
-                  </span>
+                  <span>{t('admin.stewards.activateOnApproveLabel')}</span>
                 </label>
               )}
 
@@ -812,7 +885,9 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                   onClick={() => void handleDecision('approve')}
                   className="min-h-11 px-5 py-2.5 rounded-full bg-gs-green text-gs-surface text-sm font-semibold hover:opacity-95 disabled:opacity-60"
                 >
-                  {busyKey === 'decide_approve' ? 'Approving…' : 'Approve'}
+                  {busyKey === 'decide_approve'
+                    ? t('admin.stewards.approving')
+                    : t('admin.stewards.approve')}
                 </button>
                 <button
                   type="button"
@@ -820,7 +895,9 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                   onClick={() => void handleDecision('needs_info')}
                   className="min-h-11 px-5 py-2.5 rounded-full border border-gs-border bg-gs-surface text-gs-text text-sm font-semibold hover:bg-gs-bg disabled:opacity-60"
                 >
-                  {busyKey === 'decide_needs_info' ? 'Sending…' : 'Ask for more information'}
+                  {busyKey === 'decide_needs_info'
+                    ? t('admin.stewards.sending')
+                    : t('admin.stewards.askMoreInfo')}
                 </button>
                 <button
                   type="button"
@@ -828,13 +905,17 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                   onClick={() => void handleDecision('decline')}
                   className="min-h-11 px-5 py-2.5 rounded-full border border-gs-error-fg bg-gs-surface text-gs-error-fg text-sm font-semibold hover:bg-gs-error-bg disabled:opacity-60"
                 >
-                  {busyKey === 'decide_decline' ? 'Declining…' : 'Decline'}
+                  {busyKey === 'decide_decline'
+                    ? t('admin.stewards.declining')
+                    : t('admin.stewards.decline')}
                 </button>
               </div>
             </div>
           ) : (
             <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-2">
-              <p className="text-xs font-bold uppercase tracking-wide text-gs-muted">Recorded decision</p>
+              <p className="text-xs font-bold uppercase tracking-wide text-gs-muted">
+                {t('admin.stewards.recordedDecision')}
+              </p>
               <p className="text-sm font-semibold text-gs-text capitalize">{selectedRequest.status}</p>
               {selectedRequest.reviewerMessage && (
                 <p className="text-sm text-gs-muted break-words">{selectedRequest.reviewerMessage}</p>
@@ -848,36 +929,55 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
           VIEW 2: INVITE A STEWARD (Pilot Direct Invitation)
          ============================================================ */}
       {subView === 'invite' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedRequestId(null);
+                setSubView('requests');
+              }}
+              className="min-h-11 inline-flex items-center gap-2 text-sm font-semibold text-gs-green hover:underline"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>{t('admin.stewards.backToRequests')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubView('communities')}
+              className="min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface text-gs-text text-xs font-semibold hover:bg-gs-field inline-flex items-center gap-1.5 transition"
+            >
+              <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t('admin.stewards.rostersButton', { count: communities.length })}</span>
+            </button>
+          </div>
           <form
             onSubmit={handleSendStewardInvite}
             className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-4"
           >
             <div className="border-b border-gs-border pb-3">
-              <h2 className="text-lg font-bold text-gs-text">Invite a steward</h2>
-              <p className="text-xs text-gs-muted mt-0.5">
-                Invite a vetted person to steward a community. They become a steward only after they sign in with this email address and accept.
-              </p>
+              <h2 className="text-lg font-bold text-gs-text">{t('admin.stewards.inviteHeading')}</h2>
+              <p className="text-xs text-gs-muted mt-0.5">{t('admin.stewards.inviteSubtitle')}</p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gs-text mb-1.5">
-                  Email address
+                  {t('admin.stewards.emailLabel')}
                 </label>
                 <input
                   type="email"
                   required
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="steward@example.com"
+                  placeholder={t('admin.stewards.emailPlaceholder')}
                   className="w-full min-h-11 px-3.5 py-2.5 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-gs-text mb-1.5">
-                  Community
+                  {t('admin.stewards.communityLabel')}
                 </label>
                 <select
                   required
@@ -885,10 +985,17 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                   onChange={(e) => setInviteCommunityId(e.target.value)}
                   className="w-full min-h-11 px-3.5 py-2.5 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
                 >
-                  <option value="">Choose a community…</option>
+                  <option value="">{t('admin.stewards.chooseCommunity')}</option>
                   {communities.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name} ({c.status === 'active' ? 'Active' : 'Pending'} · {c.stewardCount} stewards)
+                      {t('admin.stewards.communityOption', {
+                        name: c.name,
+                        status:
+                          c.status === 'active'
+                            ? t('admin.communities.statusActive')
+                            : t('admin.communities.statusPending'),
+                        count: c.stewardCount,
+                      })}
                     </option>
                   ))}
                 </select>
@@ -897,7 +1004,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
 
             <div>
               <label className="block text-xs font-semibold text-gs-text mb-1.5">
-                Steward role
+                {t('admin.stewards.roleLabel')}
               </label>
               <select
                 value={inviteRole}
@@ -906,31 +1013,29 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                 }
                 className="w-full sm:w-72 min-h-11 px-3.5 py-2.5 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
               >
-                <option value="steward">Steward</option>
-                <option value="founding_steward">Founding steward</option>
-                <option value="elder_advisor">Elder advisor</option>
+                <option value="steward">{t('admin.stewards.roleSteward')}</option>
+                <option value="founding_steward">{t('admin.stewards.roleFounding')}</option>
+                <option value="elder_advisor">{t('admin.stewards.roleElder')}</option>
               </select>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-gs-text mb-1.5">
-                Message (optional)
+                {t('admin.stewards.optionalMessageLabel')}
               </label>
               <textarea
                 rows={3}
                 maxLength={600}
                 value={inviteMessage}
                 onChange={(e) => setInviteMessage(e.target.value)}
-                placeholder="Add a short note welcoming them as a steward…"
+                placeholder={t('admin.stewards.optionalMessagePlaceholder')}
                 className="w-full px-3.5 py-2.5 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl focus:outline-none focus:ring-2 focus:ring-gs-green"
               />
             </div>
 
             <div className="rounded-xl border border-gs-border bg-gs-bg p-3.5 text-xs text-gs-muted flex items-start gap-2.5">
               <ShieldCheck className="w-4 h-4 text-gs-green shrink-0 mt-0.5" />
-              <span>
-                The invited person becomes a steward only after they accept in GeoSmart. Communities need at least two vetted stewards before sensitive actions (approving opportunities, publishing leaders, removing members, or handing over stewardship) can go through.
-              </span>
+              <span>{t('admin.stewards.dualStewardNote')}</span>
             </div>
 
             <button
@@ -939,15 +1044,21 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
               className="min-h-11 px-6 py-2.5 rounded-full bg-gs-green text-gs-surface text-sm font-semibold hover:opacity-95 disabled:opacity-60 inline-flex items-center gap-2"
             >
               <Mail className="w-4 h-4" />
-              <span>{busyKey === 'send_invite' ? 'Sending invite…' : 'Send invite'}</span>
+              <span>
+                {busyKey === 'send_invite'
+                  ? t('admin.stewards.sendingInvite')
+                  : t('admin.stewards.sendInvite')}
+              </span>
             </button>
           </form>
 
           {/* Sent Steward Invitations */}
           <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-4">
-            <h3 className="text-base font-bold text-gs-text">Sent steward invitations ({invites.length})</h3>
+            <h3 className="text-base font-bold text-gs-text">
+              {t('admin.stewards.sentInvitesHeading', { count: invites.length })}
+            </h3>
             {invites.length === 0 ? (
-              <p className="text-sm text-gs-muted py-4">No steward invitations have been sent yet.</p>
+              <p className="text-sm text-gs-muted py-4">{t('admin.stewards.noInvitesYet')}</p>
             ) : (
               <div className="divide-y divide-gs-border rounded-xl border border-gs-border overflow-hidden">
                 {invites.map((inv) => (
@@ -968,17 +1079,19 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                           }`}
                         >
                           {inv.status === 'pending'
-                            ? 'Waiting for acceptance'
+                            ? t('admin.stewards.inviteWaiting')
                             : inv.status === 'accepted'
-                              ? 'Accepted'
+                              ? t('admin.stewards.inviteAccepted')
                               : inv.status === 'declined'
-                                ? 'Declined'
-                                : 'Revoked'}
+                                ? t('admin.stewards.inviteDeclined')
+                                : t('admin.stewards.inviteRevoked')}
                         </span>
                       </div>
                       <p className="text-xs text-gs-muted break-words">
-                        {inv.communityName} · {inv.role.replace('_', ' ')}
-                        {inv.createdAt ? ` · Sent ${formatShortDate(inv.createdAt)}` : ''}
+                        {inv.communityName} · {formatStewardRoleLabel(inv.role)}
+                        {inv.createdAt
+                          ? ` · ${t('admin.stewards.sentDate', { date: formatShortDate(inv.createdAt) })}`
+                          : ''}
                       </p>
                     </div>
                     {inv.status === 'pending' && (
@@ -988,7 +1101,9 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                         onClick={() => void handleRevokeInvite(inv.id)}
                         className="min-h-11 px-4 py-2 rounded-full border border-gs-error-fg bg-gs-surface text-gs-error-fg text-xs font-semibold hover:bg-gs-error-bg shrink-0 disabled:opacity-60"
                       >
-                        {busyKey === `revoke_${inv.id}` ? 'Revoking…' : 'Revoke'}
+                        {busyKey === `revoke_${inv.id}`
+                          ? t('admin.stewards.revoking')
+                          : t('admin.stewards.revoke')}
                       </button>
                     )}
                   </div>
@@ -1003,14 +1118,33 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
           VIEW 3: COMMUNITIES & VETTED STEWARDS (Pilot Creation + Activation)
          ============================================================ */}
       {subView === 'communities' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedRequestId(null);
+                setSubView('requests');
+              }}
+              className="min-h-11 inline-flex items-center gap-2 text-sm font-semibold text-gs-green hover:underline"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>{t('admin.stewards.backToRequests')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubView('invite')}
+              className="min-h-11 px-4 py-2 rounded-full bg-gs-green text-gs-surface text-xs font-bold hover:opacity-95 inline-flex items-center gap-1.5 transition"
+            >
+              <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>{t('admin.stewards.inviteButton')}</span>
+            </button>
+          </div>
           <div className="bg-gs-surface rounded-2xl border border-gs-border p-4 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-bold text-gs-text">Communities &amp; vetted stewards</h2>
-                <p className="text-xs text-gs-muted mt-0.5">
-                  Only platform administrators can create or activate a community. Communities start as Pending until activated and show “Verified by GeoSmart” once a vetted steward is in place.
-                </p>
+                <h2 className="text-lg font-bold text-gs-text">{t('admin.stewards.rostersHeading')}</h2>
+                <p className="text-xs text-gs-muted mt-0.5">{t('admin.stewards.rostersSubtitle')}</p>
               </div>
               <button
                 type="button"
@@ -1018,7 +1152,11 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                 className="min-h-11 px-4 py-2 rounded-full bg-gs-green text-gs-surface text-xs font-semibold hover:opacity-95 inline-flex items-center justify-center gap-1.5 shrink-0"
               >
                 <Plus className="w-4 h-4" />
-                <span>{showCreateCommunity ? 'Close form' : 'Create community'}</span>
+                <span>
+                  {showCreateCommunity
+                    ? t('admin.stewards.closeForm')
+                    : t('admin.communities.createFull')}
+                </span>
               </button>
             </div>
 
@@ -1027,91 +1165,107 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                 onSubmit={handleCreateCommunity}
                 className="rounded-xl border border-gs-border bg-gs-bg p-4 space-y-3"
               >
-                <p className="text-sm font-bold text-gs-text">Create a new community</p>
+                <p className="text-sm font-bold text-gs-text">{t('admin.stewards.createNewHeading')}</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-gs-text mb-1">Kind</label>
+                    <label className="block text-xs font-semibold text-gs-text mb-1">
+                      {t('admin.communities.fieldKind')}
+                    </label>
                     <select
                       value={newCommKind}
                       onChange={(e) => setNewCommKind(e.target.value as Release2CommunityKind)}
                       className="w-full min-h-11 px-3 py-2 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl"
                     >
-                      <option value="village">Community</option>
-                      <option value="clan">Clan</option>
-                      <option value="association">Association</option>
-                      <option value="other">Other</option>
+                      <option value="village">{t('admin.communities.kindCommunity')}</option>
+                      <option value="clan">{t('admin.communities.kindClan')}</option>
+                      <option value="association">{t('admin.communities.kindAssociation')}</option>
+                      <option value="other">{t('admin.communities.kindOther')}</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-gs-text mb-1">Community name</label>
+                    <label className="block text-xs font-semibold text-gs-text mb-1">
+                      {t('admin.communities.fieldName')}
+                    </label>
                     <input
                       type="text"
                       required
                       value={newCommName}
                       onChange={(e) => setNewCommName(e.target.value)}
-                      placeholder="e.g. Aboh Town Community"
+                      placeholder={t('admin.stewards.nameExample')}
                       className="w-full min-h-11 px-3 py-2 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-gs-text mb-1">Country</label>
+                    <label className="block text-xs font-semibold text-gs-text mb-1">
+                      {t('admin.communities.fieldCountry')}
+                    </label>
                     <input
                       type="text"
                       required
                       value={newCommCountry}
                       onChange={(e) => setNewCommCountry(e.target.value)}
-                      placeholder="e.g. Nigeria"
+                      placeholder={t('admin.stewards.countryExample')}
                       className="w-full min-h-11 px-3 py-2 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-gs-text mb-1">State or region</label>
+                    <label className="block text-xs font-semibold text-gs-text mb-1">
+                      {t('admin.communities.fieldRegion')}
+                    </label>
                     <input
                       type="text"
                       value={newCommRegion}
                       onChange={(e) => setNewCommRegion(e.target.value)}
-                      placeholder="e.g. Delta State"
+                      placeholder={t('admin.stewards.regionExample')}
                       className="w-full min-h-11 px-3 py-2 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-gs-text mb-1">District or LGA</label>
+                    <label className="block text-xs font-semibold text-gs-text mb-1">
+                      {t('admin.communities.fieldDistrict')}
+                    </label>
                     <input
                       type="text"
                       value={newCommDistrict}
                       onChange={(e) => setNewCommDistrict(e.target.value)}
-                      placeholder="e.g. Ndokwa East"
+                      placeholder={t('admin.stewards.districtExample')}
                       className="w-full min-h-11 px-3 py-2 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-gs-text mb-1">Town or village</label>
+                    <label className="block text-xs font-semibold text-gs-text mb-1">
+                      {t('admin.communities.fieldVillage')}
+                    </label>
                     <input
                       type="text"
                       value={newCommVillage}
                       onChange={(e) => setNewCommVillage(e.target.value)}
-                      placeholder="e.g. Aboh"
+                      placeholder={t('admin.stewards.villageExample')}
                       className="w-full min-h-11 px-3 py-2 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl"
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gs-text mb-1">Description</label>
+                  <label className="block text-xs font-semibold text-gs-text mb-1">
+                    {t('admin.communities.fieldDescription')}
+                  </label>
                   <textarea
                     rows={2}
                     value={newCommDesc}
                     onChange={(e) => setNewCommDesc(e.target.value)}
-                    placeholder="Short overview of this community…"
+                    placeholder={t('admin.stewards.descExample')}
                     className="w-full px-3 py-2 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gs-text mb-1">Published rules (optional)</label>
+                  <label className="block text-xs font-semibold text-gs-text mb-1">
+                    {t('admin.communities.fieldRules')}
+                  </label>
                   <textarea
                     rows={2}
                     value={newCommRules}
                     onChange={(e) => setNewCommRules(e.target.value)}
-                    placeholder="Leave blank to use the standard two-steward governance rules."
+                    placeholder={t('admin.stewards.rulesExample')}
                     className="w-full px-3 py-2 text-sm bg-gs-field border border-gs-border text-gs-text rounded-xl"
                   />
                 </div>
@@ -1121,14 +1275,16 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                     disabled={busyKey === 'create_comm'}
                     className="min-h-11 px-5 py-2 rounded-full bg-gs-green text-gs-surface text-xs font-semibold hover:opacity-95 disabled:opacity-60"
                   >
-                    {busyKey === 'create_comm' ? 'Creating…' : 'Create as Pending'}
+                    {busyKey === 'create_comm'
+                      ? t('admin.communities.creating')
+                      : t('admin.stewards.createAsPending')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowCreateCommunity(false)}
                     className="min-h-11 px-4 py-2 rounded-full border border-gs-border bg-gs-surface text-xs font-semibold text-gs-text"
                   >
-                    Cancel
+                    {t('common.cancel')}
                   </button>
                 </div>
               </form>
@@ -1137,10 +1293,10 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
             {communities.length === 0 ? (
               <div className="rounded-xl border border-gs-border bg-gs-bg p-8 text-center space-y-2">
                 <Building2 className="w-8 h-8 text-gs-muted mx-auto" />
-                <p className="text-sm font-semibold text-gs-text">No communities created yet</p>
-                <p className="text-xs text-gs-muted">
-                  Use “Create community” above to set up a pilot community, then invite stewards.
+                <p className="text-sm font-semibold text-gs-text">
+                  {t('admin.stewards.noCommunitiesYet')}
                 </p>
+                <p className="text-xs text-gs-muted">{t('admin.stewards.noCommunitiesHint')}</p>
               </div>
             ) : (
               <div className="divide-y divide-gs-border rounded-xl border border-gs-border overflow-hidden">
@@ -1154,9 +1310,9 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-bold text-gs-text break-words">{comm.name}</p>
                             {comm.hasVettedSteward && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gs-green-soft text-gs-green">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gs-green-tint text-gs-green">
                                 <BadgeCheck className="w-3.5 h-3.5" />
-                                Verified by GeoSmart
+                                {t('admin.stewards.verifiedByGeoSmart')}
                               </span>
                             )}
                             <span
@@ -1166,14 +1322,23 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                                   : 'bg-gs-warning-bg text-gs-warning-fg'
                               }`}
                             >
-                              {comm.status === 'active' ? 'Active' : 'Pending'}
+                              {comm.status === 'active'
+                                ? t('admin.communities.statusActive')
+                                : t('admin.communities.statusPending')}
                             </span>
                           </div>
                           <p className="text-xs text-gs-muted break-words">
                             {[comm.village, comm.district, comm.region, comm.country]
                               .filter(Boolean)
                               .join(', ')}{' '}
-                            · {comm.stewardCount} vetted {comm.stewardCount === 1 ? 'steward' : 'stewards'}
+                            ·{' '}
+                            {t('admin.stewards.vettedStewardCount', {
+                              count: comm.stewardCount,
+                              stewardWord:
+                                comm.stewardCount === 1
+                                  ? t('admin.stewards.stewardSingular')
+                                  : t('admin.stewards.stewardPlural'),
+                            })}
                           </p>
                         </div>
 
@@ -1185,7 +1350,9 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                               onClick={() => void handleActivateCommunity(comm)}
                               className="min-h-11 px-4 py-2 rounded-full bg-gs-green text-gs-surface text-xs font-semibold hover:opacity-95 disabled:opacity-60"
                             >
-                              {busyKey === `activate_${comm.id}` ? 'Activating…' : 'Activate'}
+                              {busyKey === `activate_${comm.id}`
+                                ? t('admin.communities.activating')
+                                : t('admin.communities.activate')}
                             </button>
                           )}
                           <button
@@ -1196,7 +1363,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                             }}
                             className="min-h-11 px-3.5 py-2 rounded-full border border-gs-border bg-gs-bg text-xs font-semibold text-gs-text hover:bg-gs-surface"
                           >
-                            Invite steward
+                            {t('admin.stewards.inviteStewardShort')}
                           </button>
                           <button
                             type="button"
@@ -1204,7 +1371,11 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                             className="min-h-11 px-3.5 py-2 rounded-full border border-gs-border bg-gs-bg text-xs font-semibold text-gs-text hover:bg-gs-surface inline-flex items-center gap-1.5"
                           >
                             <Users className="w-3.5 h-3.5" />
-                            <span>{isExpanded ? 'Hide stewards' : 'Stewards'}</span>
+                            <span>
+                              {isExpanded
+                                ? t('admin.stewards.hideStewards')
+                                : t('admin.stewards.stewardsButton')}
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -1213,19 +1384,21 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                         <div className="rounded-xl border border-gs-border bg-gs-bg p-3.5 space-y-3">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <p className="text-xs font-semibold text-gs-text">
-                              Steward roster ({stews.filter((s) => s.status === 'active').length} active)
+                              {t('admin.stewards.rosterActiveCount', {
+                                count: stews.filter((s) => s.status === 'active').length,
+                              })}
                             </p>
                             <input
                               type="text"
                               value={stewardActionReason}
                               onChange={(e) => setStewardActionReason(e.target.value)}
-                              placeholder="Optional audit reason for removal or handover…"
+                              placeholder={t('admin.stewards.rosterReasonPlaceholder')}
                               className="sm:w-72 min-h-11 px-3 py-1.5 text-xs bg-gs-field border border-gs-border text-gs-text rounded-xl"
                             />
                           </div>
                           {stews.length === 0 ? (
                             <p className="text-xs text-gs-muted">
-                              No stewards yet. Invite at least two vetted stewards so dual-steward governance can run.
+                              {t('admin.stewards.noStewardsRoster')}
                             </p>
                           ) : (
                             <div className="space-y-2">
@@ -1240,12 +1413,12 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                                         {s.personDisplayName}
                                       </span>
                                       <span className="text-[11px] text-gs-muted capitalize">
-                                        · {s.role.replace('_', ' ')}
+                                        · {formatStewardRoleLabel(s.role)}
                                       </span>
                                       {s.vettedByAdminUid && s.status === 'active' && (
-                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-gs-green-soft text-gs-green">
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-gs-green-tint text-gs-green">
                                           <UserCheck className="w-3 h-3" />
-                                          Vetted steward
+                                          {t('admin.stewards.vettedStewardBadge')}
                                         </span>
                                       )}
                                       {s.status !== 'active' && (
@@ -1256,9 +1429,13 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                                     </div>
                                     <p className="text-[11px] text-gs-muted">
                                       {s.vettedAtIso
-                                        ? `Vetted ${formatShortDate(s.vettedAtIso)}`
+                                        ? t('admin.stewards.vettedDate', {
+                                            date: formatShortDate(s.vettedAtIso),
+                                          })
                                         : s.appointedAtIso
-                                          ? `Appointed ${formatShortDate(s.appointedAtIso)}`
+                                          ? t('admin.stewards.appointedDate', {
+                                              date: formatShortDate(s.appointedAtIso),
+                                            })
                                           : ''}
                                     </p>
                                   </div>
@@ -1270,7 +1447,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                                         onClick={() => void handleAdminStewardChange(comm.id, s, 'handover')}
                                         className="min-h-11 px-3 py-1.5 rounded-full border border-gs-border bg-gs-bg text-xs font-semibold text-gs-text hover:bg-gs-surface disabled:opacity-60"
                                       >
-                                        Hand over
+                                        {t('admin.stewards.handOver')}
                                       </button>
                                       <button
                                         type="button"
@@ -1279,7 +1456,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                                         className="min-h-11 px-3 py-1.5 rounded-full border border-gs-error-fg bg-gs-surface text-xs font-semibold text-gs-error-fg hover:bg-gs-error-bg inline-flex items-center gap-1 disabled:opacity-60"
                                       >
                                         <UserMinus className="w-3.5 h-3.5" />
-                                        <span>Remove</span>
+                                        <span>{t('admin.stewards.remove')}</span>
                                       </button>
                                     </div>
                                   )}
@@ -1303,7 +1480,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Proof document preview"
+          aria-label={t('admin.stewards.previewAria')}
           className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-6"
         >
           <div className="bg-gs-surface rounded-2xl border border-gs-border w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
@@ -1315,7 +1492,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                   download={previewDoc.fileName}
                   className="min-h-11 px-3.5 py-2 rounded-full border border-gs-border text-xs font-semibold text-gs-text inline-flex items-center"
                 >
-                  Download
+                  {t('admin.stewards.download')}
                 </a>
                 <button
                   type="button"
@@ -1323,7 +1500,7 @@ export const AdminStewardRequestsPanel: React.FC<AdminStewardRequestsPanelProps>
                     URL.revokeObjectURL(previewDoc.url);
                     setPreviewDoc(null);
                   }}
-                  aria-label="Close document preview"
+                  aria-label={t('admin.stewards.closePreviewAria')}
                   className="min-h-11 min-w-11 rounded-full border border-gs-border flex items-center justify-center text-gs-text hover:bg-gs-bg"
                 >
                   <X className="w-4 h-4" />
