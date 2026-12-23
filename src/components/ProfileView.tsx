@@ -24,6 +24,7 @@ import {
   listMyCommunityMembershipsFs,
   listMyConnectionsFs,
   parsePlaceTargetFromLabel,
+  saveProfilePhotoAudienceFs,
   saveProfileSectionFs,
   saveProfileSectionHeaderFs,
   updateUserAvatarFs,
@@ -41,9 +42,14 @@ import {
   normalizeFieldVisibility,
   normalizeLanguagesList,
   normalizeLifeHighlightsList,
+  resolveInitialPhotoAudience,
   SUGGESTED_PROFILE_LANGUAGES,
 } from '../lib/profile-visibility.ts';
-import { normalizeAvatarStyle, type AvatarStyle } from '../lib/avatar-presets.ts';
+import {
+  DEFAULT_AVATAR_STYLE,
+  normalizeAvatarStyle,
+  type AvatarStyle,
+} from '../lib/avatar-presets.ts';
 import { familyGenderOptions } from '../lib/family-relationships.ts';
 import { normalizeUserTraitsList } from '../lib/trait-catalog.ts';
 import type {
@@ -95,6 +101,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [sectionsMap, setSectionsMap] = useState<
     Partial<Record<ProfileSectionKey, ProfileSectionRecord>>
   >({});
+  const [savedPhotoAudience, setSavedPhotoAudience] = useState<ProfileAudienceLevel | null>(null);
   const [familyMembers, setFamilyMembers] = useState<FamilyMemberWithPerson[]>([]);
   const [connections, setConnections] = useState<PersonConnectionRecord[]>([]);
   const [communities, setCommunities] = useState<CommunityWithConnection[]>([]);
@@ -181,6 +188,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   );
   const avatarUrl = userOverview?.profile?.avatarUrl || null;
   const avatarStyle = userOverview?.profile?.avatarStyle || null;
+  const photoAudience: ProfileAudienceLevel = useMemo(
+    () => resolveInitialPhotoAudience(savedPhotoAudience, legacyFieldVisibility.photo),
+    [savedPhotoAudience, legacyFieldVisibility.photo],
+  );
 
   const workValue = sectionsMap.highlights?.work || userOverview?.profile?.occupation || '';
   const schoolValue = sectionsMap.highlights?.school || '';
@@ -264,7 +275,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setLoadingSections(true);
     try {
       const [secData, fam, conns, comms, places, memberships, suggest] = await Promise.all([
-        getMyProfileSectionsFs(uid).catch(() => ({ header: null, sections: {} })),
+        getMyProfileSectionsFs(uid).catch(() => ({
+          header: null,
+          sections: {},
+          photoAudience: null,
+        })),
         getUserFamilyFs(uid).catch(() => [] as FamilyMemberWithPerson[]),
         listMyConnectionsFs(uid).catch(() => [] as PersonConnectionRecord[]),
         getUserCommunitiesFs(uid).catch(() => [] as CommunityWithConnection[]),
@@ -274,6 +289,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       ]);
 
       setSectionsMap(secData.sections);
+      setSavedPhotoAudience(secData.photoAudience);
       setFamilyMembers(fam);
       setConnections(conns);
       setCommunities(comms);
@@ -337,6 +353,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         tagline: string;
         avatarUrl: string;
         avatarStyle: AvatarStyle;
+        photoAudience: ProfileAudienceLevel;
         placeOfOriginName: string;
         placeOfOriginCountry: string;
         nextSections: Partial<Record<ProfileSectionKey, ProfileSectionRecord>>;
@@ -344,14 +361,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     ) => {
       if (!currentUser?.uid) return;
       const mergedSections = overrides?.nextSections || sectionsMap;
-      const anyEveryone = PROFILE_SECTION_KEYS.some(
-        (k) => (mergedSections[k]?.audience || getSectionAudience(k)) === 'everyone',
-      );
+      const effectivePhotoAud = overrides?.photoAudience ?? photoAudience;
+      const exposePhotoInSectionHeader = effectivePhotoAud === 'everyone';
+      const anyEveryone =
+        effectivePhotoAud === 'everyone' ||
+        PROFILE_SECTION_KEYS.some(
+          (k) => (mergedSections[k]?.audience || getSectionAudience(k)) === 'everyone',
+        );
       await saveProfileSectionHeaderFs(currentUser.uid, {
         displayName: overrides?.displayName ?? fullName,
         tagline: overrides?.tagline ?? tagline,
-        avatarUrl: overrides?.avatarUrl ?? (avatarUrl || ''),
-        avatarStyle: overrides?.avatarStyle ?? normalizeAvatarStyle(avatarStyle),
+        avatarUrl: exposePhotoInSectionHeader ? (overrides?.avatarUrl ?? (avatarUrl || '')) : '',
+        avatarStyle: exposePhotoInSectionHeader
+          ? (overrides?.avatarStyle ?? normalizeAvatarStyle(avatarStyle))
+          : DEFAULT_AVATAR_STYLE,
         verificationStatus,
         placeOfOriginName: overrides?.placeOfOriginName ?? primaryOriginPlace.name,
         placeOfOriginCountry: overrides?.placeOfOriginCountry ?? primaryOriginPlace.country,
@@ -362,6 +385,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     [
       currentUser?.uid,
       sectionsMap,
+      photoAudience,
       getSectionAudience,
       fullName,
       tagline,
@@ -745,18 +769,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
-  const handleSaveAvatar = async (next: { avatarUrl: string; avatarStyle: AvatarStyle }) => {
+  const handleSaveAvatar = async (next: {
+    avatarUrl: string | null;
+    avatarStyle: AvatarStyle;
+    photoAudience: ProfileAudienceLevel;
+  }) => {
     if (!currentUser?.uid) return;
-    await updateUserAvatarFs(currentUser.uid, next);
-    await persistHeader({
+    await updateUserAvatarFs(currentUser.uid, {
       avatarUrl: next.avatarUrl,
       avatarStyle: next.avatarStyle,
+    });
+    const savedAud = await saveProfilePhotoAudienceFs(currentUser.uid, next.photoAudience, {
+      avatarUrl: next.avatarUrl,
+      avatarStyle: next.avatarStyle,
+    });
+    setSavedPhotoAudience(savedAud);
+    await persistHeader({
+      avatarUrl: next.avatarUrl || '',
+      avatarStyle: next.avatarStyle,
+      photoAudience: savedAud,
     });
     await refreshOverview();
     showTempFeedback('success', 'Saved');
   };
 
   const isPreview = previewViewer !== 'owner';
+  const canPreviewViewerSeePhoto = canViewerRoleSeeAudience(photoAudience, previewViewer);
 
   const visibleSectionsForRender = useMemo(() => {
     if (!isPreview) return PROFILE_SECTION_KEYS;
@@ -876,8 +914,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <UserAvatar
               firstName={firstName}
               lastName={lastName}
-              avatarUrl={avatarUrl}
-              avatarStyle={avatarStyle}
+              avatarUrl={canPreviewViewerSeePhoto ? avatarUrl : null}
+              avatarStyle={canPreviewViewerSeePhoto ? avatarStyle : DEFAULT_AVATAR_STYLE}
               size="lg"
               className="!h-[72px] !w-[72px]"
               fallbackClassName="bg-gs-green text-gs-surface font-bold text-[24px]"
@@ -1780,6 +1818,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             lastName={lastName}
             initialAvatarUrl={avatarUrl}
             initialAvatarStyle={avatarStyle}
+            initialPhotoAudience={photoAudience}
             onClose={() => setShowAvatarStudio(false)}
             onSave={handleSaveAvatar}
           />

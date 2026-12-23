@@ -3406,7 +3406,7 @@
       "properties": {
         "sectionKey": {
           "type": "string",
-          "enum": ["about", "places", "family", "connections", "communities", "traits", "highlights"],
+          "enum": ["photo", "about", "places", "family", "connections", "communities", "traits", "highlights"],
           "maxLength": 24
         },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },

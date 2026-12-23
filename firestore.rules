@@ -3607,7 +3607,7 @@ service cloud.firestore {
 
     function _z3(uid, sk) {
       let d = nw();
-      return _a4(uid) && sk in ['about', 'places', 'family', 'connections', 'communities', 'traits', 'highlights']
+      return _a4(uid) && sk in ['photo', 'about', 'places', 'family', 'connections', 'communities', 'traits', 'highlights']
         && ks(d, 12) && d.sectionKey == sk && d.ownerUid == uid
         && d.audience in ['everyone', 'family_and_connections', 'family', 'only_me']
         && r2S(d.bio, 1000) && dList(d.languages, 12, 40)

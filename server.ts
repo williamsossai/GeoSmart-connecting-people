@@ -638,6 +638,8 @@ type FirestoreRestDoc = {
     postType?: { stringValue?: string };
     storagePath?: { stringValue?: string };
     visibility?: { stringValue?: string };
+    audience?: { stringValue?: string };
+    bio?: { stringValue?: string };
     contentType?: { stringValue?: string };
     avatarUrl?: { stringValue?: string };
     status?: { stringValue?: string };
@@ -713,16 +715,52 @@ app.get('/api/profile/avatar/:uid', requireFirebaseVerifiedAuth, async (req: Fir
 
     const callerUid = req.firebaseUid!;
     if (callerUid !== targetUid) {
-      const spResult = await fetchFirestoreDocAsCaller(`sharedProfiles/${targetUid}`, req.firebaseToken!);
-      const visibility = spResult.doc?.fields?.visibility?.stringValue?.trim();
-      const photoVisibility = spResult.doc?.fields?.fieldVisibility?.mapValue?.fields?.photo?.stringValue?.trim();
-      const sharedAvatarUrl = spResult.doc?.fields?.avatarUrl?.stringValue?.trim();
-      if (
-        !spResult.doc ||
-        (visibility !== 'shared' && visibility !== 'public') ||
-        photoVisibility === 'private' ||
-        !sharedAvatarUrl
-      ) {
+      const expectedPrefix = `/api/profile/avatar/${encodeURIComponent(targetUid)}`;
+      const matchesTargetAvatar = (url: string) =>
+        Boolean(url && (url === expectedPrefix || url.startsWith(`${expectedPrefix}?`)));
+
+      // 1. Check 4-tier backend-enforced photo section (Only me / Family / Family and connections / Everyone)
+      const photoSecResult = await fetchFirestoreDocAsCaller(
+        `profileSections/${targetUid}/sections/photo`,
+        req.firebaseToken!,
+      );
+      const photoSecAudience = photoSecResult.doc?.fields?.audience?.stringValue?.trim();
+      const photoSecUrl =
+        photoSecResult.doc?.fields?.bio?.stringValue?.trim() ||
+        photoSecResult.doc?.fields?.avatarUrl?.stringValue?.trim() ||
+        '';
+      const allowedViaPhotoSection = Boolean(
+        photoSecResult.doc &&
+          photoSecAudience &&
+          photoSecAudience !== 'only_me' &&
+          matchesTargetAvatar(photoSecUrl),
+      );
+
+      // 2. Fallback to sharedProfiles/{targetUid} for family & shared-branch kin
+      let allowedViaSharedProfile = false;
+      if (!allowedViaPhotoSection) {
+        const spResult = await fetchFirestoreDocAsCaller(`sharedProfiles/${targetUid}`, req.firebaseToken!);
+        const visibility = spResult.doc?.fields?.visibility?.stringValue?.trim();
+        const photoVisibility = spResult.doc?.fields?.fieldVisibility?.mapValue?.fields?.photo?.stringValue?.trim();
+        const sharedAvatarUrl = spResult.doc?.fields?.avatarUrl?.stringValue?.trim() || '';
+        allowedViaSharedProfile = Boolean(
+          spResult.doc &&
+            (visibility === 'shared' || visibility === 'public') &&
+            photoVisibility &&
+            photoVisibility !== 'private' &&
+            sharedAvatarUrl,
+        );
+      }
+
+      // 3. Fallback to profileSections/{targetUid} header (populated only when photo is shared with Everyone)
+      let allowedViaProfileSections = false;
+      if (!allowedViaPhotoSection && !allowedViaSharedProfile) {
+        const psResult = await fetchFirestoreDocAsCaller(`profileSections/${targetUid}`, req.firebaseToken!);
+        const sectionAvatarUrl = psResult.doc?.fields?.avatarUrl?.stringValue?.trim() || '';
+        allowedViaProfileSections = Boolean(psResult.doc && matchesTargetAvatar(sectionAvatarUrl));
+      }
+
+      if (!allowedViaPhotoSection && !allowedViaSharedProfile && !allowedViaProfileSections) {
         return res.status(403).json({ error: 'You do not have access to this profile picture.' });
       }
     }
