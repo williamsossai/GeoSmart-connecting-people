@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
+import { getAuth, GoogleAuthProvider, type User } from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -14,6 +15,19 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
+
+// Apply Firebase App Check automatically when a reCAPTCHA v3 site key is configured.
+const appCheckSiteKey = (import.meta.env.VITE_FIREBASE_APP_CHECK_SITE_KEY || '').trim();
+if (appCheckSiteKey && typeof window !== 'undefined') {
+  try {
+    initializeAppCheck(app, {
+      provider: new ReCaptchaV3Provider(appCheckSiteKey),
+      isTokenAutoRefreshEnabled: true,
+    });
+  } catch (err) {
+    console.warn('Firebase App Check initialization skipped:', err);
+  }
+}
 
 function createFirestoreInstance(): Firestore {
   try {
@@ -34,6 +48,12 @@ function createFirestoreInstance(): Firestore {
 export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
+
+export function hasVerifiedFirebaseIdentity(user: User | null | undefined): boolean {
+  if (!user) return false;
+  if (user.emailVerified) return true;
+  return typeof user.phoneNumber === 'string' && user.phoneNumber.trim().length > 0;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -89,7 +109,7 @@ function recordSafeSystemErrorAsync(
   path: string | null,
 ): void {
   try {
-    if (!auth.currentUser || !auth.currentUser.emailVerified) return;
+    if (!hasVerifiedFirebaseIdentity(auth.currentUser)) return;
     if (path && path.startsWith('systemErrors')) return;
     const code = inferSafeErrorCode(error);
     const mod = inferSafeModuleFromPath(path);
@@ -175,8 +195,8 @@ export function formatFirestoreUiError(error: unknown, fallback: string): string
   const lower = extractedMessage.toLowerCase();
 
   if (lower.includes('permission') || lower.includes('insufficient')) {
-    if (emailVerifiedFlag === false) {
-      return 'Please verify your email address first, then try again.';
+    if (emailVerifiedFlag === false && !hasVerifiedFirebaseIdentity(auth.currentUser)) {
+      return 'Please verify your email address or mobile number first, then try again.';
     }
     return "You don't have permission to make that change right now. Refresh the page and try again.";
   }

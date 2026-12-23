@@ -6,8 +6,9 @@ import type { AdminAccessLogEntry } from '../../types.ts';
 import { useTranslation } from '../../i18n/LanguageContext.tsx';
 import { AdminPlatformConfigPanel } from './AdminPlatformConfigPanel.tsx';
 import { AdminAuditLogsPanel } from './AdminAuditLogsPanel.tsx';
+import { AdminMobileAuthPanel } from './AdminMobileAuthPanel.tsx';
 
-export type SystemSubSection = 'config' | 'activity' | 'logs';
+export type SystemSubSection = 'config' | 'mobile' | 'activity' | 'logs';
 
 interface SystemAreaProps {
   subSection: SystemSubSection;
@@ -108,6 +109,8 @@ export const SystemArea: React.FC<SystemAreaProps> = ({
     if (subSection === 'config') {
       setConfigRefreshNonce((n) => n + 1);
       void loadDirectoryAndActivity();
+    } else if (subSection === 'mobile') {
+      setConfigRefreshNonce((n) => n + 1);
     } else if (subSection === 'activity') {
       void loadDirectoryAndActivity();
     } else {
@@ -210,6 +213,7 @@ export const SystemArea: React.FC<SystemAreaProps> = ({
         {(
           [
             { id: 'config' as const, label: t('admin.system.chip.config') },
+            { id: 'mobile' as const, label: 'Mobile & SMS' },
             { id: 'activity' as const, label: t('admin.system.chip.activity') },
             { id: 'logs' as const, label: t('admin.system.chip.logs') },
           ] as const
@@ -240,6 +244,16 @@ export const SystemArea: React.FC<SystemAreaProps> = ({
           refreshNonce={configRefreshNonce}
           onChanged={async () => {
             await loadDirectoryAndActivity();
+            await onConfigChanged?.();
+          }}
+        />
+      )}
+
+      {subSection === 'mobile' && (
+        <AdminMobileAuthPanel
+          refreshNonce={configRefreshNonce}
+          onChanged={async () => {
+            loadedLogsRef.current = false;
             await onConfigChanged?.();
           }}
         />

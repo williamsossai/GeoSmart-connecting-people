@@ -10,7 +10,12 @@ import {
   signOut as fbSignOut,
   updateProfile,
 } from 'firebase/auth';
-import { auth, formatFirestoreUiError, googleAuthProvider } from '../lib/firebase.ts';
+import {
+  auth,
+  formatFirestoreUiError,
+  googleAuthProvider,
+  hasVerifiedFirebaseIdentity,
+} from '../lib/firebase.ts';
 import {
   ensureUserDocumentFs,
   getUserOverviewFs,
@@ -22,6 +27,7 @@ import { getOfflineOverview, saveOfflineOverview, setOfflineUserScope } from '..
 export interface AppAuthUser {
   uid: string;
   email: string | null;
+  phoneNumber?: string | null;
   displayName: string | null;
   photoURL?: string | null;
   emailVerified?: boolean;
@@ -36,6 +42,7 @@ interface AuthContextType {
   serviceError: string | null;
   userOverview: GeoSmartOverview | null;
   refreshOverview: () => Promise<void>;
+  refreshAuthSession: () => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, pass: string) => Promise<void>;
   signUpWithEmail: (email: string, pass: string, name?: string) => Promise<void>;
@@ -110,8 +117,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const refreshOverview = async () => {
     const fbUser = auth.currentUser;
-    if (fbUser && fbUser.emailVerified) {
+    if (fbUser && hasVerifiedFirebaseIdentity(fbUser)) {
       setServiceError(null);
+      await loadVerifiedUserOverview(fbUser);
+    }
+  };
+
+  const refreshAuthSession = async () => {
+    const fbUser = auth.currentUser;
+    if (!fbUser) return;
+    await fbUser.reload();
+    const token = await fbUser.getIdToken(true);
+    setCurrentUser({
+      uid: fbUser.uid,
+      email: fbUser.email,
+      phoneNumber: fbUser.phoneNumber,
+      displayName: fbUser.displayName,
+      photoURL: fbUser.photoURL,
+      emailVerified: fbUser.emailVerified,
+      getIdToken: () => fbUser.getIdToken(),
+    });
+    setIdToken(token);
+    if (hasVerifiedFirebaseIdentity(fbUser)) {
+      setEmailVerificationRequired(false);
       await loadVerifiedUserOverview(fbUser);
     }
   };
@@ -124,7 +152,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setOfflineUserScope(user.uid);
         setCurrentUser(user);
 
-        if (!user.emailVerified) {
+        if (!hasVerifiedFirebaseIdentity(user)) {
           setEmailVerificationRequired(true);
           setIdToken(null);
           setUserOverview(null);
@@ -242,6 +270,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         serviceError,
         userOverview,
         refreshOverview,
+        refreshAuthSession,
         signInWithGoogle: handleSignInWithGoogle,
         signInWithEmail: handleSignInWithEmail,
         signUpWithEmail: handleSignUpWithEmail,
