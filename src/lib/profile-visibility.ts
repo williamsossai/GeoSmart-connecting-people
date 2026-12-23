@@ -3,6 +3,7 @@ import type {
   LifeHighlightItem,
   PersonProfileFieldKey,
   PersonProfileFieldVisibilityMap,
+  ProfileAudienceLevel,
   VisibilitySetting,
 } from '../types.ts';
 
@@ -160,6 +161,23 @@ export function formatFieldVisibilityLabel(level: FieldVisibilityLevel): string 
     default:
       return 'Private';
   }
+}
+
+export function resolveInitialPhotoAudience(
+  savedPhotoAudience: ProfileAudienceLevel | null | undefined,
+  legacyPhotoVisibility: FieldVisibilityLevel,
+): ProfileAudienceLevel {
+  if (
+    savedPhotoAudience === 'everyone' ||
+    savedPhotoAudience === 'family_and_connections' ||
+    savedPhotoAudience === 'family' ||
+    savedPhotoAudience === 'only_me'
+  ) {
+    return savedPhotoAudience;
+  }
+  if (legacyPhotoVisibility === 'community') return 'everyone';
+  if (legacyPhotoVisibility === 'kin') return 'family';
+  return 'only_me';
 }
 
 export interface AudienceContext {

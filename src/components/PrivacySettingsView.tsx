@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, ChevronRight, Lock, X } from 'lucide-react';
+import { AlertCircle, Camera, CheckCircle2, ChevronRight, Lock, X } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
 import {
   getMyProfileSectionsFs,
@@ -10,6 +10,7 @@ import {
   listMyCommunityMembershipsFs,
   listMyConnectionsFs,
   parsePlaceTargetFromLabel,
+  saveProfilePhotoAudienceFs,
   saveProfileSectionFs,
   saveProfileSectionHeaderFs,
   setSuggestMeToPeopleFs,
@@ -21,11 +22,12 @@ import {
   formatAudienceLabel,
   resolveInitialSectionAudience,
 } from '../lib/profile-sections.ts';
-import { normalizeAvatarStyle } from '../lib/avatar-presets.ts';
+import { DEFAULT_AVATAR_STYLE, normalizeAvatarStyle } from '../lib/avatar-presets.ts';
 import {
   normalizeFieldVisibility,
   normalizeLanguagesList,
   normalizeLifeHighlightsList,
+  resolveInitialPhotoAudience,
 } from '../lib/profile-visibility.ts';
 import { normalizeUserTraitsList } from '../lib/trait-catalog.ts';
 import type {
@@ -40,9 +42,11 @@ import type {
   ProfileVerificationStatus,
 } from '../types.ts';
 
+export type PrivacyTargetKey = ProfileSectionKey | 'photo';
+
 interface PrivacySettingsViewProps {
-  initialSectionKey?: ProfileSectionKey | null;
-  onActiveSectionChange?: (sectionKey: ProfileSectionKey | null) => void;
+  initialSectionKey?: PrivacyTargetKey | null;
+  onActiveSectionChange?: (sectionKey: PrivacyTargetKey | null) => void;
   onOpenPrivacyTools?: () => void;
   onPreviewProfile: () => void;
 }
@@ -57,7 +61,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
   onOpenPrivacyTools,
   onPreviewProfile,
 }) => {
-  const { currentUser, userOverview } = useAuth();
+  const { currentUser, userOverview, refreshOverview } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [sectionsMap, setSectionsMap] = useState<
@@ -73,9 +77,10 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
   const [verificationStatus, setVerificationStatus] =
     useState<ProfileVerificationStatus>('unverified');
 
-  const [selectedSection, setSelectedSection] = useState<ProfileSectionKey | null>(
+  const [selectedSection, setSelectedSection] = useState<PrivacyTargetKey | null>(
     initialSectionKey,
   );
+  const [savedPhotoAudience, setSavedPhotoAudience] = useState<ProfileAudienceLevel | null>(null);
   const [draftAudience, setDraftAudience] = useState<ProfileAudienceLevel>('family');
   const [savingAudience, setSavingAudience] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(
@@ -94,6 +99,10 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
       ),
     [userOverview?.profile?.fieldVisibility, userOverview?.profile?.visibility],
   );
+  const currentPhotoAudience: ProfileAudienceLevel = useMemo(
+    () => resolveInitialPhotoAudience(savedPhotoAudience, legacyFieldVisibility.photo),
+    [savedPhotoAudience, legacyFieldVisibility.photo],
+  );
 
   const loadData = useCallback(async () => {
     if (!currentUser?.uid) return;
@@ -101,7 +110,11 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
     setLoading(true);
     try {
       const [secData, suggest, fam, conns, comms, places, memberships] = await Promise.all([
-        getMyProfileSectionsFs(uid).catch(() => ({ header: null, sections: {} })),
+        getMyProfileSectionsFs(uid).catch(() => ({
+          header: null,
+          sections: {},
+          photoAudience: null,
+        })),
         getSuggestMeToPeopleFs(uid).catch(() => false),
         getUserFamilyFs(uid).catch(() => [] as FamilyMemberWithPerson[]),
         listMyConnectionsFs(uid).catch(() => [] as PersonConnectionRecord[]),
@@ -110,6 +123,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
         listMyCommunityMembershipsFs(uid).catch(() => []),
       ]);
       setSectionsMap(secData.sections);
+      setSavedPhotoAudience(secData.photoAudience);
       setSuggestMe(suggest);
       setFamilyMembers(fam);
       setConnections(conns);
@@ -208,26 +222,37 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
   );
 
   useEffect(() => {
-    if (selectedSection) {
+    if (selectedSection === 'photo') {
+      setDraftAudience(currentPhotoAudience);
+    } else if (selectedSection) {
       setDraftAudience(getCurrentAudience(selectedSection));
     }
-  }, [selectedSection, getCurrentAudience]);
+  }, [selectedSection, getCurrentAudience, currentPhotoAudience]);
 
-  const openSection = (key: ProfileSectionKey) => {
+  const openSection = (key: PrivacyTargetKey) => {
     setFeedback(null);
     setSelectedSection(key);
-    setDraftAudience(getCurrentAudience(key));
+    if (key === 'photo') {
+      setDraftAudience(currentPhotoAudience);
+    } else {
+      setDraftAudience(getCurrentAudience(key));
+    }
     onActiveSectionChange?.(key);
   };
 
   const persistHeader = async (
     nextSections: Partial<Record<ProfileSectionKey, ProfileSectionRecord>>,
     nextSuggestMe: boolean,
+    photoAudienceOverride?: ProfileAudienceLevel,
   ) => {
     if (!currentUser?.uid) return;
-    const anyEveryone = PROFILE_SECTION_KEYS.some(
-      (k) => (nextSections[k]?.audience || getCurrentAudience(k)) === 'everyone',
-    );
+    const effectivePhotoAud = photoAudienceOverride ?? currentPhotoAudience;
+    const exposePhotoInSectionHeader = effectivePhotoAud === 'everyone';
+    const anyEveryone =
+      effectivePhotoAud === 'everyone' ||
+      PROFILE_SECTION_KEYS.some(
+        (k) => (nextSections[k]?.audience || getCurrentAudience(k)) === 'everyone',
+      );
     const allowedFamilyUids: string[] = Array.from(
       new Set(
         familyMembers
@@ -238,8 +263,10 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
     await saveProfileSectionHeaderFs(currentUser.uid, {
       displayName: fullName,
       tagline,
-      avatarUrl: userOverview?.profile?.avatarUrl || '',
-      avatarStyle: normalizeAvatarStyle(userOverview?.profile?.avatarStyle),
+      avatarUrl: exposePhotoInSectionHeader ? userOverview?.profile?.avatarUrl || '' : '',
+      avatarStyle: exposePhotoInSectionHeader
+        ? normalizeAvatarStyle(userOverview?.profile?.avatarStyle)
+        : DEFAULT_AVATAR_STYLE,
       verificationStatus,
       placeOfOriginName: primaryOrigin.name,
       placeOfOriginCountry: primaryOrigin.country,
@@ -248,8 +275,35 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
     });
   };
 
+  const handleSavePhotoVisibility = async () => {
+    if (!currentUser?.uid || savingAudience) return;
+    const uid = currentUser.uid;
+    setSavingAudience(true);
+    setFeedback(null);
+    try {
+      const savedAud = await saveProfilePhotoAudienceFs(uid, draftAudience);
+      setSavedPhotoAudience(savedAud);
+      await persistHeader(sectionsMap, suggestMe, savedAud);
+      await refreshOverview();
+
+      setSelectedSection(null);
+      onActiveSectionChange?.(null);
+      setFeedback({ kind: 'success', text: 'Saved' });
+      window.setTimeout(() => {
+        setFeedback((prev) => (prev?.text === 'Saved' ? null : prev));
+      }, 3200);
+    } catch {
+      setFeedback({
+        kind: 'error',
+        text: "We couldn't save that. Check your connection and try again.",
+      });
+    } finally {
+      setSavingAudience(false);
+    }
+  };
+
   const handleSaveAudience = async () => {
-    if (!currentUser?.uid || !selectedSection || savingAudience) return;
+    if (!currentUser?.uid || !selectedSection || selectedSection === 'photo' || savingAudience) return;
     const uid = currentUser.uid;
     const key = selectedSection;
     const existing = sectionsMap[key];
@@ -334,6 +388,105 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
         <div className="h-4 w-56 animate-pulse rounded bg-gs-field" />
         <div className="h-80 w-full animate-pulse rounded-2xl bg-gs-surface border border-gs-border" />
         <div className="h-24 w-full animate-pulse rounded-2xl bg-gs-surface border border-gs-border" />
+      </div>
+    );
+  }
+
+  // DETAIL VIEW: "Who can see your profile photo?"
+  if (selectedSection === 'photo') {
+    return (
+      <div className="mx-auto w-full max-w-2xl px-4 py-3 pb-8 space-y-3">
+        {feedback && (
+          <div
+            role={feedback.kind === 'error' ? 'alert' : 'status'}
+            className={`flex items-start gap-2.5 rounded-2xl px-4 py-3 text-[13px] font-medium ${
+              feedback.kind === 'success'
+                ? 'bg-gs-success-bg text-gs-success-fg'
+                : 'bg-gs-error-bg text-gs-error-fg'
+            }`}
+          >
+            {feedback.kind === 'success' ? (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span className="min-w-0 flex-1">{feedback.text}</span>
+            <button
+              type="button"
+              aria-label="Dismiss message"
+              onClick={() => setFeedback(null)}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        <section className="rounded-2xl border border-gs-border bg-gs-surface px-3.5 py-3">
+          <div className="flex items-center gap-3">
+            <Camera className="h-[22px] w-[22px] shrink-0 text-gs-green" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <h2 className="text-[16px] font-bold text-gs-text break-words">Profile photo</h2>
+              <p className="text-[13px] text-gs-muted">
+                Choose who can see your profile picture. New photos start private by default.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <div role="radiogroup" aria-label="Audience for Profile photo" className="space-y-2">
+          {PROFILE_AUDIENCE_OPTIONS.map((opt) => {
+            const selected = draftAudience === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => setDraftAudience(opt.value)}
+                className={`flex min-h-[72px] w-full items-center justify-between gap-3 rounded-[14px] px-4 py-2.5 text-left transition ${
+                  selected
+                    ? 'border-2 border-gs-green bg-gs-green-tint'
+                    : 'border border-gs-border bg-gs-surface hover:bg-gs-bg'
+                }`}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[16px] font-bold text-gs-text">{opt.label}</span>
+                  <span className="mt-0.5 block text-[13px] leading-snug text-gs-muted">
+                    {opt.description}
+                  </span>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border-2 ${
+                    selected ? 'border-gs-green' : 'border-gs-muted'
+                  }`}
+                >
+                  {selected && <span className="h-2.5 w-2.5 rounded-full bg-gs-green" />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div>
+          <button
+            type="button"
+            onClick={onPreviewProfile}
+            className="inline-flex min-h-11 items-center text-[14px] font-bold text-gs-green hover:underline"
+          >
+            Preview your profile as others see it
+          </button>
+        </div>
+
+        <button
+          type="button"
+          disabled={savingAudience}
+          onClick={() => void handleSavePhotoVisibility()}
+          className="h-[52px] w-full rounded-[26px] bg-gs-green px-5 text-[15px] font-bold text-gs-surface transition hover:opacity-95 disabled:opacity-60"
+        >
+          {savingAudience ? 'Saving…' : 'Save'}
+        </button>
       </div>
     );
   }
@@ -480,6 +633,19 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
         aria-label="Profile section audiences"
         className="rounded-2xl border border-gs-border bg-gs-surface px-3.5 divide-y divide-gs-border"
       >
+        <button
+          type="button"
+          onClick={() => openSection('photo')}
+          className="flex min-h-[56px] w-full items-center gap-2 py-2 text-left transition hover:opacity-90"
+        >
+          <span className="min-w-0 flex-1 text-[15px] font-semibold text-gs-text">
+            Profile photo
+          </span>
+          <span className="shrink-0 text-right text-[13px] text-gs-muted">
+            {formatAudienceLabel(currentPhotoAudience)}
+          </span>
+          <ChevronRight className="h-[18px] w-[18px] shrink-0 text-gs-muted" aria-hidden="true" />
+        </button>
         {PROFILE_SECTION_KEYS.map((key) => {
           const meta = PROFILE_SECTION_META[key];
           const audience = getCurrentAudience(key);

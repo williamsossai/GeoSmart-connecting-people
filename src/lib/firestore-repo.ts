@@ -2283,7 +2283,7 @@ async function getSharedProfileAudienceListsFs(
   uid: string,
   effectiveDocVisibility: VisibilitySetting,
 ): Promise<{ allowedKinUids: string[]; allowedCommunityIds: string[] }> {
-  const [{ blockedUids }, members, permsSnap] = await Promise.all([
+  const [{ blockedUids }, members, permsSnap, sharedBranchLinks] = await Promise.all([
     getBlockedLookupSetsFs(uid).catch(() => ({
       blockedUids: new Set<string>(),
       blockedEmailsLower: new Set<string>(),
@@ -2291,6 +2291,9 @@ async function getSharedProfileAudienceListsFs(
     })),
     listOwnerSubcollection<FamilyMemberDoc>(uid, 'familyMembers').catch(() => [] as FamilyMemberDoc[]),
     getDocs(query(collection(db, 'branchPermissions'), where('ownerUid', '==', uid))).catch(() => null),
+    getSharedBranchFamilyLinksFs(uid).catch(
+      () => new Map<string, { ownerName: string; branchLabel: string }>(),
+    ),
   ]);
 
   const kinSet = new Set<string>();
@@ -2315,6 +2318,15 @@ async function getSharedProfileAudienceListsFs(
         !blockedUids.has(grantee)
       ) {
         kinSet.add(grantee);
+        if (kinSet.size >= 100) break;
+      }
+    }
+  }
+
+  if (sharedBranchLinks.size > 0 && kinSet.size < 100) {
+    for (const branchUid of sharedBranchLinks.keys()) {
+      if (branchUid && branchUid !== uid && isValidSafeDocId(branchUid) && !blockedUids.has(branchUid)) {
+        kinSet.add(branchUid);
         if (kinSet.size >= 100) break;
       }
     }
@@ -3060,6 +3072,9 @@ export async function updateUserProfileFs(
   void recordHomePlaceTransitionMetricFs(uid, hadHomePlace, hasHomePlace);
 
   await syncSharedProfileFs(uid);
+  if (hasVisibilityChange || data.avatarUrl !== undefined || data.avatarStyle !== undefined) {
+    void syncMyDiscoverablePersonFs(uid).catch(() => undefined);
+  }
   if (data.gender !== undefined || data.firstName !== undefined || data.lastName !== undefined) {
     void syncAllOwnerSharedBranchesFs(uid).catch(() => undefined);
   }
@@ -3132,6 +3147,7 @@ export async function updateUserAvatarFs(
   });
 
   await syncSharedProfileFs(uid);
+  void syncMyDiscoverablePersonFs(uid).catch(() => undefined);
   await recordActivityEventFs(uid, 'PROFILE_AVATAR_UPDATED', 'Updated profile picture and avatar look', 'profile');
 }
 
@@ -21726,10 +21742,19 @@ export async function syncMyDiscoverablePersonFs(uid: string, enabledOverride?: 
     return;
   }
 
-  const [places, memberships] = await Promise.all([
+  const [places, memberships, fieldVisDocs] = await Promise.all([
     getUserPlacesFs(uid).catch(() => [] as PlaceWithConnection[]),
     listMyCommunityMembershipsFs(uid).catch(() => [] as CommunityMembershipSummary[]),
+    listOwnerSubcollection<UserFieldVisibilityDoc>(uid, 'fieldVisibility').catch(
+      () => [] as UserFieldVisibilityDoc[],
+    ),
   ]);
+
+  const effectiveFv = mergeFieldVisibilityFromSubcollectionAndLegacy(
+    fieldVisDocs,
+    raw.fieldVisibility as Partial<PersonProfileFieldVisibilityMap> | undefined,
+    raw.visibility as VisibilitySetting | undefined,
+  );
 
   const placeNames: string[] = [];
   const placeKeys: string[] = [];
@@ -21767,7 +21792,9 @@ export async function syncMyDiscoverablePersonFs(uid: string, enabledOverride?: 
       120,
     ) || 'GeoSmart Member';
 
-  const avatarUrl = typeof raw.avatarUrl === 'string' ? raw.avatarUrl.slice(0, 160000) : '';
+  const rawAvatar = typeof raw.avatarUrl === 'string' ? raw.avatarUrl.slice(0, 160000) : '';
+  const avatarUrl =
+    effectiveFv.photo === 'community' && isValidAvatarUrlString(rawAvatar) ? rawAvatar : '';
 
   const payload = {
     uid,
@@ -21919,14 +21946,27 @@ export async function listEnrichedConnectionsFs(uid: string): Promise<EnrichedCo
       let placeName = '';
 
       if (isValidSafeDocId(otherUid)) {
-        const [headSnap, discSnap] = await Promise.all([
+        const [headSnap, photoSecSnap, discSnap] = await Promise.all([
           getDoc(doc(db, 'profileSections', otherUid)).catch(() => null),
+          getDoc(doc(db, 'profileSections', otherUid, 'sections', 'photo')).catch(() => null),
           getDoc(doc(db, 'discoverablePeople', otherUid)).catch(() => null),
         ]);
         if (headSnap && headSnap.exists()) {
           const hd = headSnap.data() as Record<string, unknown>;
           if (typeof hd.avatarUrl === 'string') avatarUrl = hd.avatarUrl;
           if (typeof hd.placeOfOriginName === 'string') placeName = hd.placeOfOriginName;
+        }
+        if (!avatarUrl && photoSecSnap && photoSecSnap.exists()) {
+          const pd = photoSecSnap.data() as Record<string, unknown>;
+          const photoSecUrl =
+            typeof pd.bio === 'string' && pd.bio
+              ? pd.bio
+              : typeof pd.avatarUrl === 'string'
+                ? pd.avatarUrl
+                : '';
+          if (pd.audience !== 'only_me' && photoSecUrl && isValidAvatarUrlString(photoSecUrl)) {
+            avatarUrl = photoSecUrl;
+          }
         }
         if ((!avatarUrl || !placeName) && discSnap && discSnap.exists()) {
           const dd = discSnap.data() as Record<string, unknown>;
@@ -22542,9 +22582,10 @@ function mapProfileSectionDoc(
 export async function getMyProfileSectionsFs(uid: string): Promise<{
   header: ProfileSectionHeader | null;
   sections: Partial<Record<ProfileSectionKey, ProfileSectionRecord>>;
+  photoAudience: ProfileAudienceLevel | null;
 }> {
   requireVerifiedCurrentUser();
-  if (!isValidSafeDocId(uid)) return { header: null, sections: {} };
+  if (!isValidSafeDocId(uid)) return { header: null, sections: {}, photoAudience: null };
 
   const [headSnap, secsSnap] = await Promise.all([
     getDoc(doc(db, 'profileSections', uid)).catch(() => null),
@@ -22557,15 +22598,119 @@ export async function getMyProfileSectionsFs(uid: string): Promise<{
       : null;
 
   const sections: Partial<Record<ProfileSectionKey, ProfileSectionRecord>> = {};
+  let photoAudience: ProfileAudienceLevel | null = null;
   if (secsSnap) {
     for (const d of secsSnap.docs) {
+      if (d.id === 'photo') {
+        const raw = d.data() as Record<string, unknown>;
+        photoAudience = sanitizeProfileAudience(raw.audience, 'only_me');
+        continue;
+      }
       const k = d.id as ProfileSectionKey;
       if (VALID_PROFILE_SECTION_KEYS.includes(k)) {
         sections[k] = mapProfileSectionDoc(d.data() as Record<string, unknown>, uid, k);
       }
     }
   }
-  return { header, sections };
+  return { header, sections, photoAudience };
+}
+
+export async function saveProfilePhotoAudienceFs(
+  uid: string,
+  audience: ProfileAudienceLevel,
+  avatarOverride?: {
+    avatarUrl?: string | null;
+    avatarStyle?: Partial<AvatarStyle> | null;
+  },
+): Promise<ProfileAudienceLevel> {
+  requireVerifiedCurrentUser();
+  if (!isValidSafeDocId(uid)) {
+    throw new Error('Invalid account identifier.');
+  }
+  const cleanAudience = sanitizeProfileAudience(audience, 'only_me');
+
+  const [userSnap, existingPhotoSnap] = await Promise.all([
+    getUserDocFresh(uid).catch(() => null),
+    getDoc(doc(db, 'profileSections', uid, 'sections', 'photo')).catch(() => null),
+  ]);
+  const userData =
+    userSnap && userSnap.exists() ? (userSnap.data() as Partial<UserAccountDoc>) : null;
+
+  const prevAudience: ProfileAudienceLevel | null =
+    existingPhotoSnap && existingPhotoSnap.exists()
+      ? sanitizeProfileAudience(
+          (existingPhotoSnap.data() as Record<string, unknown>).audience,
+          'only_me',
+        )
+      : null;
+
+  const effectiveRawUrl = clamp(
+    avatarOverride?.avatarUrl !== undefined
+      ? avatarOverride.avatarUrl || ''
+      : userData?.avatarUrl || '',
+    1000,
+  );
+  const validPhotoSectionUrl =
+    cleanAudience !== 'only_me' &&
+    effectiveRawUrl &&
+    effectiveRawUrl.length <= 1000 &&
+    isValidAvatarUrlString(effectiveRawUrl)
+      ? effectiveRawUrl
+      : '';
+
+  const photoRef = doc(db, 'profileSections', uid, 'sections', 'photo');
+  try {
+    await setDoc(photoRef, {
+      sectionKey: 'photo',
+      ownerUid: uid,
+      audience: cleanAudience,
+      bio: validPhotoSectionUrl,
+      languages: [],
+      originPlace: '',
+      originCountry: '',
+      currentCity: '',
+      work: '',
+      school: '',
+      items: [],
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, photoRef.path);
+  }
+
+  // Keep sharedProfiles/{uid} and discoverablePeople/{uid} aligned with the 4-tier audience
+  const mappedFieldLevel: FieldVisibilityLevel =
+    cleanAudience === 'everyone'
+      ? 'community'
+      : cleanAudience === 'family' || cleanAudience === 'family_and_connections'
+        ? 'kin'
+        : 'private';
+  await updateProfileFieldVisibilityFs(uid, 'photo', mappedFieldLevel);
+
+  // Always log 4-tier photo audience transitions in the owner's sharing audit trail
+  if (prevAudience !== cleanAudience) {
+    const labelFor = (aud: ProfileAudienceLevel | null) =>
+      aud === 'everyone'
+        ? 'Everyone'
+        : aud === 'family_and_connections'
+          ? 'Family and connections'
+          : aud === 'family'
+            ? 'Family'
+            : 'Only me';
+    await recordActivityEventFs(
+      uid,
+      'PROFILE_FIELD_VISIBILITY_UPDATED',
+      `Changed "Profile photo" privacy from ${labelFor(prevAudience)} to ${labelFor(cleanAudience)}.`,
+      'profile',
+      {
+        scope: 'field_photo_audience',
+        previous: prevAudience || 'only_me',
+        selected: cleanAudience,
+      },
+    );
+  }
+
+  return cleanAudience;
 }
 
 export async function saveProfileSectionHeaderFs(
@@ -22585,14 +22730,14 @@ export async function saveProfileSectionHeaderFs(
   requireVerifiedCurrentUser();
   if (!isValidSafeDocId(uid)) return;
   const cleanName = clamp(input.displayName || 'GeoSmart Member', 120) || 'GeoSmart Member';
-  const cleanAvatar =
-    input.avatarUrl &&
-    (input.avatarUrl.startsWith('https://') || input.avatarUrl.startsWith('data:image/'))
-      ? input.avatarUrl.slice(0, 750000)
-      : '';
+  const rawAvatar = clamp(input.avatarUrl || '', 160000);
+  const cleanAvatar = rawAvatar && isValidAvatarUrlString(rawAvatar) ? rawAvatar : '';
+  const sharedBranchLinks = await getSharedBranchFamilyLinksFs(uid).catch(
+    () => new Map<string, { ownerName: string; branchLabel: string }>(),
+  );
   const safeFamilyUids = Array.from(
     new Set(
-      (input.allowedFamilyUids || [])
+      [...(input.allowedFamilyUids || []), ...Array.from(sharedBranchLinks.keys())]
         .map((id) => clamp(id, 128))
         .filter((id) => isValidSafeDocId(id) && id !== uid),
     ),
@@ -22715,6 +22860,7 @@ export async function getOtherPersonProfileFs(
   // is not allowed to see returns permission-denied and is cleanly omitted (never rendered).
   const [
     headSnap,
+    photoSectionSnap,
     discSnap,
     connSnap,
     myReqs,
@@ -22728,6 +22874,7 @@ export async function getOtherPersonProfileFs(
     ...sectionSnaps
   ] = await Promise.all([
     getDoc(doc(db, 'profileSections', cleanTarget)).catch(() => null),
+    getDoc(doc(db, 'profileSections', cleanTarget, 'sections', 'photo')).catch(() => null),
     getDoc(doc(db, 'discoverablePeople', cleanTarget)).catch(() => null),
     getDoc(doc(db, 'connections', pairId)).catch(() => null),
     listMyConnectionRequestsFs(viewerUid).catch(() => ({
@@ -22790,6 +22937,24 @@ export async function getOtherPersonProfileFs(
     };
   }
 
+  // Apply backend-enforced photo section if the viewer is permitted to read it
+  // (enforces Only me / Family / Family and connections / Everyone in Firestore rules)
+  if (header && !header.avatarUrl && photoSectionSnap && photoSectionSnap.exists()) {
+    const pd = photoSectionSnap.data() as Record<string, unknown>;
+    const photoSecUrl =
+      typeof pd.bio === 'string' && pd.bio
+        ? pd.bio
+        : typeof pd.avatarUrl === 'string'
+          ? pd.avatarUrl
+          : '';
+    if (pd.audience !== 'only_me' && photoSecUrl && isValidAvatarUrlString(photoSecUrl)) {
+      header = {
+        ...header,
+        avatarUrl: photoSecUrl,
+      };
+    }
+  }
+
   const sections: Partial<Record<ProfileSectionKey, ProfileSectionRecord>> = {};
   VALID_PROFILE_SECTION_KEYS.forEach((key, idx) => {
     const snap = sectionSnaps[idx];
@@ -22812,8 +22977,27 @@ export async function getOtherPersonProfileFs(
     myReqs.incoming.find((r) => r.fromUid === cleanTarget && r.status === 'pending') || null;
   const isFamily = Boolean(
     header?.allowedFamilyUids.includes(viewerUid) ||
-      myFamily.some((m) => m.linkedUid === cleanTarget),
+      myFamily.some((m) => m.linkedUid === cleanTarget) ||
+      sharedBranchFamily.has(cleanTarget),
   );
+
+  // If the viewer is linked family (or shared-branch family), also read sharedProfiles/{target}
+  // so photos explicitly shared with "Family" show on their profile card while remaining hidden
+  // from non-family connections and discoverable viewers.
+  if (isFamily && header && !header.avatarUrl) {
+    const spSnap = await getDoc(doc(db, 'sharedProfiles', cleanTarget)).catch(() => null);
+    if (spSnap && spSnap.exists()) {
+      const sp = spSnap.data() as SharedProfileDoc;
+      const spFv = normalizeFieldVisibility(sp.fieldVisibility, sp.visibility);
+      if (spFv.photo !== 'private' && sp.avatarUrl && isValidAvatarUrlString(sp.avatarUrl)) {
+        header = {
+          ...header,
+          avatarUrl: sp.avatarUrl,
+          avatarStyle: normalizeAvatarStyle(sp.avatarStyle),
+        };
+      }
+    }
+  }
 
   const relationStatus: OtherPersonProfileData['relationStatus'] = isFamily
     ? 'family'

@@ -19,7 +19,7 @@ import {
 import { useAuth } from './AuthContext.tsx';
 import { useInvitationNotifications } from './InvitationNotificationsContext.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
-import { PrivacySettingsView } from './PrivacySettingsView.tsx';
+import { PrivacySettingsView, type PrivacyTargetKey } from './PrivacySettingsView.tsx';
 import { PrivacyToolsView, type PrivacyToolScreen } from './PrivacyToolsView.tsx';
 import { auth } from '../lib/firebase.ts';
 import { exportUserDataFs } from '../lib/firestore-repo.ts';
@@ -47,8 +47,8 @@ export type SettingsSubScreen =
 interface SettingsViewProps {
   subScreen: SettingsSubScreen;
   onSubScreenChange: (next: SettingsSubScreen) => void;
-  privacySectionKey: ProfileSectionKey | null;
-  onPrivacySectionKeyChange: (key: ProfileSectionKey | null) => void;
+  privacySectionKey: PrivacyTargetKey | null;
+  onPrivacySectionKeyChange: (key: PrivacyTargetKey | null) => void;
   privacyToolScreen: PrivacyToolScreen | null;
   onPrivacyToolScreenChange: (tool: PrivacyToolScreen | null) => void;
   onOpenProfile: () => void;

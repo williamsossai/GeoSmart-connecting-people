@@ -6,6 +6,7 @@ import {
   Dices,
   FlipHorizontal,
   ImagePlus,
+  Lock,
   RotateCw,
   Sparkles,
   Trash2,
@@ -36,6 +37,8 @@ import { CharacterIllustration, FlairIcon, UserAvatar } from './UserAvatar.tsx';
 import { useAuth } from './AuthContext.tsx';
 import { formatFirestoreUiError } from '../lib/firebase.ts';
 import { useTranslation } from '../i18n/LanguageContext.tsx';
+import { PROFILE_AUDIENCE_OPTIONS } from '../lib/profile-sections.ts';
+import type { ProfileAudienceLevel } from '../types.ts';
 
 interface AvatarStudioModalProps {
   isOpen: boolean;
@@ -45,7 +48,12 @@ interface AvatarStudioModalProps {
   displayName?: string | null;
   initialAvatarUrl?: string | null;
   initialAvatarStyle?: Partial<AvatarStyle> | null;
-  onSave: (result: { avatarUrl: string | null; avatarStyle: AvatarStyle }) => Promise<void> | void;
+  initialPhotoAudience?: ProfileAudienceLevel;
+  onSave: (result: {
+    avatarUrl: string | null;
+    avatarStyle: AvatarStyle;
+    photoAudience: ProfileAudienceLevel;
+  }) => Promise<void> | void;
 }
 
 type StudioTab = 'characters' | 'frames' | 'photo';
@@ -60,6 +68,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
   displayName,
   initialAvatarUrl,
   initialAvatarStyle,
+  initialPhotoAudience = 'only_me',
   onSave,
 }) => {
   const { currentUser, idToken } = useAuth();
@@ -75,6 +84,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
   const [tab, setTab] = useState<StudioTab>('characters');
   const [style, setStyle] = useState<AvatarStyle>(() => normalizeAvatarStyle(initialAvatarStyle));
   const [avatarUrl, setAvatarUrl] = useState<string | null>(initialAvatarUrl || null);
+  const [photoAudience, setPhotoAudience] = useState<ProfileAudienceLevel>(initialPhotoAudience);
   const [popKey, setPopKey] = useState(0);
   const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -98,6 +108,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
     const normalized = normalizeAvatarStyle(initialAvatarStyle);
     setStyle(normalized);
     setAvatarUrl(initialAvatarUrl || null);
+    setPhotoAudience(initialPhotoAudience);
     setErrorMsg(null);
     setStagedImage(null);
     setEditedPreviewDataUrl(null);
@@ -108,7 +119,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
     setFlipX(false);
     setFilterId('natural');
     setTab(normalized.mode === 'photo' && initialAvatarUrl ? 'photo' : 'characters');
-  }, [isOpen, initialAvatarStyle, initialAvatarUrl]);
+  }, [isOpen, initialAvatarStyle, initialAvatarUrl, initialPhotoAudience]);
 
   useEffect(() => {
     return () => {
@@ -312,6 +323,7 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
       await onSave({
         avatarUrl: nextStyle.mode === 'photo' ? finalUrl : finalUrl || null,
         avatarStyle: nextStyle,
+        photoAudience,
       });
       onClose();
     } catch (err: any) {
@@ -846,6 +858,58 @@ export const AvatarStudioModal: React.FC<AvatarStudioModalProps> = ({
               )}
             </div>
           )}
+
+          {/* Photo Visibility Control (Private by default; owner explicitly chooses who sees it) */}
+          <div className="rounded-2xl border border-gs-border bg-gs-bg p-3.5 sm:p-4 space-y-2.5">
+            <div className="flex items-start gap-2.5">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-gs-green" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-gs-text">Who can see your profile photo?</p>
+                <p className="mt-0.5 text-[11px] leading-snug text-gs-muted">
+                  Photos start private by default. Choose who is allowed to see yours in the family
+                  tree and on your profile.
+                </p>
+              </div>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Who can see your profile photo?"
+              className="space-y-1.5"
+            >
+              {PROFILE_AUDIENCE_OPTIONS.map((opt) => {
+                const selected = photoAudience === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setPhotoAudience(opt.value)}
+                    className={`flex min-h-12 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition ${
+                      selected
+                        ? 'border-2 border-gs-green bg-gs-green-tint'
+                        : 'border border-gs-border bg-gs-surface hover:bg-gs-field'
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs font-bold text-gs-text">{opt.label}</span>
+                      <span className="mt-0.5 block text-[11px] leading-snug text-gs-muted">
+                        {opt.description}
+                      </span>
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+                        selected ? 'border-gs-green' : 'border-gs-muted'
+                      }`}
+                    >
+                      {selected && <span className="h-2.5 w-2.5 rounded-full bg-gs-green" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         {/* Sticky Footer */}

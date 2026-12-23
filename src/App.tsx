@@ -264,7 +264,7 @@ const MainAppContent: React.FC = () => {
   const [openProfileTraitsNonce, setOpenProfileTraitsNonce] = useState(0);
   const [activePlaceTarget, setActivePlaceTarget] = useState<PlaceTarget | null>(null);
   const [settingsSubScreen, setSettingsSubScreen] = useState<SettingsSubScreen>('root');
-  const [privacySectionKey, setPrivacySectionKey] = useState<ProfileSectionKey | null>(null);
+  const [privacySectionKey, setPrivacySectionKey] = useState<ProfileSectionKey | 'photo' | null>(null);
   const [privacyToolScreen, setPrivacyToolScreen] = useState<PrivacyToolScreen | null>(null);
   const [profilePreviewMode, setProfilePreviewMode] = useState<ProfilePreviewViewer>('owner');
   const [activePersonTarget, setActivePersonTarget] = useState<PersonProfileTarget | null>(null);
