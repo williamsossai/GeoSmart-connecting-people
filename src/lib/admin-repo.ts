@@ -145,6 +145,25 @@ async function writeAdminAuditLog(input: {
   }
 }
 
+export async function adminRecordMobileAuthAuditFs(input: {
+  action: string;
+  previousValue: string;
+  newValue: string;
+  reason: string;
+  result?: 'SUCCESS' | 'DENIED' | 'ERROR';
+}): Promise<void> {
+  const combinedReason = clamp(
+    `${input.reason.trim()} | Prev: ${input.previousValue} -> New: ${input.newValue}`,
+    240,
+  );
+  await writeAdminAuditLog({
+    action: clamp(input.action, 80) || 'MOBILE_AUTH_CONFIG_UPDATED',
+    targetAccountCode: 'MOBILE_AUTH',
+    reason: combinedReason,
+    result: input.result || 'SUCCESS',
+  });
+}
+
 // ============================================================================
 // Slice 1: Live System Health, PII-Free Errors & Server-Side Top-Level Counts
 // ============================================================================

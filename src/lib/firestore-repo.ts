@@ -393,8 +393,9 @@ function requireVerifiedCurrentUser(): User {
   if (!user) {
     throw new Error('Please sign in to continue.');
   }
-  if (!user.emailVerified) {
-    throw new Error('Verify your email address before saving or modifying records.');
+  const hasVerifiedPhone = typeof user.phoneNumber === 'string' && user.phoneNumber.trim().length > 0;
+  if (!user.emailVerified && !hasVerifiedPhone) {
+    throw new Error('Verify your email address or mobile number before saving or modifying records.');
   }
   return user;
 }
@@ -2618,17 +2619,19 @@ export async function ensureUserDocumentFs(fbUser: User): Promise<UserAccountDoc
   try {
     const createBatch = writeBatch(db);
     createBatch.set(doc(db, 'users', uid), newUserDoc);
-    createBatch.set(doc(db, 'users', uid, 'emailDeliveries', 'welcome'), {
-      id: 'welcome',
-      ownerUid: uid,
-      status: 'pending',
-      attemptCount: 0,
-      idempotencyKey: `welcome-email-${uid}`,
-      providerMessageId: '',
-      lastError: '',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    if (emailLower) {
+      createBatch.set(doc(db, 'users', uid, 'emailDeliveries', 'welcome'), {
+        id: 'welcome',
+        ownerUid: uid,
+        status: 'pending',
+        attemptCount: 0,
+        idempotencyKey: `welcome-email-${uid}`,
+        providerMessageId: '',
+        lastError: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
     await createBatch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -2637,7 +2640,12 @@ export async function ensureUserDocumentFs(fbUser: User): Promise<UserAccountDoc
   if (!isBootstrap) {
     void recordNewUserMetricFs(uid);
   }
-  await recordActivityEventFs(uid, 'USER_CREATED', `Account created for ${emailLower}`, 'user');
+  await recordActivityEventFs(
+    uid,
+    'USER_CREATED',
+    emailLower ? `Account created for ${emailLower}` : 'Account created with verified mobile number',
+    'user',
+  );
 
   try {
     const created = await getDoc(doc(db, 'users', uid));

@@ -47,25 +47,17 @@ for this deployment.
 8. Verify that media uploads and retrieval use Supabase Storage successfully.
    Render's local filesystem is ephemeral unless a persistent disk is configured.
 
-## Important application compatibility note
+## Health check and persistence notes
 
-The current repository contains both a substantial Firestore implementation and
-a legacy PostgreSQL/Drizzle repository used by a number of Express API routes.
-The current frontend uses Firestore functions directly for many core workflows.
-When PostgreSQL is not configured, the legacy repository deliberately falls back
-to an in-memory mock database.
+All application user, family, community, invitation, and admin data lives in
+**Cloud Firestore**. Uploaded media uses **Supabase Storage**, and server-side
+mobile SMS quota protection uses the Supabase tables defined in
+`supabase/sms_quota_schema.sql`.
 
-That fallback is **not persistent**: data written through those legacy API routes
-can disappear when the process restarts, and reads may return mock/empty data.
-Therefore, deploying without PostgreSQL is appropriate only after confirming
-that the live frontend workflows use Firestore, or after replacing any required
-legacy API route with a Firestore-backed implementation. Do not rely on mock
-database responses for real user data.
-
-The `/api/health` endpoint currently reports `database: mock` when PostgreSQL
-is absent. This is a legacy PostgreSQL status indicator; it does not test
-Firestore connectivity. A successful HTTP health response alone does not prove
-that Firestore or Supabase is configured correctly.
+The `/api/health` endpoint confirms that the Express/Node web service is up and
+responding to HTTP requests; it does not test Firestore or Supabase credentials
+directly. Verify Firestore and Supabase connectivity after deployment using the
+test steps above.
 
 ## Data and security
 

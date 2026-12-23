@@ -12,6 +12,7 @@ import {
   Lock,
   Mail,
   ShieldCheck,
+  Smartphone,
   Trash2,
   User,
   X,
@@ -21,6 +22,7 @@ import { useInvitationNotifications } from './InvitationNotificationsContext.tsx
 import { UserAvatar } from './UserAvatar.tsx';
 import { PrivacySettingsView, type PrivacyTargetKey } from './PrivacySettingsView.tsx';
 import { PrivacyToolsView, type PrivacyToolScreen } from './PrivacyToolsView.tsx';
+import { MobileAuthForm, type MobileAuthPublicStatusClient } from './MobileAuthForm.tsx';
 import { auth } from '../lib/firebase.ts';
 import { exportUserDataFs } from '../lib/firestore-repo.ts';
 import { useTranslation } from '../i18n/LanguageContext.tsx';
@@ -136,7 +138,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenDeleteAccount,
   hasAdminRole,
 }) => {
-  const { currentUser, userOverview, resetPassword, signOut } = useAuth();
+  const { currentUser, userOverview, resetPassword, refreshAuthSession, signOut } = useAuth();
   const { alertsEnabled, updateInvitationAlerts } = useInvitationNotifications();
   const { locale, activeLanguage, languages, setLocale } = useTranslation();
 
@@ -150,6 +152,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [sendingReset, setSendingReset] = useState(false);
   const [exportingData, setExportingData] = useState(false);
   const [openFaqId, setOpenFaqId] = useState<string | null>('privacy');
+  const [linkingMobile, setLinkingMobile] = useState(false);
+  const [mobileStatus, setMobileStatus] = useState<MobileAuthPublicStatusClient | null>(null);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(
     null,
   );
@@ -169,6 +173,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   useEffect(() => {
     setFeedback(null);
+    setLinkingMobile(false);
+    if (subScreen === 'account') {
+      void fetch('/api/auth/mobile/status')
+        .then((r) => r.json())
+        .then((data: MobileAuthPublicStatusClient) => setMobileStatus(data))
+        .catch(() => setMobileStatus(null));
+    }
   }, [subScreen]);
 
   const showTempFeedback = (kind: 'success' | 'error', text: string) => {
@@ -186,6 +197,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     userOverview?.user.displayName ||
     (firstName ? `${firstName} ${lastName}`.trim() : currentUser?.email?.split('@')[0] || 'Member');
   const accountEmail = currentUser?.email || userOverview?.user.email || '';
+  const accountPhone = auth.currentUser?.phoneNumber || currentUser?.phoneNumber || '';
 
   const providerSummary = useMemo(() => {
     const providers = auth.currentUser?.providerData || [];
@@ -193,8 +205,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return {
       hasGoogle: ids.has('google.com'),
       hasPassword: ids.has('password'),
+      hasPhone: ids.has('phone') || Boolean(accountPhone),
     };
-  }, [currentUser?.uid]);
+  }, [currentUser?.uid, accountPhone]);
 
   const handleSendPasswordReset = async () => {
     if (!accountEmail || sendingReset) return;
@@ -369,54 +382,124 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="border-t border-gs-border pt-3.5 flex items-start gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
+              <Smartphone className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-2">
+              <div>
+                <div className="text-[13px] font-medium text-gs-muted">Mobile number (private)</div>
+                <div className="mt-0.5 break-all text-[15px] font-bold text-gs-text tabular-nums">
+                  {accountPhone || 'Not linked'}
+                </div>
+                {accountPhone ? (
+                  <div className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-gs-success-bg px-2.5 py-0.5 text-[12px] font-semibold text-gs-success-fg">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Verified · Visible only to you</span>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-[12px] leading-snug text-gs-muted">
+                    Add a verified mobile number as an alternative sign-in method for this existing account. Never shown to anyone else.
+                  </p>
+                )}
+              </div>
+
+              {!accountPhone && mobileStatus?.enabled && !linkingMobile && (
+                <button
+                  type="button"
+                  disabled={!mobileStatus.available}
+                  onClick={() => setLinkingMobile(true)}
+                  className="min-h-11 px-4 rounded-full border border-gs-border bg-gs-surface text-gs-green text-[13px] font-bold inline-flex items-center justify-center gap-2 hover:bg-gs-field transition disabled:opacity-55"
+                >
+                  <Smartphone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Link verified mobile number</span>
+                </button>
+              )}
+
+              {!accountPhone && mobileStatus?.enabled && !mobileStatus.available && !linkingMobile && (
+                <p className="text-[12px] text-gs-muted leading-snug">{mobileStatus.message}</p>
+              )}
+
+              {!accountPhone && linkingMobile && (
+                <div className="pt-2 border-t border-gs-border">
+                  <MobileAuthForm
+                    mode="link"
+                    mobileStatus={mobileStatus}
+                    onStatusRefresh={async () => {
+                      const r = await fetch('/api/auth/mobile/status').catch(() => null);
+                      if (r?.ok) {
+                        setMobileStatus((await r.json()) as MobileAuthPublicStatusClient);
+                      }
+                    }}
+                    onSuccess={async () => {
+                      await refreshAuthSession();
+                      setLinkingMobile(false);
+                      showTempFeedback(
+                        'success',
+                        'Verified mobile number linked to your existing account.',
+                      );
+                    }}
+                    onCancel={() => setLinkingMobile(false)}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="border-t border-gs-border pt-3.5 flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
               <ShieldCheck className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
             </span>
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-medium text-gs-muted">How you sign in</div>
               <div className="mt-0.5 text-[15px] font-semibold text-gs-text">
-                {providerSummary.hasGoogle && providerSummary.hasPassword
-                  ? 'Google account and email password'
-                  : providerSummary.hasGoogle
-                    ? 'Google account'
-                    : 'Email and password'}
+                {[
+                  providerSummary.hasGoogle ? 'Google account' : null,
+                  providerSummary.hasPassword ? 'Email and password' : null,
+                  providerSummary.hasPhone ? 'Verified mobile number' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || 'Verified sign-in'}
               </div>
               <p className="mt-1 text-[13px] leading-snug text-gs-muted">
-                {providerSummary.hasGoogle && !providerSummary.hasPassword
-                  ? 'Your sign-in is protected by your Google account.'
-                  : 'You sign in with your email address and password.'}
+                {providerSummary.hasPhone && !providerSummary.hasGoogle && !providerSummary.hasPassword
+                  ? 'You sign in using SMS verification codes sent to your private mobile number.'
+                  : providerSummary.hasGoogle && !providerSummary.hasPassword
+                    ? 'Your sign-in is protected by your Google account.'
+                    : 'You sign in with your verified credentials.'}
               </p>
             </div>
           </div>
         </section>
 
-        {/* Password */}
-        <section
-          aria-label="Password"
-          className="rounded-2xl border border-gs-border bg-gs-surface px-4 py-3.5 space-y-3"
-        >
-          <div className="flex items-start gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
-              <KeyRound className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <h2 className="text-[16px] font-bold text-gs-text">Password</h2>
-              <p className="mt-0.5 text-[13px] leading-snug text-gs-muted">
-                {providerSummary.hasGoogle && !providerSummary.hasPassword
-                  ? 'You sign in with Google. If you also want an email password, we can send a link to set one.'
-                  : 'We can email you a secure link to choose a new password.'}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={!accountEmail || sendingReset}
-            onClick={() => void handleSendPasswordReset()}
-            className="flex min-h-[48px] w-full items-center justify-center rounded-[24px] bg-gs-green px-4 text-[15px] font-bold text-gs-surface transition hover:opacity-95 disabled:opacity-60"
+        {/* Password (shown when account has an email address) */}
+        {accountEmail && (
+          <section
+            aria-label="Password"
+            className="rounded-2xl border border-gs-border bg-gs-surface px-4 py-3.5 space-y-3"
           >
-            {sendingReset ? 'Sending link…' : 'Send password reset link'}
-          </button>
-        </section>
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
+                <KeyRound className="h-5 w-5" strokeWidth={1.8} aria-hidden="true" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-[16px] font-bold text-gs-text">Password</h2>
+                <p className="mt-0.5 text-[13px] leading-snug text-gs-muted">
+                  {providerSummary.hasGoogle && !providerSummary.hasPassword
+                    ? 'You sign in with Google. If you also want an email password, we can send a link to set one.'
+                    : 'We can email you a secure link to choose a new password.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={!accountEmail || sendingReset}
+              onClick={() => void handleSendPasswordReset()}
+              className="flex min-h-[48px] w-full items-center justify-center rounded-[24px] bg-gs-green px-4 text-[15px] font-bold text-gs-surface transition hover:opacity-95 disabled:opacity-60"
+            >
+              {sendingReset ? 'Sending link…' : 'Send password reset link'}
+            </button>
+          </section>
+        )}
 
         {/* Download a copy of your data */}
         <section

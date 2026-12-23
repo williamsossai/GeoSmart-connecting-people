@@ -11,8 +11,10 @@ service cloud.firestore {
     // ---------------------------------------------------------
     // Global Hardened Primitives
     // ---------------------------------------------------------
+    function _eV() { return request.auth.token.email_verified == true; }
+    function _pH() { return 'phone_number' in request.auth.token; }
     function _a0() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null && (_eV() || _pH());
     }
     function myUid() { return request.auth.uid; }
     function now() { return request.time; }
@@ -25,20 +27,23 @@ service cloud.firestore {
       return request.auth.token.email is string && e is string && e != '' && e.lower() == request.auth.token.email.lower();
     }
 
+    function _uR(uid) { return _a0() && (myUid() == uid || _a1()); }
+    function _oR() { return _a0() && old().ownerUid == myUid(); }
+
     function _f7() {
-      return _b6('alphaonesolutionsltd@gmail.com');
+      return _eV() && _b6('alphaonesolutionsltd@gmail.com');
     }
 
     function _a1() {
-      return _f7() || exists(_p3(myUid()));
+      return _f7() || (_eV() && exists(_p3(myUid())));
     }
 
     function _b7() {
-      return _a0() && _f7();
+      return request.auth != null && _f7();
     }
 
     function _c3() {
-      return _a0() && _a1();
+      return request.auth != null && _a1();
     }
 
     function _b3() {
@@ -1498,14 +1503,14 @@ service cloud.firestore {
     // System Errors, Moderation Reports & Audit Logs
     // ---------------------------------------------------------
     match /admins/{uid} {
-      allow get: if _a0() && (myUid() == uid || _a1());
+      allow get: if _uR(uid);
       allow list: if _c3();
       allow create: if _a3(uid) && _b7() && ks(nw(), 3) && nw().uid == uid && _b9(nw().email) && nw().createdAt == now() && exists(uPath(uid));
       allow delete: if _b7() && uid != myUid();
     }
 
     match /placeApprovers/{uid} {
-      allow get: if _a0() && (myUid() == uid || _a1());
+      allow get: if _uR(uid);
       allow list: if _c3();
       allow create: if _a3(uid) && _b7()
         && ks(nw(), 6) && nw().uid == uid && _b9(nw().email) && r2S(nw().displayName, 120)
@@ -1582,11 +1587,14 @@ service cloud.firestore {
     // ---------------------------------------------------------
     // PII-Isolated Private User Accounts & Subcollections
     // ---------------------------------------------------------
+    function _eM(e) {
+      return _eV() && request.auth.token.email is string && e == request.auth.token.email.lower();
+    }
+
     function _h6() {
       let d = nw();
       return d.status == 'active'
-        && request.auth.token.email is string
-        && d.email == request.auth.token.email.lower()
+        && (_eM(d.email) || (_pH() && d.email == ''))
         && cNow()
         && d.activityReadAt == now();
     }
@@ -1599,7 +1607,8 @@ service cloud.firestore {
         && d.email is string
         && (
           (ex.get('email', '') is string && ex.email.size() >= 3 && d.email == ex.email)
-          || (request.auth.token.email is string && d.email == request.auth.token.email.lower())
+          || _eM(d.email)
+          || (_pH() && ex.get('email', '') == '' && d.email == '')
         )
         && (!(ex.get('status', '') in ['active', 'suspended']) || d.status == ex.status)
         && (!(ex.get('isLiving', null) is bool) || d.isLiving == ex.isLiving);
@@ -1687,31 +1696,31 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
-      allow get: if _a0() && (myUid() == uid || _a1());
+      allow get: if _uR(uid);
       allow list: if _b7();
       allow create, update: if _n9(uid);
       allow delete: if _a4(uid);
 
       match /places/{placeId} {
-        allow read: if _a0() && (myUid() == uid || _a1());
+        allow read: if _uR(uid);
         allow create, update: if _p9(uid, placeId);
         allow delete: if _a4(uid);
       }
 
       match /communities/{communityId} {
-        allow read: if _a0() && (myUid() == uid || _a1());
+        allow read: if _uR(uid);
         allow create, update: if _l4(uid, communityId);
         allow delete: if _a4(uid);
       }
 
       match /familyMembers/{memberId} {
-        allow read: if _a0() && (myUid() == uid || _a1());
+        allow read: if _uR(uid);
         allow create, update: if _n4(uid, memberId);
         allow delete: if _a4(uid);
       }
 
       match /activityEvents/{eventId} {
-        allow read: if _a0() && (myUid() == uid || _a1());
+        allow read: if _uR(uid);
         allow create: if _a3(eventId)
           && _a4(uid)
           && _m3(nw(), uid, eventId)
@@ -1861,7 +1870,7 @@ service cloud.firestore {
         );
       allow list: if _a0() && (myUid() in old().allowedUids);
       allow create, update: if _i0(storyId);
-      allow delete: if _a0() && old().ownerUid == myUid();
+      allow delete: if _oR();
 
       match /media/{mediaId} {
         allow get: if _a0() && _i2(storyId);
@@ -1870,7 +1879,7 @@ service cloud.firestore {
           && nw().storyId == storyId
           && _e4(nw(), mediaId, 7)
           && ga(p1('sharedFamilyStories', storyId)).ownerUid == myUid();
-        allow delete: if _a0() && old().ownerUid == myUid();
+        allow delete: if _oR();
       }
     }
 
@@ -2073,7 +2082,7 @@ service cloud.firestore {
       );
       allow list: if _a0() && (old().ownerUid == myUid() || old().granteeUid == myUid());
       allow create, update: if _i9(permissionId);
-      allow delete: if _a0() && old().ownerUid == myUid();
+      allow delete: if _oR();
     }
 
     function _lk(k) {
@@ -2195,7 +2204,7 @@ service cloud.firestore {
       );
       allow list: if _a0() && (old().ownerUid == myUid() || (myUid() in old().viewerUids));
       allow create, update: if _n5(branchKey);
-      allow delete: if _a0() && old().ownerUid == myUid();
+      allow delete: if _oR();
 
       match /members/{memberId} {
         allow read: if _a5(branchKey);
@@ -2299,7 +2308,7 @@ service cloud.firestore {
     }
 
     match /branchAuditLogs/{logId} {
-      allow read: if (_a0() && old().ownerUid == myUid());
+      allow read: if _oR();
       allow create: if _j6(logId);
     }
 

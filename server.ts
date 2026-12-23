@@ -1,49 +1,16 @@
 import express from 'express';
+import dotenv from 'dotenv';
 import fs from 'node:fs';
 import path from 'path';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { createServer as createViteServer } from 'vite';
-import { requireAuth, requireAdmin, AuthRequest } from './src/middleware/auth.ts';
-import {
-  getUserOverview,
-  updateUserProfile,
-  completeOnboarding,
-  getUserPlaces,
-  addPlaceConnection,
-  updatePlaceConnection,
-  removePlaceConnection,
-  getUserCommunities,
-  addCommunityConnection,
-  removeCommunityConnection,
-  getUserFamily,
-  getUserFamilyTree,
-  addFamilyMember,
-  updateFamilyRelationship,
-  removeRelationship,
-  createFamilyInvitation,
-  getFamilyInvitations,
-  getFamilyInvitationNotificationState,
-  markFamilyInvitationActivityRead,
-  setFamilyInvitationAlertsEnabled,
-  acceptFamilyInvitation,
-  connectRegisteredUserToPerson,
-  getKinshipDiscoverySuggestions,
-  claimDiscoveredPerson,
-  exportUserData,
-  deleteUserAccount,
-  getAdminMetrics,
-  getAdminRecentActivity,
-  getAdminUsersList,
-  adminUpdateUserStatus,
-  getAdminLogs,
-  seedDemoScenario,
-  registerWithPassword,
-  loginWithPassword,
-} from './src/db/repository.ts';
-import { db, shouldUseMockDatabase } from './src/db/index.ts';
-import { sql } from 'drizzle-orm';
 import { CountryStateCity } from '@tansuasici/country-state-city';
+
+// Local development secrets live in .env.local; deployment-provided values
+// remain authoritative because dotenv does not override existing variables.
+dotenv.config({ path: '.env.local' });
+dotenv.config();
 import firebaseConfig from './firebase-applet-config.json';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import {
@@ -69,6 +36,16 @@ import {
   saveProfileAvatar,
 } from './src/lib/avatar-storage.ts';
 import { sendWelcomeEmailForVerifiedUser } from './src/lib/welcome-email.ts';
+import {
+  finalizeSmsReservation,
+  getMobileAuthPublicStatus,
+  getSmsAdminOverview,
+  reserveSmsQuota,
+  startPeriodicCloudBillingSync,
+  syncAndStoreCloudBilling,
+  updateSmsQuotaConfig,
+  type DailySmsLimitOption,
+} from './src/lib/sms-quota-store.ts';
 
 function resolveListenPort(): number {
   const portArgIndex = process.argv.indexOf('--port');
@@ -112,92 +89,18 @@ function createIpRateLimit(limit: number, windowMs: number) {
     next();
   };
 }
-const loginRateLimit = createIpRateLimit(10, 15 * 60 * 1000);
-const registrationRateLimit = createIpRateLimit(5, 60 * 60 * 1000);
-const invitationRateLimit = createIpRateLimit(5, 15 * 60 * 1000);
 const welcomeEmailRateLimit = createIpRateLimit(20, 15 * 60 * 1000);
 
 // Public health check
-app.get('/api/health', async (req, res) => {
-  try {
-    if (await shouldUseMockDatabase()) {
-      return res.json({
-        status: 'ok',
-        database: 'mock',
-        dbLatencyMs: 0,
-        uptimeSeconds: Math.floor((Date.now() - startTime) / 1000),
-        timestamp: new Date().toISOString(),
-      });
-    }
-    const t0 = Date.now();
-    await db.execute(sql`SELECT 1`);
-    const dbLatencyMs = Date.now() - t0;
-
-    res.json({
-      status: 'ok',
-      database: 'connected',
-      dbLatencyMs,
-      uptimeSeconds: Math.floor((Date.now() - startTime) / 1000),
-      timestamp: new Date().toISOString(),
-    });
-  } catch (error: any) {
-    console.error('Health check failed:', error);
-    res.status(500).json({
-      status: 'error',
-      database: 'disconnected',
-      error: 'Database connection error',
-    });
-  }
+app.get('/api/health', (_req, res) => {
+  res.json({
+    status: 'ok',
+    uptimeSeconds: Math.floor((Date.now() - startTime) / 1000),
+    timestamp: new Date().toISOString(),
+  });
 });
 
-// --- Public Authentication Endpoints (Email & Password) ---
-app.post('/api/auth/register', registrationRateLimit, async (req, res) => {
-  try {
-    if (!(await shouldUseMockDatabase())) {
-      return res.status(503).json({ error: 'Email/password registration is unavailable until a verified email delivery flow is configured. Please use Google sign-in.' });
-    }
-    const { email, password, displayName } = req.body ?? {};
-    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-    const cleanPassword = typeof password === 'string' ? password : '';
-    const cleanName = typeof displayName === 'string' ? displayName.trim().slice(0, 120) : undefined;
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 254) {
-      return res.status(400).json({ error: 'Please enter a valid email address.' });
-    }
-    if (cleanPassword.length < 8 || cleanPassword.length > 128) {
-      return res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
-    }
-    const result = await registerWithPassword(cleanEmail, cleanPassword, cleanName || null);
-    res.status(201).json(result);
-  } catch (error: any) {
-    if (String(error?.message || '').includes('already exists')) {
-      return res.status(409).json({ error: error.message });
-    }
-    console.error('Registration error:', error);
-    if (String(error?.message || '').startsWith('Failed query:')) {
-      return res.status(503).json({ error: 'GeoSmart account storage is unavailable. Check the PostgreSQL connection settings and try again.' });
-    }
-    res.status(400).json({ error: error.message || 'Registration failed.' });
-  }
-});
-
-app.post('/api/auth/login', loginRateLimit, async (req, res) => {
-  try {
-    const { email, password } = req.body ?? {};
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password are required.' });
-    }
-    const result = await loginWithPassword(email, password);
-    res.json(result);
-  } catch (error: any) {
-    if (String(error?.message || '').startsWith('Failed query:')) {
-      console.error('Login database error:', error);
-      return res.status(503).json({ error: 'GeoSmart account storage is unavailable. Check the PostgreSQL connection settings and try again.' });
-    }
-    res.status(401).json({ error: error.message || 'Invalid email or password.' });
-  }
-});
-
-// --- Authenticated User Endpoints ---
+// --- Location Lookups ---
 
 // Standard country > region > populated-place selectors for family origins.
 app.get('/api/locations/countries', (_req, res) => {
@@ -365,189 +268,7 @@ app.get('/api/locations/centroid', (req, res) => {
   }
 });
 
-// 1. Overview & Identity
-app.get('/api/user/overview', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const overview = await getUserOverview(req.dbUser!.id);
-    res.json(overview);
-  } catch (error: any) {
-    console.error('Error in /api/user/overview:', error);
-    res.status(500).json({ error: 'Failed to retrieve user overview' });
-  }
-});
 
-// 2. Profile Update
-app.patch('/api/user/profile', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const updated = await updateUserProfile(req.dbUser!.id, req.body);
-    res.json(updated);
-  } catch (error: any) {
-    console.error('Error in /api/user/profile:', error);
-    res.status(500).json({ error: 'Failed to update profile' });
-  }
-});
-
-// 3. Complete Onboarding
-app.post('/api/user/onboarding', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    await completeOnboarding(req.dbUser!.id);
-    res.json({ success: true });
-  } catch (error: any) {
-    console.error('Error in /api/user/onboarding:', error);
-    res.status(500).json({ error: 'Failed to complete onboarding' });
-  }
-});
-
-// 4. Places
-app.get('/api/places', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const placesList = await getUserPlaces(req.dbUser!.id);
-    res.json(placesList);
-  } catch (error: any) {
-    console.error('Error in GET /api/places:', error);
-    res.status(500).json({ error: 'Failed to retrieve places' });
-  }
-});
-
-app.post('/api/places', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const { name, country, stateRegion, districtLga, townCity, villageLocality, placeType, connectionType, humanLabel, isCurrent, notes, visibility, forPersonId } = req.body;
-    if (!name || !country || !connectionType) {
-      return res.status(400).json({ error: 'Place name, country, and connection type are required' });
-    }
-    const connection = await addPlaceConnection(req.dbUser!.id, {
-      name,
-      country,
-      stateRegion,
-      districtLga,
-      townCity,
-      villageLocality,
-      placeType,
-      connectionType,
-      humanLabel,
-      isCurrent,
-      notes,
-      visibility,
-      forPersonId,
-    });
-    res.status(201).json(connection);
-  } catch (error: any) {
-    console.error('Error in POST /api/places:', error);
-    res.status(500).json({ error: 'Failed to connect place' });
-  }
-});
-
-app.patch('/api/places/:id', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const connectionId = Number.parseInt(req.params.id, 10);
-    if (!Number.isInteger(connectionId) || connectionId < 1) {
-      return res.status(400).json({ error: 'A valid place connection is required' });
-    }
-    const { name, country, stateRegion, districtLga, townCity, villageLocality, placeType, connectionType, humanLabel, isCurrent, notes, visibility } = req.body;
-    if (!name || !country || !connectionType) {
-      return res.status(400).json({ error: 'Place name, country, and connection type are required' });
-    }
-    const result = await updatePlaceConnection(req.dbUser!.id, connectionId, {
-      name,
-      country,
-      stateRegion,
-      districtLga,
-      townCity,
-      villageLocality,
-      placeType,
-      connectionType,
-      humanLabel,
-      isCurrent,
-      notes,
-      visibility,
-    });
-    res.json(result);
-  } catch (error: any) {
-    console.error('Error in PATCH /api/places/:id:', error);
-    if (String(error?.message || '').includes('not found or permission denied')) {
-      return res.status(404).json({ error: 'Place connection not found.' });
-    }
-    res.status(500).json({ error: 'Failed to update place connection' });
-  }
-});
-
-app.delete('/api/places/:id', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const connectionId = parseInt(req.params.id, 10);
-    const result = await removePlaceConnection(req.dbUser!.id, connectionId);
-    res.json(result);
-  } catch (error: any) {
-    console.error('Error in DELETE /api/places/:id:', error);
-    res.status(500).json({ error: 'Failed to remove place connection' });
-  }
-});
-
-// 5. Communities
-app.get('/api/communities', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const communitiesList = await getUserCommunities(req.dbUser!.id);
-    res.json(communitiesList);
-  } catch (error: any) {
-    console.error('Error in GET /api/communities:', error);
-    res.status(500).json({ error: 'Failed to retrieve communities' });
-  }
-});
-
-app.post('/api/communities', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const { name, communityType, description, associatedPlaceId, connectionType, humanLabel, notes, visibility } = req.body;
-    if (!name || !connectionType) {
-      return res.status(400).json({ error: 'Community name and connection type are required' });
-    }
-    const connection = await addCommunityConnection(req.dbUser!.id, {
-      name,
-      communityType,
-      description,
-      associatedPlaceId,
-      connectionType,
-      humanLabel,
-      notes,
-      visibility,
-    });
-    res.status(201).json(connection);
-  } catch (error: any) {
-    console.error('Error in POST /api/communities:', error);
-    res.status(500).json({ error: 'Failed to connect community' });
-  }
-});
-
-app.delete('/api/communities/:id', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const connectionId = parseInt(req.params.id, 10);
-    const result = await removeCommunityConnection(req.dbUser!.id, connectionId);
-    res.json(result);
-  } catch (error: any) {
-    console.error('Error in DELETE /api/communities/:id:', error);
-    res.status(500).json({ error: 'Failed to remove community connection' });
-  }
-});
-
-// 6. Family & Relationships
-app.get('/api/family', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const family = await getUserFamily(req.dbUser!.id);
-    res.json(family);
-  } catch (error: any) {
-    console.error('Error in GET /api/family:', error);
-    res.status(500).json({ error: 'Failed to retrieve family connections' });
-  }
-});
-
-// Full visual tree hierarchy
-app.get('/api/family/tree', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const tree = await getUserFamilyTree(req.dbUser!.id);
-    res.json(tree);
-  } catch (error: any) {
-    console.error('Error in GET /api/family/tree:', error);
-    res.status(500).json({ error: 'Failed to generate family tree' });
-  }
-});
 
 const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const SAFE_STORAGE_PATH_RE = /^[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9_-]{1,128}$/;
@@ -557,7 +278,22 @@ interface FirebaseAuthRequest extends express.Request {
   firebaseUid?: string;
   firebaseToken?: string;
   firebaseEmail?: string;
+  firebaseEmailVerified?: boolean;
+  firebasePhoneNumber?: string;
   firebaseName?: string;
+}
+
+const BOOTSTRAP_SUPER_ADMIN_EMAIL = 'alphaonesolutionsltd@gmail.com';
+const mobileStatusRateLimit = createIpRateLimit(60, 60_000);
+const mobileReserveRateLimit = createIpRateLimit(15, 15 * 60_000);
+const mobileFinalizeRateLimit = createIpRateLimit(30, 15 * 60_000);
+
+function resolveClientIp(req: express.Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.socket.remoteAddress || 'unknown';
 }
 
 function drainAndRespondJson(
@@ -588,12 +324,16 @@ async function requireFirebaseVerifiedAuth(
   }
   try {
     const decoded = await adminAuth.verifyIdToken(token);
-    if (!decoded.email || decoded.email_verified !== true || !SAFE_DOC_ID_RE.test(decoded.uid)) {
-      return drainAndRespondJson(req, res, 403, { error: 'A verified email address is required.' });
+    const hasVerifiedEmail = typeof decoded.email === 'string' && decoded.email.length > 0 && decoded.email_verified === true;
+    const hasVerifiedPhone = typeof decoded.phone_number === 'string' && decoded.phone_number.length > 0;
+    if ((!hasVerifiedEmail && !hasVerifiedPhone) || !SAFE_DOC_ID_RE.test(decoded.uid)) {
+      return drainAndRespondJson(req, res, 403, { error: 'A verified email address or mobile number is required.' });
     }
     req.firebaseUid = decoded.uid;
     req.firebaseToken = token;
-    req.firebaseEmail = decoded.email;
+    req.firebaseEmail = typeof decoded.email === 'string' ? decoded.email : undefined;
+    req.firebaseEmailVerified = hasVerifiedEmail;
+    req.firebasePhoneNumber = hasVerifiedPhone ? decoded.phone_number : undefined;
     req.firebaseName = typeof decoded.name === 'string' ? decoded.name : undefined;
     return next();
   } catch (error) {
@@ -602,15 +342,224 @@ async function requireFirebaseVerifiedAuth(
   }
 }
 
+async function requireFirebaseVerifiedAdmin(
+  req: FirebaseAuthRequest,
+  res: express.Response,
+  next: express.NextFunction,
+) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return drainAndRespondJson(req, res, 401, { error: 'Administrator authentication required.' });
+  }
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) {
+    return drainAndRespondJson(req, res, 401, { error: 'Authentication token is missing.' });
+  }
+  try {
+    const decoded = await adminAuth.verifyIdToken(token);
+    // Security rule: Platform administrator privileges are strictly restricted to verified email accounts.
+    const email = typeof decoded.email === 'string' ? decoded.email.trim().toLowerCase() : '';
+    if (!email || decoded.email_verified !== true || !SAFE_DOC_ID_RE.test(decoded.uid)) {
+      return drainAndRespondJson(req, res, 403, {
+        error: 'Platform administrator access requires a verified email account.',
+      });
+    }
+    let isAdmin = email === BOOTSTRAP_SUPER_ADMIN_EMAIL;
+    if (!isAdmin) {
+      const adminDoc = await fetchFirestoreDocAsCaller(`admins/${decoded.uid}`, token);
+      isAdmin = adminDoc.status === 200 && adminDoc.doc !== null;
+    }
+    if (!isAdmin) {
+      return drainAndRespondJson(req, res, 403, {
+        error: 'Authorised platform administrator privileges are required.',
+      });
+    }
+    req.firebaseUid = decoded.uid;
+    req.firebaseToken = token;
+    req.firebaseEmail = email;
+    req.firebaseEmailVerified = true;
+    req.firebaseName = typeof decoded.name === 'string' ? decoded.name : undefined;
+    return next();
+  } catch (error) {
+    console.error('Admin token verification error:', error);
+    return drainAndRespondJson(req, res, 401, { error: 'Your administrator session expired. Sign in again.' });
+  }
+}
+
+// --- Mobile Authentication SMS Quota & Spending Protection Endpoints ---
+app.get('/api/auth/mobile/status', mobileStatusRateLimit, async (_req, res) => {
+  try {
+    const status = await getMobileAuthPublicStatus();
+    return res.json(status);
+  } catch (error) {
+    console.error('Error in GET /api/auth/mobile/status:', error);
+    return res.status(503).json({
+      enabled: false,
+      available: false,
+      reasonCode: 'STORAGE_UNAVAILABLE',
+      message: 'Mobile verification is temporarily unavailable. Please sign in with Google or email.',
+      nextResetAtUtc: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1)).toISOString(),
+      resetSchedule: 'midnight_utc',
+    });
+  }
+});
+
+app.post('/api/auth/mobile/reserve', mobileReserveRateLimit, async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const phoneE164 = typeof body.phoneE164 === 'string' ? body.phoneE164.trim() : '';
+    const countryIso = typeof body.countryIso === 'string' ? body.countryIso.trim().toUpperCase() : undefined;
+    const purpose = body.purpose === 'link' ? 'link' : 'signin';
+    const isTestNumber = body.isTestNumber === true;
+
+    let callerUid: string | null = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      try {
+        const decoded = await adminAuth.verifyIdToken(authHeader.slice('Bearer '.length).trim());
+        if (SAFE_DOC_ID_RE.test(decoded.uid)) {
+          callerUid = decoded.uid;
+        }
+      } catch {
+        if (purpose === 'link') {
+          return res.status(401).json({ allowed: false, code: 'INVALID_SESSION', message: 'Please sign in again before linking a mobile number.' });
+        }
+      }
+    } else if (purpose === 'link') {
+      return res.status(401).json({ allowed: false, code: 'INVALID_SESSION', message: 'You must be signed in to link a mobile number.' });
+    }
+
+    const result = await reserveSmsQuota({
+      phoneE164,
+      countryIso,
+      purpose,
+      clientIp: resolveClientIp(req),
+      uid: callerUid,
+      isTestNumber,
+    });
+
+    if (!result.allowed) {
+      const httpStatus =
+        result.code === 'INVALID_PHONE'
+          ? 400
+          : result.code === 'DISABLED_BY_ADMIN'
+            ? 403
+            : result.code === 'STORAGE_UNAVAILABLE' || result.code === 'BILLING_DATA_UNAVAILABLE'
+              ? 503
+              : 429;
+      return res.status(httpStatus).json(result);
+    }
+
+    return res.status(201).json(result);
+  } catch (error) {
+    console.error('Error in POST /api/auth/mobile/reserve:', error);
+    return res.status(503).json({
+      allowed: false,
+      code: 'STORAGE_UNAVAILABLE',
+      message: 'Mobile verification is temporarily unavailable. Please sign in with Google or email.',
+    });
+  }
+});
+
+app.post('/api/auth/mobile/confirm-initiated', mobileFinalizeRateLimit, async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const reservationId = typeof body.reservationId === 'string' ? body.reservationId : '';
+    const reservationToken = typeof body.reservationToken === 'string' ? body.reservationToken : '';
+    const result = await finalizeSmsReservation({
+      reservationId,
+      reservationToken,
+      outcome: 'initiated',
+    });
+    if (!result.ok) {
+      return res.status(400).json(result);
+    }
+    return res.json(result);
+  } catch (error) {
+    console.error('Error in POST /api/auth/mobile/confirm-initiated:', error);
+    return res.status(500).json({ ok: false, error: 'Could not confirm SMS initiation.' });
+  }
+});
+
+app.post('/api/auth/mobile/release', mobileFinalizeRateLimit, async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const reservationId = typeof body.reservationId === 'string' ? body.reservationId : '';
+    const reservationToken = typeof body.reservationToken === 'string' ? body.reservationToken : '';
+    const outcome = body.outcome === 'failed' ? 'failed' : 'released';
+    const errorCode = typeof body.errorCode === 'string' ? body.errorCode.slice(0, 80) : null;
+    const result = await finalizeSmsReservation({
+      reservationId,
+      reservationToken,
+      outcome,
+      errorCode,
+    });
+    if (!result.ok) {
+      return res.status(400).json(result);
+    }
+    return res.json(result);
+  } catch (error) {
+    console.error('Error in POST /api/auth/mobile/release:', error);
+    return res.status(500).json({ ok: false, error: 'Could not release SMS reservation.' });
+  }
+});
+
+// --- Super Admin Mobile Authentication & Billing Controls (Verified Email Admins Only) ---
+app.get('/api/admin/mobile-auth/overview', requireFirebaseVerifiedAdmin, async (_req: FirebaseAuthRequest, res) => {
+  try {
+    const overview = await getSmsAdminOverview();
+    return res.json(overview);
+  } catch (error) {
+    console.error('Error in GET /api/admin/mobile-auth/overview:', error);
+    return res.status(500).json({ error: 'Could not load mobile authentication overview.' });
+  }
+});
+
+app.patch('/api/admin/mobile-auth/config', requireFirebaseVerifiedAdmin, async (req: FirebaseAuthRequest, res) => {
+  try {
+    const body = req.body ?? {};
+    const result = await updateSmsQuotaConfig({
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+      dailyLimitMode: typeof body.dailyLimitMode === 'string' ? (body.dailyLimitMode as DailySmsLimitOption) : undefined,
+      confirmUnlimitedWarning: body.confirmUnlimitedWarning === true,
+      monthlySpendingLimitGbp:
+        typeof body.monthlySpendingLimitGbp === 'number' ? body.monthlySpendingLimitGbp : undefined,
+      clearAutoSuspension: body.clearAutoSuspension === true,
+      reason: typeof body.reason === 'string' ? body.reason : '',
+      adminUid: req.firebaseUid!,
+      adminEmail: req.firebaseEmail!,
+    });
+    const overview = await getSmsAdminOverview();
+    return res.json({ change: result, overview });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Could not update Mobile Authentication settings.';
+    return res.status(400).json({ error: message });
+  }
+});
+
+app.post('/api/admin/mobile-auth/billing/sync', requireFirebaseVerifiedAdmin, async (_req: FirebaseAuthRequest, res) => {
+  try {
+    const snapshot = await syncAndStoreCloudBilling();
+    const overview = await getSmsAdminOverview();
+    return res.json({ snapshot, overview });
+  } catch (error) {
+    console.error('Error in POST /api/admin/mobile-auth/billing/sync:', error);
+    return res.status(500).json({ error: 'Could not synchronise Google Cloud Billing right now.' });
+  }
+});
+
 app.post(
   '/api/auth/welcome-email',
   welcomeEmailRateLimit,
   requireFirebaseVerifiedAuth,
   async (req: FirebaseAuthRequest, res) => {
     try {
+      if (!req.firebaseEmail || !req.firebaseEmailVerified) {
+        return res.json({ status: 'skipped', reason: 'no_verified_email' });
+      }
       const result = await sendWelcomeEmailForVerifiedUser({
         uid: req.firebaseUid!,
-        email: req.firebaseEmail!,
+        email: req.firebaseEmail,
         tokenDisplayName: req.firebaseName,
         idToken: req.firebaseToken!,
       });
@@ -1501,353 +1450,7 @@ app.delete('/api/account/media', requireFirebaseVerifiedAuth, async (req: Fireba
   }
 });
 
-app.post('/api/family', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const {
-      firstName,
-      lastName,
-      otherNames,
-      gender,
-      birthDate,
-      isLiving,
-      relationshipType,
-      notes,
-      visibility,
-      placeOfOrigin,
-      existingPersonId,
-      connectExistingUserId,
-      connectUserEmail,
-    } = req.body;
-    if (!firstName || !lastName || !relationshipType) {
-      return res.status(400).json({ error: 'First name, last name, and relationship type are required' });
-    }
-    const result = await addFamilyMember(req.dbUser!.id, {
-      firstName,
-      lastName,
-      otherNames,
-      gender,
-      birthDate,
-      isLiving,
-      relationshipType,
-      notes,
-      visibility,
-      placeOfOrigin,
-      existingPersonId,
-      connectExistingUserId,
-      connectUserEmail,
-    });
-    res.status(201).json(result);
-  } catch (error: any) {
-    console.error('Error in POST /api/family:', error);
-    res.status(500).json({ error: error.message || 'Failed to add family member' });
-  }
-});
 
-app.put('/api/family/:id', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const relationshipId = parseInt(req.params.id, 10);
-    const result = await updateFamilyRelationship(req.dbUser!.id, relationshipId, req.body);
-    res.json(result);
-  } catch (error: any) {
-    console.error('Error in PUT /api/family/:id:', error);
-    res.status(500).json({ error: error.message || 'Failed to update relationship' });
-  }
-});
-
-app.delete('/api/family/:id', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const relationshipId = parseInt(req.params.id, 10);
-    const result = await removeRelationship(req.dbUser!.id, relationshipId);
-    res.json(result);
-  } catch (error: any) {
-    console.error('Error in DELETE /api/family/:id:', error);
-    res.status(500).json({ error: error.message || 'Failed to remove relationship' });
-  }
-});
-
-// Family Invitations
-app.get('/api/family/invitation-notifications', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const state = await getFamilyInvitationNotificationState(
-      req.dbUser!.id,
-      req.user?.email_verified === true ? req.user.email : null,
-    );
-    res.json(state);
-  } catch (error) {
-    console.error('Error in GET /api/family/invitation-notifications:', error);
-    res.status(500).json({ error: 'Failed to load invitation notifications' });
-  }
-});
-
-app.post('/api/family/invitation-notifications/read', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    await markFamilyInvitationActivityRead(req.dbUser!.id);
-    const state = await getFamilyInvitationNotificationState(
-      req.dbUser!.id,
-      req.user?.email_verified === true ? req.user.email : null,
-    );
-    res.json(state);
-  } catch (error) {
-    console.error('Error in POST /api/family/invitation-notifications/read:', error);
-    res.status(500).json({ error: 'Failed to clear invitation activity' });
-  }
-});
-
-app.patch('/api/family/invitation-notifications', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const { alertsEnabled } = req.body;
-    if (typeof alertsEnabled !== 'boolean') {
-      return res.status(400).json({ error: 'alertsEnabled must be a boolean' });
-    }
-    await setFamilyInvitationAlertsEnabled(req.dbUser!.id, alertsEnabled);
-    const state = await getFamilyInvitationNotificationState(
-      req.dbUser!.id,
-      req.user?.email_verified === true ? req.user.email : null,
-    );
-    res.json(state);
-  } catch (error) {
-    console.error('Error in PATCH /api/family/invitation-notifications:', error);
-    res.status(500).json({ error: 'Failed to update invitation alerts' });
-  }
-});
-
-app.get('/api/family/invitations', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const invitations = await getFamilyInvitations(req.dbUser!.id);
-    res.json(invitations);
-  } catch (error: any) {
-    console.error('Error in GET /api/family/invitations:', error);
-    res.status(500).json({ error: 'Failed to load family invitations' });
-  }
-});
-
-app.post('/api/family/invitations', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const { personId, inviteeEmail, relationshipType } = req.body;
-    if (!Number.isInteger(Number(personId)) || Number(personId) <= 0 || typeof inviteeEmail !== 'string' || !relationshipType) {
-      return res.status(400).json({ error: 'A valid person ID, verified recipient email, and relationship type are required' });
-    }
-    const invitation = await createFamilyInvitation(req.dbUser!.id, {
-      personId: Number(personId),
-      inviteeEmail,
-      relationshipType,
-    });
-    res.status(201).json(invitation);
-  } catch (error: any) {
-    console.error('Error in POST /api/family/invitations:', error);
-    res.status(500).json({ error: error.message || 'Failed to create invitation' });
-  }
-});
-
-app.post('/api/family/invitations/accept', invitationRateLimit, requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const { inviteCode } = req.body;
-    if (!inviteCode) {
-      return res.status(400).json({ error: 'Invite code is required' });
-    }
-    const result = await acceptFamilyInvitation(
-      req.dbUser!.id,
-      inviteCode,
-      req.user?.email_verified === true ? req.user.email : null
-    );
-    res.json(result);
-  } catch (error: any) {
-    console.error('Error in POST /api/family/invitations/accept:', error);
-    res.status(400).json({ error: error.message || 'Failed to accept invitation' });
-  }
-});
-
-app.post('/api/family/connect-user', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const { personId, targetEmailOrCode } = req.body;
-    if (!personId || !targetEmailOrCode) {
-      return res.status(400).json({ error: 'Person ID and registered email or code are required' });
-    }
-    const result = await connectRegisteredUserToPerson(req.dbUser!.id, {
-      personId: Number(personId),
-      targetEmailOrCode,
-    });
-    res.json(result);
-  } catch (error: any) {
-    console.error('Error in POST /api/family/connect-user:', error);
-    res.status(400).json({ error: error.message || 'Failed to connect user' });
-  }
-});
-
-// Kinship Discovery (e.g. Samson Ossai discovering Williams Ossai's network)
-app.get('/api/family/discovery', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    if (req.user?.email_verified !== true || !req.user.email) {
-      return res.status(403).json({ error: 'A verified email address is required to view invitations.' });
-    }
-    const matches = await getKinshipDiscoverySuggestions(req.dbUser!.id, req.user.email);
-    res.json(matches);
-  } catch (error: any) {
-    console.error('Error in GET /api/family/discovery:', error);
-    res.status(500).json({ error: 'Failed to discover family connections' });
-  }
-});
-
-app.post('/api/family/claim', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const { invitationId } = req.body;
-    if (!Number.isInteger(Number(invitationId)) || Number(invitationId) <= 0) {
-      return res.status(400).json({ error: 'A valid invitation is required' });
-    }
-    const result = await claimDiscoveredPerson(
-      req.dbUser!.id,
-      Number(invitationId),
-      req.user?.email_verified === true ? req.user.email : null
-    );
-    res.json(result);
-  } catch (error: any) {
-    console.error('Error in POST /api/family/claim:', error);
-    res.status(400).json({ error: error.message || 'Failed to claim family record' });
-  }
-});
-
-// 7. Data Control: Export & Deletion
-app.get('/api/user/export', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const exportData = await exportUserData(req.dbUser!.id);
-    res.setHeader('Content-Type', 'application/json');
-    res.setHeader('Content-Disposition', `attachment; filename=geosmart-data-${req.dbUser!.id}.json`);
-    res.json(exportData);
-  } catch (error: any) {
-    console.error('Error in /api/user/export:', error);
-    res.status(500).json({ error: 'Failed to export personal data' });
-  }
-});
-
-app.delete('/api/user/account', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const result = await deleteUserAccount(req.dbUser!.id);
-    res.json(result);
-  } catch (error: any) {
-    console.error('Error in /api/user/account:', error);
-    res.status(500).json({ error: 'Failed to delete account' });
-  }
-});
-
-// 8. Test / Demo Scenario Seeding
-app.post('/api/demo/seed', requireAuth, async (req: AuthRequest, res) => {
-  if (process.env.NODE_ENV === 'production') {
-    return res.status(404).json({ error: 'Not found' });
-  }
-  try {
-    const { scenario } = req.body;
-    if (!['local', 'diaspora', 'international', 'multigen'].includes(scenario)) {
-      return res.status(400).json({ error: 'Invalid scenario type' });
-    }
-    const result = await seedDemoScenario(req.dbUser!.id, scenario);
-    res.json(result);
-  } catch (error: any) {
-    console.error('Error in /api/demo/seed:', error);
-    res.status(500).json({ error: 'Failed to load test scenario' });
-  }
-});
-
-// --- Protected Administrator Endpoints ---
-
-// Admin Platform Overview
-app.get('/api/admin/metrics', requireAdmin, async (req: AuthRequest, res) => {
-  try {
-    const reason = (req.query.reason as string) || 'Standard operational review';
-    const metrics = await getAdminMetrics(req.dbUser!.id, reason);
-    res.json(metrics);
-  } catch (error: any) {
-    console.error('Error in /api/admin/metrics:', error);
-    res.status(500).json({ error: 'Failed to load platform metrics' });
-  }
-});
-
-// Admin System Health
-app.get('/api/admin/health', requireAdmin, async (req: AuthRequest, res) => {
-  try {
-    if (await shouldUseMockDatabase()) {
-      return res.json({
-        database: 'healthy',
-        dbLatencyMs: 0,
-        authService: 'healthy',
-        serverUptimeSeconds: Math.floor((Date.now() - startTime) / 1000),
-        recentErrorCount: null,
-        timestamp: new Date().toISOString(),
-      });
-    }
-    const t0 = Date.now();
-    await db.execute(sql`SELECT 1`);
-    const dbLatencyMs = Date.now() - t0;
-
-    res.json({
-      database: 'healthy',
-      dbLatencyMs,
-      authService: 'healthy',
-      serverUptimeSeconds: Math.floor((Date.now() - startTime) / 1000),
-      recentErrorCount: null,
-      timestamp: new Date().toISOString(),
-    });
-  } catch (error: any) {
-    res.status(500).json({
-      database: 'degraded',
-      error: 'Health probe failed',
-    });
-  }
-});
-
-// Admin Activity Stream
-app.get('/api/admin/activity', requireAdmin, async (req: AuthRequest, res) => {
-  try {
-    const requestedLimit = Number.parseInt(req.query.limit as string, 10);
-    const limit = Number.isFinite(requestedLimit) ? Math.min(100, Math.max(1, requestedLimit)) : 30;
-    const events = await getAdminRecentActivity(limit);
-    res.json(events);
-  } catch (error: any) {
-    console.error('Error in /api/admin/activity:', error);
-    res.status(500).json({ error: 'Failed to load activity stream' });
-  }
-});
-
-// Admin User Management
-app.get('/api/admin/users', requireAdmin, async (req: AuthRequest, res) => {
-  try {
-    const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 120) : '';
-    const usersList = await getAdminUsersList(q);
-    res.json(usersList);
-  } catch (error: any) {
-    console.error('Error in /api/admin/users:', error);
-    res.status(500).json({ error: 'Failed to load user list' });
-  }
-});
-
-// Admin Update User Status (Suspend / Reactivate)
-app.patch('/api/admin/users/:id/status', requireAdmin, async (req: AuthRequest, res) => {
-  try {
-    const targetUserId = parseInt(req.params.id, 10);
-    const { status, reason } = req.body;
-    if (!['active', 'suspended'].includes(status)) {
-      return res.status(400).json({ error: 'Invalid status' });
-    }
-    if (!reason || !reason.trim()) {
-      return res.status(400).json({ error: 'Administrative operational reason is mandatory' });
-    }
-    const result = await adminUpdateUserStatus(req.dbUser!.id, targetUserId, status, reason);
-    res.json(result);
-  } catch (error: any) {
-    console.error('Error in /api/admin/users/:id/status:', error);
-    res.status(500).json({ error: 'Failed to update account status' });
-  }
-});
-
-// Admin Access Logs
-app.get('/api/admin/logs', requireAdmin, async (req: AuthRequest, res) => {
-  try {
-    const logs = await getAdminLogs(50);
-    res.json(logs);
-  } catch (error: any) {
-    console.error('Error in /api/admin/logs:', error);
-    res.status(500).json({ error: 'Failed to load access logs' });
-  }
-});
 
 function resolvePublicOrigin(req: express.Request): string {
   const rawHost = (req.get('x-forwarded-host')?.split(',')[0] || req.get('host') || '').trim();
@@ -1928,6 +1531,8 @@ async function startServer() {
       res.sendFile(indexHtmlPath);
     });
   }
+
+  startPeriodicCloudBillingSync();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`GeoSmart server running on http://0.0.0.0:${PORT}`);
