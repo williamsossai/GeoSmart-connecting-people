@@ -347,7 +347,13 @@ export interface FamilyTreeGraph {
 
 export type BranchPermissionLevel = 'view' | 'add' | 'edit';
 export type BranchScope = 'all' | 'ancestors' | 'descendants' | 'siblings' | 'spouse_children' | 'person';
-export type InvitationShareMode = 'email' | 'link';
+export type InvitationShareMode = 'email' | 'link' | 'account';
+
+export interface ConnectedRelativeOption {
+  uid: string;
+  displayName: string;
+  source: 'shared_with_me' | 'shared_by_me';
+}
 
 export interface BranchOption {
   branchId: string;
@@ -486,6 +492,7 @@ export interface FamilyInvitationRecord {
   personId: number;
   personName: string;
   inviteeEmail: string | null;
+  inviteeUid?: string;
   inviteCode: string | null;
   shareMode?: InvitationShareMode;
   branchId?: string;

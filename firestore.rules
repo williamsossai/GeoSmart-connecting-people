@@ -345,35 +345,29 @@ service cloud.firestore {
     }
 
     function _j3(data, inviteId) {
+      let sm = data.shareMode;
+      let iu = data.inviteeUid;
       return data.keys().hasOnly([
           'id', 'numericId', 'inviterUid', 'inviterName', 'inviterFirstName',
           'inviterLastName', 'inviterGender', 'memberId', 'memberNumericId',
-          'personName', 'inviteeEmail', 'shareMode', 'branchId', 'branchScope',
+          'personName', 'inviteeEmail', 'inviteeUid', 'shareMode', 'branchId', 'branchScope',
           'branchRootPersonId', 'branchLabel', 'permissionLevel',
           'inviteCodeHash', 'relationshipType', 'gender', 'inviterFamilyCount',
           'status', 'acceptedByUid', 'declinedByUid',
           'expiresAt', 'acceptedAt', 'declinedAt', 'createdAt', 'updatedAt'
         ])
-        && data.id == inviteId
-        && _a7(data.numericId)
-        && data.inviterName is string
-        && data.inviterFirstName is string
-        && data.inviterLastName is string
-        && _c4(data.inviterGender)
-        && isSid(data.memberId)
-        && nnInt(data.memberNumericId)
+        && data.id == inviteId && _a7(data.numericId)
+        && data.inviterName is string && data.inviterFirstName is string && data.inviterLastName is string
+        && _c4(data.inviterGender) && isSid(data.memberId) && nnInt(data.memberNumericId)
         && data.personName is string
-        && data.get('shareMode', 'email') in ['email', 'link']
-        && (data.inviteeEmail == ''
-          ? data.get('shareMode', '') == 'link'
-          : _b9(data.inviteeEmail))
-        && r2Str(data.get('branchId', 'x'), 1, 48)
-        && _c9(data.get('branchScope', 'all'))
-        && nnInt(data.get('branchRootPersonId', 0))
-        && _e5(data.get('permissionLevel', 'view'))
+        && sm in ['email', 'link', 'account']
+        && (sm == 'account'
+          ? (data.inviteeEmail == '' && isSid(iu) && iu != data.inviterUid)
+          : (iu == '' && (data.inviteeEmail == '' ? sm == 'link' : _b9(data.inviteeEmail))))
+        && r1(data.branchId, 48) && _c9(data.branchScope) && nnInt(data.branchRootPersonId)
+        && _e5(data.permissionLevel)
         && data.inviteCodeHash is string && data.inviteCodeHash.matches('^[a-f0-9]{64}$')
-        && _b1(data.relationshipType)
-        && _c4(data.gender)
+        && _b1(data.relationshipType) && _c4(data.gender)
         && nnInt(data.inviterFamilyCount) && data.inviterFamilyCount <= 5000
         && data.expiresAt is timestamp;
     }
@@ -386,7 +380,7 @@ service cloud.firestore {
         ])
         && data.id == permissionId
         && _a7(data.numericId)
-        && r2Str(data.ownerUid, 1, 128)
+        && r1(data.ownerUid, 128)
         && data.granteeUid != data.ownerUid
         && isSid(data.branchId) && data.branchId.size() <= 48
         && _c9(data.branchScope)
@@ -398,7 +392,7 @@ service cloud.firestore {
       return (ks(data, 13) || (ks(data, 14) && 'ownerGender' in data && _c4(data.ownerGender)))
         && data.id == branchKey
         && _a7(data.numericId)
-        && r2Str(data.ownerUid, 1, 128)
+        && r1(data.ownerUid, 128)
         && data.ownerName is string
         && isSid(data.branchId) && data.branchId.size() <= 48
         && branchKey == (data.ownerUid + '__' + data.branchId)
@@ -422,7 +416,7 @@ service cloud.firestore {
         && data.id == memberId
         && _a7(data.numericId)
         && data.branchKey == branchKey
-        && r2Str(data.ownerUid, 1, 128)
+        && r1(data.ownerUid, 128)
         && data.sourceMemberId is string
         && nnInt(data.sourceMemberNumericId)
         && data.linkedUid is string
@@ -484,7 +478,7 @@ service cloud.firestore {
       return ks(data, 16)
         && data.id == logId
         && _a7(data.numericId)
-        && r2Str(data.ownerUid, 1, 128)
+        && r1(data.ownerUid, 128)
         && isSid(data.actorUid)
         && data.actorName is string
         && data.action in [
@@ -550,7 +544,7 @@ service cloud.firestore {
         && _a7(data.numericId)
         && data.ownerUid == uid
         && isSid(data.eventType)
-        && r2Str(data.summary, 1, 250)
+        && r1(data.summary, 250)
         && data.targetType is string
         && data.scope is string
         && data.previousVisibility is string
@@ -612,7 +606,7 @@ service cloud.firestore {
           'dictatedByPersonNumericId', 'elderConsentId', 'elderConsentSummary',
           'allowedUids', 'createdAt', 'updatedAt'
         ])
-        && data.id == storyId && r2Str(data.ownerUid, 1, 128)
+        && data.id == storyId && r1(data.ownerUid, 128)
         && data.get('itemKind', 'story') in ['story', 'photo', 'voice_note', 'video']
         && isSid(data.contentType)
         && _i3(data, data.ownerUid, 1)
@@ -769,7 +763,7 @@ service cloud.firestore {
         ])
         && data.id == suggestionId
         && _a7(data.numericId)
-        && r2Str(data.submittedByUid, 1, 128)
+        && r1(data.submittedByUid, 128)
         && isSid(data.term)
         && isSid(data.normalizedTerm);
     }
@@ -950,6 +944,10 @@ service cloud.firestore {
       return v is string && v.size() >= minL && v.size() <= maxL;
     }
 
+    function r1(v, m) {
+      return v is string && v.size() >= 1 && v.size() <= m;
+    }
+
     function r2S(v, maxL) {
       return v is string && v.size() <= maxL;
     }
@@ -1114,13 +1112,13 @@ service cloud.firestore {
     }
 
     function _r4(d) {
-      return r2Str(d.name, 1, 120) && r2S(d.region, 120) && r2S(d.district, 120)
+      return r1(d.name, 120) && r2S(d.region, 120) && r2S(d.district, 120)
         && r2S(d.village, 120) && r2S(d.description, 1500)
         && r2S(d.get('photoUrl', ''), 200000)
         && d.get('joinMode', 'request') in ['request', 'invite_only']
         && d.minGroupSize is int && d.minGroupSize >= 5 && d.minGroupSize <= 100
         && d.activationThreshold is int && d.activationThreshold >= d.minGroupSize && d.activationThreshold <= 10000
-        && r2Str(d.rulesText, 1, 5000);
+        && r1(d.rulesText, 5000);
     }
 
     function _s1(d) {
@@ -1151,7 +1149,7 @@ service cloud.firestore {
         ])
         && d.id == cid && _a7(d.numericId)
         && d.communityKind in ['village', 'clan', 'association', 'other']
-        && r2Str(d.country, 1, 100)
+        && r1(d.country, 100)
         && d.activationProgressPercent == 0
         && (!('publicProfileSettings' in d) || d.publicProfileSettings.visibleToNonMembers == false);
     }
@@ -1244,7 +1242,7 @@ service cloud.firestore {
           'approve_verification', 'moderate_notice', 'resolve_dispute',
           'update_rules', 'cross_community_share'
         ]
-        && isSid(d.targetCollection) && isSid(d.targetId) && r2Str(d.summary, 1, 500) && r2S(d.rulesClause, 200);
+        && isSid(d.targetCollection) && isSid(d.targetId) && r1(d.summary, 500) && r2S(d.rulesClause, 200);
     }
 
     function _u2(d, cid, vid) {
@@ -1321,7 +1319,7 @@ service cloud.firestore {
     function _m7(d) {
       return d.category in ['announcement', 'event', 'request']
         && r2S(d.eventDate, 80) && r2S(d.eventLocation, 140)
-        && r2Str(d.title, 1, 140) && r2Str(d.text, 1, 4000)
+        && r1(d.title, 140) && r1(d.text, 4000)
         && d.status in ['draft', 'published', 'archived']
         && d.moderationState == (d.status == 'published' ? 'approved' : 'pending')
         && d.moderatedByStewardUids.size() == 0
@@ -1343,7 +1341,7 @@ service cloud.firestore {
         && r2S(d.get('pinnedAtIso', ''), 40)
         && d.id == nid && _a7(d.numericId)
         && d.communityId == cid && d.authorUid == myUid()
-        && r2Str(d.authorName, 1, 120) && d.authorMemberType == mem.memberType
+        && r1(d.authorName, 120) && d.authorMemberType == mem.memberType
         && authFields
         && d.reportCount == 0 && cNow();
     }
@@ -1457,7 +1455,7 @@ service cloud.firestore {
         ])
         && d.id == lid && _a7(d.numericId) && d.communityId == cid
         && d.originLevel in ['ward', 'community']
-        && r2Str(d.originPlaceName, 1, 120) && r2Str(d.originCountry, 1, 100)
+        && r1(d.originPlaceName, 120) && r1(d.originCountry, 100)
         && d.linkKind in ['ancestral_origin', 'sister_community', 'diaspora_branch', 'historical_route']
         && _t2(d.originLat, d.originLng) && _t2(d.destinationLat, d.destinationLng)
         && d.tier == 'self-reported' && d.verificationId is string;
@@ -1510,7 +1508,7 @@ service cloud.firestore {
       allow list: if _c3();
       allow create: if _a3(uid) && _b7()
         && ks(nw(), 6) && nw().uid == uid && _b9(nw().email) && r2S(nw().displayName, 120)
-        && nw().appointedByUid == myUid() && r2Str(nw().reason, 1, 240) && cNow()
+        && nw().appointedByUid == myUid() && r1(nw().reason, 240) && cNow()
         && exists(uPath(uid));
       allow delete: if _b7();
     }
@@ -1533,9 +1531,9 @@ service cloud.firestore {
     match /systemErrors/{errorId} {
       allow read, delete: if _c3();
       allow create: if _a0() && _a3(errorId)
-        && ks(nw(), 5) && nw().id == errorId && r2Str(nw().code, 1, 64)
+        && ks(nw(), 5) && nw().id == errorId && r1(nw().code, 64)
         && nw().operationType in ['get', 'list', 'create', 'update', 'delete', 'write', 'runtime']
-        && r2Str(nw().module, 1, 80) && cNow();
+        && r1(nw().module, 80) && cNow();
     }
 
     function _z7(rid) {
@@ -1543,8 +1541,8 @@ service cloud.firestore {
       return uNow() && (resource == null
         ? (_a0() && _a3(rid) && ks(d, 13) && d.id == rid
           && d.targetKind in ['wall_post', 'community_notice']
-          && r2Str(d.targetId, 1, 128) && r2Str(d.scopeCode, 1, 64) && r2S(d.scopeName, 120)
-          && r2Str(d.reason, 1, 120) && r2S(d.reporterNote, 400) && d.reporterUid == myUid()
+          && r1(d.targetId, 128) && r1(d.scopeCode, 64) && r2S(d.scopeName, 120)
+          && r1(d.reason, 120) && r2S(d.reporterNote, 400) && d.reporterUid == myUid()
           && d.status == 'open' && d.reviewedByUid == '' && d.resolutionNote == '' && cNow())
         : (_c3() && _a6(['status', 'reviewedByUid', 'resolutionNote', 'updatedAt'])
           && d.status in ['open', 'reviewed', 'dismissed', 'actioned']
@@ -1832,7 +1830,7 @@ service cloud.firestore {
 
     function _x8(uid, did) {
       let d = nw();
-      return _a4(uid) && did == 'welcome' && uNow() && r2Str(d.idempotencyKey, 1, 160) && (resource == null
+      return _a4(uid) && did == 'welcome' && uNow() && r1(d.idempotencyKey, 160) && (resource == null
         ? (ks(d, 9) && d.id == 'welcome' && d.ownerUid == uid && d.status == 'pending' && d.attemptCount == 0
           && d.providerMessageId == '' && d.lastError == '' && cNow()
           && !exists(uPath(uid)) && ga(uPath(uid)).createdAt == now())
@@ -1960,24 +1958,28 @@ service cloud.firestore {
     // Family Invitations (Email & Link-Share + Branch Permissions)
     // ---------------------------------------------------------
     function _c8(inv, inviteId) {
-      return inv.inviterUid != myUid()
+      let me = myUid();
+      return inv.inviterUid != me
         && (
           _b6(inv.inviteeEmail)
-          || (('shareMode' in inv) && inv.shareMode == 'link' && inviteId == ('inv_' + inv.inviteCodeHash))
+          || inv.get('inviteeUid', '') == me
+          || (inv.get('shareMode', '') == 'link' && inviteId == ('inv_' + inv.inviteCodeHash))
         );
     }
 
     function _l6(inviteId) {
       let d = nw();
       let me = myUid();
-      return _a3(inviteId) && _j3(d, inviteId) && ks(d, 27)
+      let m = p2('users', me, 'familyMembers', d.memberId);
+      let isAc = d.shareMode == 'account';
+      return _a3(inviteId) && ks(d, 28)
+        && !('acceptedAt' in d) && !('declinedAt' in d) && _j3(d, inviteId)
         && d.inviterUid == me && d.status == 'pending' && d.acceptedByUid == '' && d.declinedByUid == ''
-        && !('acceptedAt' in d) && !('declinedAt' in d) && cNow()
-        && exists(uPath(me))
+        && cNow() && exists(uPath(me))
+        && (!isAc || exists(uPath(d.inviteeUid)))
         && ((d.memberId == 'branch_invite' && d.memberNumericId == 0)
-          || (d.memberNumericId >= 1
-            && exists(p2('users', me, 'familyMembers', d.memberId))
-            && ga(p2('users', me, 'familyMembers', d.memberId)).pendingInviteId == inviteId));
+          || (d.memberNumericId >= 1 && exists(m)
+            && (ga(m).pendingInviteId == inviteId || (isAc && ga(m).linkedUid == d.inviteeUid))));
     }
 
     function _l7(inviteId) {
@@ -1996,7 +1998,7 @@ service cloud.firestore {
             && !('acceptedAt' in d) && !('declinedAt' in d)
             && k.hasOnly([
               'id', 'numericId', 'inviterName', 'inviterFirstName', 'inviterLastName',
-              'inviterGender', 'memberId', 'memberNumericId', 'personName', 'inviteeEmail',
+              'inviterGender', 'memberId', 'memberNumericId', 'personName', 'inviteeEmail', 'inviteeUid',
               'shareMode', 'branchId', 'branchScope', 'branchRootPersonId', 'branchLabel',
               'permissionLevel', 'inviteCodeHash', 'gender', 'inviterFamilyCount',
               'declinedByUid', 'status', 'updatedAt'
@@ -2011,26 +2013,18 @@ service cloud.firestore {
         );
     }
 
+    function _ivP(o) {
+      let me = myUid();
+      return o.inviterUid == me || o.get('acceptedByUid', '') == me || o.get('declinedByUid', '') == me || o.get('inviteeUid', '') == me;
+    }
+
     match /familyInvitations/{inviteId} {
       allow get: if _a0() && (
         (resource == null && inviteId.matches('^inv_[a-f0-9]{64}$'))
-        || (resource != null && (
-          old().inviterUid == myUid()
-          || old().get('acceptedByUid', '') == myUid()
-          || old().get('declinedByUid', '') == myUid()
-          || _c8(old(), inviteId)
-        ))
+        || (resource != null && (_ivP(old()) || _c8(old(), inviteId)))
       );
-      allow list: if _a0() && (
-        _f7()
-        || old().inviterUid == myUid()
-        || old().get('acceptedByUid', '') == myUid()
-        || old().get('declinedByUid', '') == myUid()
-        || _b6(old().inviteeEmail)
-      );
-      allow create, update: if _a0()
-        && uNow()
-        && (resource == null ? _l6(inviteId) : _l7(inviteId));
+      allow list: if _a0() && (_f7() || _ivP(old()) || _b6(old().inviteeEmail));
+      allow create, update: if _a0() && uNow() && (resource == null ? _l6(inviteId) : _l7(inviteId));
       allow delete: if _a0() && old().inviterUid == myUid();
     }
 
@@ -2229,7 +2223,7 @@ service cloud.firestore {
           allow list: if _a5(branchKey);
           allow create: if _a3(commentId) && _a5(branchKey)
             && ks(nw(), 9) && nw().id == commentId && _a7(nw().numericId) && nw().branchKey == branchKey && nw().postId == postId
-            && nw().authorName is string && r2Str(nw().body, 1, 2000)
+            && nw().authorName is string && r1(nw().body, 2000)
             && nw().authorUid == myUid() && cNow() && uNow()
             && _e1(branchKey, postId);
           allow delete: if _a0() && _g5(branchKey, postId, old().authorUid == myUid());
@@ -2377,7 +2371,7 @@ service cloud.firestore {
         allow read: if _c0(groupId);
         allow create: if _a3(postId)
           && ks(nw(), 7) && nw().id == postId && _a7(nw().numericId) && nw().groupId == groupId
-          && nw().authorName is string && r2Str(nw().body, 1, 5000)
+          && nw().authorName is string && r1(nw().body, 5000)
           && nw().authorUid == myUid()
           && cNow()
           && _c0(groupId);
@@ -2387,7 +2381,7 @@ service cloud.firestore {
           allow read: if _c0(groupId);
           allow create: if _a3(commentId)
             && ks(nw(), 8) && nw().id == commentId && _a7(nw().numericId) && nw().groupId == groupId && nw().postId == postId
-            && nw().authorName is string && r2Str(nw().body, 1, 2000)
+            && nw().authorName is string && r1(nw().body, 2000)
             && nw().authorUid == myUid()
             && cNow()
             && _c0(groupId)
@@ -2411,11 +2405,11 @@ service cloud.firestore {
       return _c3() && isSid(d.name) && isSid(d.normalizedName)
         && _c5(d.category)
         && d.aliases is list && d.aliases.size() <= 24
-        && (d.aliases.size() == 0 || r2Str(d.aliases[0], 1, 60))
+        && (d.aliases.size() == 0 || r1(d.aliases[0], 60))
         && d.active is bool && d.approvedFromSuggestionId is string
         && uNow() && (
           resource == null
-            ? (ks(d, 11) && d.id == traitId && _a7(d.numericId) && r2Str(d.createdByUid, 1, 128) && d.createdByUid == myUid() && cNow())
+            ? (ks(d, 11) && d.id == traitId && _a7(d.numericId) && r1(d.createdByUid, 128) && d.createdByUid == myUid() && cNow())
             : _a6(['name', 'normalizedName', 'category', 'aliases', 'active', 'approvedFromSuggestionId', 'updatedAt'])
         );
     }
@@ -2695,7 +2689,7 @@ service cloud.firestore {
     }
 
     function _q2t(d) {
-      return r2Str(d.title, 1, 120) && r2S(d.description, 5000) && r2S(d.language, 60);
+      return r1(d.title, 120) && r2S(d.description, 5000) && r2S(d.language, 60);
     }
 
     function _q2e(storyId, d) {
@@ -3145,7 +3139,7 @@ service cloud.firestore {
             && (resource == null
               ? (_a3(resourceId)
                 && d.id == resourceId && _a7(d.numericId) && d.communityId == cid
-                && d.reviewNote == '' && cNow() && d.createdByUid == me && r2Str(d.createdByName, 1, 120))
+                && d.reviewNote == '' && cNow() && d.createdByUid == me && r1(d.createdByName, 120))
               : !d.diff(old()).affectedKeys().hasAny(['id', 'numericId', 'communityId', 'createdByUid', 'createdByName', 'createdAt'])))
         );
     }
@@ -3162,7 +3156,7 @@ service cloud.firestore {
             && d.status == 'open' && d.totalVotes == 0
             && d.options is list && d.options.size() >= 2 && d.options.size() <= 6
             && d.options[0] is map && d.options[0].keys().hasOnly(['id', 'label', 'votes'])
-            && d.createdByUid == me && r2Str(d.createdByName, 1, 120)
+            && d.createdByUid == me && r1(d.createdByName, 120)
             && d.closedByUid == '' && d.closedAtIso == '' && cNow())
           : _y0(cid, pollId, d, old(), me, isStew));
     }
@@ -3182,7 +3176,7 @@ service cloud.firestore {
       let pd = gd(pp);
       return _a0() && voterUid == myUid() && _a8(cid, voterUid)
         && ks(d, 8) && d.id == voterUid && _a7(d.numericId) && d.communityId == cid && d.pollId == pollId
-        && d.voterUid == voterUid && r2Str(d.optionId, 1, 64)
+        && d.voterUid == voterUid && r1(d.optionId, 64)
         && cNow() && uNow()
         && pd.status == 'open' && ga(pp).totalVotes == pd.totalVotes + 1;
     }
@@ -3191,7 +3185,7 @@ service cloud.firestore {
       return (ks(d, 20) || (ks(d, 21) && r2S(d.stewardActionId, 128)))
         && isSid(d.id) && _a7(d.numericId) && isSid(d.communityId)
         && d.resourceKind in ['document', 'contact', 'opportunity']
-        && r2Str(d.title, 1, 160) && r2Str(d.description, 1, 2500)
+        && r1(d.title, 160) && r1(d.description, 2500)
         && r2S(d.documentUrl, 500) && r2S(d.contactName, 120) && r2S(d.contactDetails, 300) && r2S(d.contactUid, 128)
         && d.askType in ['', 'needs_support', 'open_to_investment', 'skills_wanted', 'partnership']
         && _u8(d.trustLabel) && d.involvesLandOrLeaders is bool && r2S(d.reviewNote, 400)
@@ -3301,7 +3295,7 @@ service cloud.firestore {
             && k.hasOnly(['tier', 'evidenceNote', 'verifiedByUid', 'verifiedByRole', 'verifiedAtIso', 'stewardActionId', 'updatedAt']))
         ))
         || (ex.createdByUid == me && ex.tier == 'self-reported' && d.tier == 'self-reported'
-          && r2Str(d.evidenceNote, 1, 800) && k.hasOnly(['evidenceNote', 'updatedAt']));
+          && r1(d.evidenceNote, 800) && k.hasOnly(['evidenceNote', 'updatedAt']));
     }
 
     function _t8(cid, nid) {
@@ -3324,7 +3318,7 @@ service cloud.firestore {
         || (isStew && (
           (ex.category == 'announcement' && ex.moderationState != 'removed'
             && d.get('pinned', false) is bool && r2S(d.get('pinnedAtIso', ''), 40)
-            && r2Str(d.title, 1, 140) && r2Str(d.text, 1, 4000) && r2S(d.eventDate, 80) && r2S(d.eventLocation, 140)
+            && r1(d.title, 140) && r1(d.text, 4000) && r2S(d.eventDate, 80) && r2S(d.eventLocation, 140)
             && k.hasOnly(['pinned', 'pinnedAtIso', 'title', 'text', 'eventDate', 'eventLocation', 'updatedAt']))
           || (d.moderationState in ['pending', 'approved', 'flagged', 'removed']
             && d.moderationNote is string && d.rulesClause is string
@@ -3382,7 +3376,7 @@ service cloud.firestore {
           ? (_a3(inviteId) && ks(d, 9)
             && d.id == inviteId && _a7(d.numericId) && d.communityId == cid
             && d.memberTypeDefault in ['resident', 'extended'] && d.createdByUid == me
-            && r2Str(d.createdByName, 1, 120) && d.active == true && cNow())
+            && r1(d.createdByName, 120) && d.active == true && cNow())
           : _a6(['active', 'updatedAt']));
     }
 
@@ -3447,8 +3441,8 @@ service cloud.firestore {
       return _a0() && uNow() && (
         resource == null
           ? (isSid(eid) && ks(d, 11) && d.id == eid && d.communityId == cid && isSid(d.opportunityId)
-            && r2Str(d.opportunityTitle, 1, 160) && d.senderUid == myUid()
-            && r2Str(d.senderName, 1, 120) && d.persona in ['member', 'diaspora', 'partner']
+            && r1(d.opportunityTitle, 160) && d.senderUid == myUid()
+            && r1(d.senderName, 120) && d.persona in ['member', 'diaspora', 'partner']
             && r2S(d.note, 1000) && d.status == 'sent' && cNow()
             && exists(p1('communities', cid)))
           : (_j1(cid) && (old().status != 'closed' || _c3())
@@ -3465,7 +3459,7 @@ service cloud.firestore {
         && d.alternateNames.size() == 0 && d.spotlightEligible == false && d.communityId == ''
         && d.approverEmail == 'samsonossai4life@gmail.com';
       return _a0() && uNow()
-        && r2Str(d.name, 1, 120) && r2Str(d.country, 1, 100) && r2S(d.summary, 1200)
+        && r1(d.name, 120) && r1(d.country, 100) && r2S(d.summary, 1200)
         && (d.photoUrl is string && (d.photoUrl == '' || (d.photoUrl.size() <= 500 && d.photoUrl.matches('^https://.*')))) && dList(d.alternateNames, 6, 120)
         && _b9(d.approverEmail) && d.spotlightEligible is bool
         && (isStub || (d.approvedByUid == myUid() && (isAppr || (resource != null && cid != '' && _b4(cid) && d.approverEmail == old().approverEmail && d.communityId == old().communityId))))
@@ -3481,10 +3475,10 @@ service cloud.firestore {
       let isSens = d.category in ['land_resources', 'leadership'] || (resource != null && old().category in ['land_resources', 'leadership']);
       let canPub = isSens ? isAppr : (isAppr || (p.communityId != '' && _b4(p.communityId)));
       let verOk = d.trustLabel == 'community_verified'
-        ? (canPub && d.status == 'approved' && d.verifiedByUid == myUid() && r2Str(d.verifiedByName, 1, 120))
+        ? (canPub && d.status == 'approved' && d.verifiedByUid == myUid() && r1(d.verifiedByName, 120))
         : (d.verifiedByUid == '' && d.verifiedByName == '');
       return _a0() && uNow() && d.category in ['overview', 'population', 'history', 'services', 'needs', 'land_resources', 'leadership', 'stories', 'did_you_know']
-        && r2S(d.title, 120) && r2Str(d.summary, 1, 1000)
+        && r2S(d.title, 120) && r1(d.summary, 1000)
         && r2S(d.source, 200) && r2S(d.licence, 120) && r2S(d.retrievedAt, 40)
         && d.confidence in ['high', 'medium', 'low'] && _u8(d.trustLabel) && verOk && (
         resource == null
@@ -3504,12 +3498,12 @@ service cloud.firestore {
       let canPubOpp = _a1()
         || (_j1(cid) && gd(_c2(cid)).stewardCount >= 2);
       return _a0() && d.approvedByUid == myUid() && uNow() && canPubOpp
-        && r2Str(d.title, 1, 160) && r2Str(d.description, 1, 2500) && d.askType in ['needs_support', 'open_to_investment', 'skills_wanted', 'partnership'] && _u8(d.trustLabel)
+        && r1(d.title, 160) && r1(d.description, 2500) && d.askType in ['needs_support', 'open_to_investment', 'skills_wanted', 'partnership'] && _u8(d.trustLabel)
         && d.status in ['published', 'archived']
         && (resource == null
-          ? (isSid(oid) && ks(d, 18) && d.id == oid && isSid(d.communityId) && r2Str(d.communityName, 1, 140)
-            && isSid(d.resourceId) && r2Str(d.placeName, 1, 120) && r2S(d.district, 120) && r2S(d.region, 120)
-            && r2Str(d.country, 1, 100) && r2S(d.contactName, 120) && r2S(d.contactDetails, 300) && cNow()
+          ? (isSid(oid) && ks(d, 18) && d.id == oid && isSid(d.communityId) && r1(d.communityName, 140)
+            && isSid(d.resourceId) && r1(d.placeName, 120) && r2S(d.district, 120) && r2S(d.region, 120)
+            && r1(d.country, 100) && r2S(d.contactName, 120) && r2S(d.contactDetails, 300) && cNow()
             && exists(p2('communities', d.communityId, 'resources', d.resourceId))
             && gd(p2('communities', d.communityId, 'resources', d.resourceId)).status == 'published')
           : _a6(['communityName', 'placeName', 'district', 'region', 'country', 'title', 'description', 'askType', 'trustLabel', 'contactName', 'contactDetails', 'status', 'approvedByUid', 'updatedAt']));
@@ -3517,7 +3511,7 @@ service cloud.firestore {
 
     function _r0(uid) {
       let d = nw();
-      return _a4(uid) && uNow() && r2Str(d.displayName, 1, 120) && d.enabled is bool
+      return _a4(uid) && uNow() && r1(d.displayName, 120) && d.enabled is bool
         && (resource == null
           ? (ks(d, 9) && d.uid == uid && _c6(d.avatarUrl)
             && dList(d.placeNames, 10, 120) && dList(d.placeKeys, 10, 200)
@@ -3540,8 +3534,8 @@ service cloud.firestore {
           ? (isSid(rid)
             && (ks(d, 9) || (ks(d, 10) && r2S(d.message, 280)))
             && d.id == rid && d.fromUid == me && isSid(d.toUid) && d.toUid != me
-            && rid == (me + '__' + d.toUid) && r2Str(d.fromName, 1, 120) && r2Str(d.toName, 1, 120)
-            && r2Str(d.reason, 1, 160) && d.status == 'pending' && cNow()
+            && rid == (me + '__' + d.toUid) && r1(d.fromName, 120) && r1(d.toName, 120)
+            && r1(d.reason, 160) && d.status == 'pending' && cNow()
             && _t3(me, d.toUid))
           : (
             (old().status == 'pending' && _a6(['status', 'updatedAt'])
@@ -3549,7 +3543,7 @@ service cloud.firestore {
                 || (old().fromUid == me && d.status == 'cancelled')))
             || (old().status == 'cancelled' && old().fromUid == me && d.status == 'pending'
               && _a6(['reason', 'message', 'status', 'updatedAt'])
-              && r2Str(d.reason, 1, 160) && (!('message' in d) || r2S(d.message, 280))
+              && r1(d.reason, 160) && (!('message' in d) || r2S(d.message, 280))
               && _t3(me, old().toUid))
           )
       );
@@ -3563,8 +3557,8 @@ service cloud.firestore {
       return _a0() && isSid(pairId) && ks(d, 9)
         && d.id == pairId && isSid(d.uidA) && isSid(d.uidB) && d.uidA < d.uidB
         && pairId == (d.uidA + '__' + d.uidB) && d.memberUids == [d.uidA, d.uidB]
-        && (me in d.memberUids) && r2Str(d.nameA, 1, 120) && r2Str(d.nameB, 1, 120)
-        && isSid(d.requestId) && r2Str(d.reason, 1, 160) && cNow()
+        && (me in d.memberUids) && r1(d.nameA, 120) && r1(d.nameB, 120)
+        && isSid(d.requestId) && r1(d.reason, 160) && cNow()
         && exists(rp) && req.toUid == me
         && ((req.fromUid == d.uidA && req.toUid == d.uidB) || (req.fromUid == d.uidB && req.toUid == d.uidA))
         && ga(rp).status == 'accepted';
@@ -3618,7 +3612,7 @@ service cloud.firestore {
     function _z2(uid) {
       let d = nw();
       return _a4(uid) && ks(d, 11) && d.uid == uid
-        && r2Str(d.displayName, 1, 120) && r2S(d.tagline, 160)
+        && r1(d.displayName, 120) && r2S(d.tagline, 160)
         && _c6(d.avatarUrl) && _d0(d.avatarStyle)
         && d.verificationStatus in ['verified', 'pending', 'unverified']
         && r2S(d.placeOfOriginName, 120) && r2S(d.placeOfOriginCountry, 100)
@@ -3739,7 +3733,7 @@ service cloud.firestore {
       let d = nw();
       let c = ga(_k7(cId));
       return _a0() && r2S(mId, 128) && ks(d, 7) && d.senderUid == myUid()
-        && r2Str(d.senderName, 1, 120) && r2S(d.senderAvatarUrl, 300)
+        && r1(d.senderName, 120) && r2S(d.senderAvatarUrl, 300)
         && r2S(d.text, 2000) && r2S(d.attachmentUrl, 300) && d.attachmentType in ['', 'photo']
         && (d.text != '' || (d.attachmentType == 'photo' && d.attachmentUrl != ''))
         && cNow() && c.updatedAt == now() && c.lastMessageSenderUid == myUid();
@@ -3778,14 +3772,14 @@ service cloud.firestore {
           ? (_q3() && cNow() && ks(d, 27) && d.id == rid
             && d.requestKind in ['start_new', 'join_steward']
             && d.communityKind in ['community', 'clan', 'association', 'other']
-            && r2S(d.communityId, 128) && r2Str(d.communityName, 1, 120)
-            && r2S(d.placeId, 128) && r2Str(d.placeName, 1, 160)
+            && r2S(d.communityId, 128) && r1(d.communityName, 120)
+            && r2S(d.placeId, 128) && r1(d.placeName, 160)
             && r2S(d.country, 100) && r2S(d.region, 120) && r2S(d.district, 120) && r2S(d.village, 120)
             && r2Str(d.reason, 10, 2000) && d.declarationAccepted == true
             && d.evidenceFiles is list && d.evidenceFiles.size() >= 1 && d.evidenceFiles.size() <= 5
             && d.referees is list && d.referees.size() == 2
-            && d.applicantUid == me && r2Str(d.applicantName, 1, 120) && _b6(d.applicantEmail)
-            && r2Str(d.applicantOriginPlace, 1, 160)
+            && d.applicantUid == me && r1(d.applicantName, 120) && _b6(d.applicantEmail)
+            && r1(d.applicantOriginPlace, 160)
             && d.status == 'pending' && d.reviewerUid == '' && d.reviewerMessage == '' && d.decidedAtIso == ''
             && r2S(d.duplicateWarningCommunityId, 128)
             && (d.requestKind == 'start_new' || (d.communityId != '' && exists(_c2(d.communityId)))))
@@ -3819,9 +3813,9 @@ service cloud.firestore {
       return _a0() && _a3(iid) && uNow()
         && (resource == null
           ? (_a1() && cNow() && ks(d, 13) && d.id == iid && _a3(d.communityId)
-            && r2Str(d.communityName, 1, 120) && _b9(d.inviteeEmail) && d.inviteeEmail == d.inviteeEmail.lower()
+            && r1(d.communityName, 120) && _b9(d.inviteeEmail) && d.inviteeEmail == d.inviteeEmail.lower()
             && d.role in ['founding_steward', 'steward', 'elder_advisor'] && r2S(d.message, 600)
-            && d.invitedByUid == me && r2Str(d.invitedByName, 1, 120)
+            && d.invitedByUid == me && r1(d.invitedByName, 120)
             && d.status == 'pending' && d.acceptedByUid == '' && d.respondedAtIso == ''
             && exists(_c2(d.communityId)))
           : _v2(d, old(), me));

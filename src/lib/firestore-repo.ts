@@ -1405,6 +1405,7 @@ interface FamilyInvitationDoc {
   memberNumericId: number;
   personName: string;
   inviteeEmail: string;
+  inviteeUid?: string;
   shareMode?: InvitationShareMode;
   branchId?: string;
   branchScope?: BranchScope;
@@ -4587,6 +4588,7 @@ const ALLOWED_FAMILY_INVITATION_KEYS = new Set([
   'memberNumericId',
   'personName',
   'inviteeEmail',
+  'inviteeUid',
   'shareMode',
   'branchId',
   'branchScope',
@@ -4677,8 +4679,13 @@ function buildInvitationLegacyUpdateCleanup(
   const resultingEmail = typeof patch.inviteeEmail === 'string' ? patch.inviteeEmail : rawEmailStr;
   const resultingEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resultingEmail) && resultingEmail.length >= 3 && resultingEmail.length <= 254;
 
+  const hasValidInviteeUid =
+    typeof raw.inviteeUid === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(raw.inviteeUid);
+
   if ('shareMode' in raw) {
-    if (raw.shareMode !== 'email' && raw.shareMode !== 'link') {
+    if (raw.shareMode === 'account' && hasValidInviteeUid) {
+      // Valid direct-account share mode; keep as-is
+    } else if (raw.shareMode !== 'email' && raw.shareMode !== 'link') {
       patch.shareMode = resultingEmailValid ? 'email' : 'link';
     } else if (raw.shareMode === 'email' && !resultingEmailValid) {
       patch.shareMode = 'link';
@@ -4930,11 +4937,27 @@ async function syncAllOwnerSharedBranchesFs(ownerUid: string): Promise<void> {
   }
 }
 
+export interface CreatedFamilyInvitationResult {
+  inviteCode: string;
+  inviteId: string;
+  inviteUrl: string;
+  shareMode: InvitationShareMode;
+  inviteeEmail?: string;
+  inviteeUid?: string;
+  branchId: string;
+  branchLabel: string;
+  permissionLevel: BranchPermissionLevel;
+  inviterName: string;
+  personName: string;
+}
+
 export async function createFamilyInvitationFs(
   uid: string,
   data: {
     personId?: number;
     inviteeEmail?: string;
+    inviteeUid?: string;
+    personNameOverride?: string;
     relationshipType?: string;
     shareMode?: InvitationShareMode;
     branchId?: string;
@@ -4943,36 +4966,10 @@ export async function createFamilyInvitationFs(
     branchLabel?: string;
     permissionLevel?: BranchPermissionLevel;
   },
-): Promise<{
-  inviteCode: string;
-  inviteId: string;
-  inviteUrl: string;
-  shareMode: InvitationShareMode;
-  inviteeEmail?: string;
-  branchId: string;
-  branchLabel: string;
-  permissionLevel: BranchPermissionLevel;
-  inviterName: string;
-  personName: string;
-}> {
+): Promise<CreatedFamilyInvitationResult> {
   const user = requireVerifiedCurrentUser();
   const rawEmail = (data.inviteeEmail || '').trim().toLowerCase();
-  const shareMode: InvitationShareMode = data.shareMode
-    ? data.shareMode
-    : rawEmail
-    ? 'email'
-    : 'link';
-
-  if (shareMode === 'email') {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 254) {
-      throw new Error('Enter a valid email address for the invited relative.');
-    }
-    if (user.email && rawEmail === user.email.trim().toLowerCase()) {
-      throw new Error('You cannot invite your own email address.');
-    }
-  } else if (rawEmail && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 254)) {
-    throw new Error('Enter a valid email address or leave email blank to use a share link.');
-  }
+  const explicitInviteeUid = (data.inviteeUid || '').trim();
 
   const [members, blockedSets] = await Promise.all([
     listOwnerSubcollection<FamilyMemberDoc>(uid, 'familyMembers'),
@@ -4981,6 +4978,7 @@ export async function createFamilyInvitationFs(
   if (rawEmail && blockedSets.blockedEmails.has(rawEmail)) {
     throw new Error('Remove this relative from your Hidden & Blocked list before sending an invitation.');
   }
+
   const personId = typeof data.personId === 'number' && data.personId > 0 ? data.personId : 0;
   let member: FamilyMemberDoc | undefined;
   if (personId > 0) {
@@ -4997,16 +4995,36 @@ export async function createFamilyInvitationFs(
     if (blockedSets.blockedMemberIds.has(member.id)) {
       throw new Error('Remove this relative from your Hidden & Blocked list before sending an invitation.');
     }
+  }
 
-    // Existing account holders receive an email invitation without re-claiming their family record.
-    // Do not read another user's private /users/{uid} document here: Firestore correctly restricts
-    // that document to its owner. The invitation is bound to the supplied email, and the security
-    // rules only allow acceptance by that authenticated email AND require the selected family
-    // record's linkedUid to equal the accepting UID. This verifies the existing identity without
-    // exposing another member's private account document to the inviter.
-    if (member.linkedUid && (shareMode !== 'email' || !rawEmail)) {
-      throw new Error('This relative already has a GeoSmart account. Choose Email only and enter the email address registered to that account.');
+  const targetUid = member?.linkedUid || explicitInviteeUid;
+  const shareMode: InvitationShareMode = targetUid
+    ? 'account'
+    : data.shareMode
+      ? data.shareMode
+      : rawEmail
+        ? 'email'
+        : 'link';
+
+  if (shareMode === 'account') {
+    if (!targetUid || !/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid)) {
+      throw new Error('Could not find the GeoSmart account for this relative.');
     }
+    if (targetUid === uid) {
+      throw new Error('You cannot share a branch with your own account.');
+    }
+    if (blockedSets.blockedUids.has(targetUid)) {
+      throw new Error('Remove this relative from your Hidden & Blocked list before sending an invitation.');
+    }
+  } else if (shareMode === 'email') {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 254) {
+      throw new Error('Enter a valid email address for the invited relative.');
+    }
+    if (user.email && rawEmail === user.email.trim().toLowerCase()) {
+      throw new Error('You cannot invite your own email address.');
+    }
+  } else if (rawEmail && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 254)) {
+    throw new Error('Enter a valid email address or leave email blank to use a share link.');
   }
 
   const userSnap = await getDoc(doc(db, 'users', uid));
@@ -5032,11 +5050,13 @@ export async function createFamilyInvitationFs(
   const expiresAt = Timestamp.fromDate(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000));
   const personName = member
     ? clamp(`${member.firstName} ${member.lastName}`, 160)
-    : branchLabel;
+    : clamp(data.personNameOverride || branchLabel, 160);
   const logId = generateSafeId('blog');
 
+  // Only supersede member.pendingInviteId for unclaimed members (not linked GeoSmart accounts,
+  // so multiple branches can be shared concurrently with a linked relative without revoking each other).
   let supersededPendingInv: FamilyInvitationDoc | null = null;
-  if (member?.pendingInviteId) {
+  if (member && !member.linkedUid && member.pendingInviteId) {
     try {
       const prevInvSnap = await getDoc(doc(db, 'familyInvitations', member.pendingInviteId));
       if (prevInvSnap.exists()) {
@@ -5076,7 +5096,7 @@ export async function createFamilyInvitationFs(
       }),
     );
   }
-  if (member) {
+  if (member && !member.linkedUid) {
     batch.update(doc(db, 'users', uid, 'familyMembers', member.id), {
       pendingInviteId: inviteId,
       updatedAt: serverTimestamp(),
@@ -5094,6 +5114,7 @@ export async function createFamilyInvitationFs(
     memberNumericId: member ? member.numericId : 0,
     personName,
     inviteeEmail: shareMode === 'email' ? clamp(rawEmail, 254) : '',
+    inviteeUid: shareMode === 'account' ? targetUid : '',
     shareMode,
     branchId,
     branchScope,
@@ -5122,10 +5143,14 @@ export async function createFamilyInvitationFs(
       branchId,
       branchLabel,
       invitationId: inviteId,
-      targetName: member ? personName : rawEmail || 'Share link invitation',
+      targetUid: shareMode === 'account' ? targetUid : '',
+      targetName: member || data.personNameOverride ? personName : rawEmail || 'Share link invitation',
       previousPermission: '',
       newPermission: permissionLevel,
-      summary: `Created ${shareMode === 'link' ? 'share-link' : 'email'} invitation for "${branchLabel}" with ${permissionLevel} permission${member ? ` (${personName})` : ''}.`,
+      summary:
+        shareMode === 'account'
+          ? `Shared "${branchLabel}" directly with ${personName}'s GeoSmart account (${permissionLevel} permission).`
+          : `Created ${shareMode === 'link' ? 'share-link' : 'email'} invitation for "${branchLabel}" with ${permissionLevel} permission${member || data.personNameOverride ? ` (${personName})` : ''}.`,
     }),
   );
 
@@ -5140,22 +5165,121 @@ export async function createFamilyInvitationFs(
   await recordActivityEventFs(
     uid,
     'FAMILY_INVITATION_CREATED',
-    `Created invitation for "${branchLabel}" (${permissionLevel} access)`,
+    shareMode === 'account'
+      ? `Shared "${branchLabel}" directly with ${personName} (${permissionLevel} access)`
+      : `Created invitation for "${branchLabel}" (${permissionLevel} access)`,
     'branch',
   );
 
   return {
-    inviteCode: shareMode === 'email' ? '' : inviteCode,
+    inviteCode: shareMode === 'link' ? inviteCode : '',
     inviteId,
-    inviteUrl: shareMode === 'email' ? '' : buildInvitationLink(inviteCode),
+    inviteUrl: shareMode === 'link' ? buildInvitationLink(inviteCode) : '',
     shareMode,
     inviteeEmail: shareMode === 'email' ? clamp(rawEmail, 254) : '',
+    inviteeUid: shareMode === 'account' ? targetUid : '',
     branchId,
     branchLabel,
     permissionLevel,
     inviterName,
     personName,
   };
+}
+
+export async function createMultipleBranchInvitationsFs(
+  uid: string,
+  data: {
+    branches: Array<{
+      branchId: string;
+      branchScope: BranchScope;
+      branchRootPersonId: number;
+      branchLabel: string;
+    }>;
+    personId?: number;
+    memberHasLinkedAccount?: boolean;
+    inviteeEmail?: string;
+    inviteeUid?: string;
+    personNameOverride?: string;
+    relationshipType?: string;
+    shareMode?: InvitationShareMode;
+    permissionLevel: BranchPermissionLevel;
+  },
+): Promise<CreatedFamilyInvitationResult[]> {
+  if (!data.branches || data.branches.length === 0) {
+    throw new Error('Select at least one branch to share.');
+  }
+  const results: CreatedFamilyInvitationResult[] = [];
+  for (let i = 0; i < data.branches.length; i += 1) {
+    const branch = data.branches[i];
+    // For unclaimed tree members, only attach personId to the first branch so subsequent branches
+    // don't overwrite/revoke member.pendingInviteId; for linked GeoSmart accounts, keep personId on all.
+    const usePersonId =
+      data.personId && data.personId > 0 && (data.memberHasLinkedAccount || i === 0)
+        ? data.personId
+        : undefined;
+    const created = await createFamilyInvitationFs(uid, {
+      personId: usePersonId,
+      inviteeEmail: data.inviteeEmail,
+      inviteeUid: data.inviteeUid,
+      personNameOverride: data.personNameOverride,
+      relationshipType: data.relationshipType,
+      shareMode: data.shareMode,
+      branchId: branch.branchId,
+      branchScope: branch.branchScope,
+      branchRootPersonId: branch.branchRootPersonId,
+      branchLabel: branch.branchLabel,
+      permissionLevel: data.permissionLevel,
+    });
+    results.push(created);
+  }
+  return results;
+}
+
+export async function getConnectedRelativesForSharingFs(
+  uid: string,
+): Promise<Array<{ uid: string; displayName: string; source: 'shared_with_me' | 'shared_by_me' }>> {
+  requireVerifiedCurrentUser();
+  const [sharedWithMeSnap, sharedByMeSnap, blockedSets] = await Promise.all([
+    getDocs(query(collection(db, 'branchPermissions'), where('granteeUid', '==', uid))).catch(() => null),
+    getDocs(query(collection(db, 'branchPermissions'), where('ownerUid', '==', uid))).catch(() => null),
+    getBlockedLookupSetsFs(uid),
+  ]);
+
+  const byUid = new Map<string, { uid: string; displayName: string; source: 'shared_with_me' | 'shared_by_me' }>();
+
+  if (sharedWithMeSnap) {
+    for (const d of sharedWithMeSnap.docs) {
+      const p = d.data() as BranchPermissionDoc;
+      if (p.status !== 'active' || !p.ownerUid || p.ownerUid === uid || blockedSets.blockedUids.has(p.ownerUid)) {
+        continue;
+      }
+      if (!byUid.has(p.ownerUid)) {
+        byUid.set(p.ownerUid, {
+          uid: p.ownerUid,
+          displayName: p.ownerName || 'Connected relative',
+          source: 'shared_with_me',
+        });
+      }
+    }
+  }
+
+  if (sharedByMeSnap) {
+    for (const d of sharedByMeSnap.docs) {
+      const p = d.data() as BranchPermissionDoc;
+      if (!p.granteeUid || p.granteeUid === uid || blockedSets.blockedUids.has(p.granteeUid)) {
+        continue;
+      }
+      if (!byUid.has(p.granteeUid)) {
+        byUid.set(p.granteeUid, {
+          uid: p.granteeUid,
+          displayName: p.granteeName || 'Connected relative',
+          source: 'shared_by_me',
+        });
+      }
+    }
+  }
+
+  return Array.from(byUid.values()).sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
 export async function recordBranchShareChannelFs(
@@ -5229,8 +5353,9 @@ export async function getSentFamilyInvitationsFs(uid: string): Promise<FamilyInv
       personId: inv.memberNumericId,
       personName: inv.personName,
       inviteeEmail: inv.inviteeEmail || null,
+      inviteeUid: inv.inviteeUid || '',
       inviteCode: null,
-      shareMode: inv.shareMode || (inv.inviteeEmail ? 'email' : 'link'),
+      shareMode: inv.shareMode || (inv.inviteeUid ? 'account' : inv.inviteeEmail ? 'email' : 'link'),
       branchId: inv.branchId || 'all',
       branchScope: safeBranchScope(inv.branchScope),
       branchRootPersonId: inv.branchRootPersonId || 0,
@@ -5253,11 +5378,22 @@ async function listReceivedPendingInvitations(email: string, uid: string): Promi
   }
   const emailLower = email.trim().toLowerCase();
   const path = 'familyInvitations';
-  let docs: FamilyInvitationDoc[] = [];
+  const byId = new Map<string, FamilyInvitationDoc>();
   try {
-    const q = query(collection(db, path), where('inviteeEmail', '==', emailLower));
-    const snap = await getDocs(q);
-    docs = snap.docs.map((d) => ({ ...(d.data() as FamilyInvitationDoc), id: d.id }));
+    const [emailSnap, uidSnap] = await Promise.all([
+      emailLower
+        ? getDocs(query(collection(db, path), where('inviteeEmail', '==', emailLower)))
+        : Promise.resolve(null),
+      getDocs(query(collection(db, path), where('inviteeUid', '==', uid))),
+    ]);
+    if (emailSnap) {
+      for (const d of emailSnap.docs) {
+        byId.set(d.id, { ...(d.data() as FamilyInvitationDoc), id: d.id });
+      }
+    }
+    for (const d of uidSnap.docs) {
+      byId.set(d.id, { ...(d.data() as FamilyInvitationDoc), id: d.id });
+    }
   } catch (error) {
     if (!auth.currentUser || auth.currentUser.uid !== uid) {
       return [];
@@ -5270,27 +5406,26 @@ async function listReceivedPendingInvitations(email: string, uid: string): Promi
   }
   const { blockedUids } = await getBlockedLookupSetsFs(uid);
   const now = Date.now();
-  return docs.filter(
-    (inv) =>
-      inv.inviterUid !== uid &&
-      !blockedUids.has(inv.inviterUid) &&
-      inv.status === 'pending' &&
-      tsToMs(inv.expiresAt) > now,
-  );
+  return Array.from(byId.values())
+    .filter(
+      (inv) =>
+        inv.inviterUid !== uid &&
+        !blockedUids.has(inv.inviterUid) &&
+        inv.status === 'pending' &&
+        tsToMs(inv.expiresAt) > now,
+    )
+    .sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt));
 }
 
 export async function getKinshipDiscoverySuggestionsFs(
   uid: string,
 ): Promise<{ suggestions: KinshipDiscoveryMatch[]; emailVerified: boolean }> {
   const fbUser = auth.currentUser;
-  if (!fbUser || fbUser.uid !== uid || !fbUser.email) {
-    return { suggestions: [], emailVerified: false };
-  }
-  if (!fbUser.emailVerified) {
+  if (!fbUser || fbUser.uid !== uid || !fbUser.emailVerified) {
     return { suggestions: [], emailVerified: false };
   }
 
-  const pending = await listReceivedPendingInvitations(fbUser.email, uid);
+  const pending = await listReceivedPendingInvitations(fbUser.email || '', uid);
   return {
     emailVerified: true,
     suggestions: pending.map((inv) => ({
@@ -5303,9 +5438,12 @@ export async function getKinshipDiscoverySuggestionsFs(
       suggestedRelationship: inv.relationshipType,
       suggestedGender: inv.gender === 'unspecified' ? null : inv.gender,
       personName: inv.personName,
-      matchReason: 'A family branch invitation was sent to your verified email address.',
+      matchReason:
+        inv.shareMode === 'account' || inv.inviteeUid === uid
+          ? 'Shared directly with your GeoSmart account.'
+          : 'A family branch invitation was sent to your verified email address.',
       totalFamilyInNetwork: inv.inviterFamilyCount,
-      shareMode: inv.shareMode || 'email',
+      shareMode: inv.shareMode || (inv.inviteeUid ? 'account' : 'email'),
       branchId: inv.branchId || 'all',
       branchScope: safeBranchScope(inv.branchScope),
       branchLabel: inv.branchLabel || 'Whole Family Tree',
@@ -5444,7 +5582,9 @@ async function acceptInvitationDoc(uid: string, inviteDoc: FamilyInvitationDoc):
     updatedAt: serverTimestamp(),
   });
 
-  if (inviteDoc.memberId && inviteDoc.memberId !== 'branch_invite') {
+  // For direct-account shares (shareMode === 'account'), the relative's tree record already has
+  // linkedUid == uid, so skip updating familyMembers to allow accepting multiple concurrent branches.
+  if (inviteDoc.memberId && inviteDoc.memberId !== 'branch_invite' && inviteDoc.shareMode !== 'account') {
     batch.update(doc(db, 'users', inviteDoc.inviterUid, 'familyMembers', inviteDoc.memberId), {
       linkedUid: uid,
       updatedAt: serverTimestamp(),
@@ -5569,9 +5709,8 @@ async function acceptInvitationDoc(uid: string, inviteDoc: FamilyInvitationDoc):
 
 export async function claimDiscoveredPersonFs(uid: string, invitationNumericId: number): Promise<void> {
   const user = requireVerifiedCurrentUser();
-  if (!user.email) throw new Error('A verified email is required to accept this invitation.');
 
-  const pending = await listReceivedPendingInvitations(user.email, uid);
+  const pending = await listReceivedPendingInvitations(user.email || '', uid);
   const match = pending.find((inv) => inv.numericId === invitationNumericId);
   if (!match) {
     throw new Error('This invitation is no longer available or has expired.');
@@ -6891,9 +7030,9 @@ export async function getFamilyInvitationNotificationStateFs(
   if (!auth.currentUser || auth.currentUser.uid !== uid) return emptyState;
 
   let receivedPending: FamilyInvitationDoc[] = [];
-  if (fbUser.emailVerified && fbUser.email) {
+  if (fbUser.emailVerified) {
     try {
-      receivedPending = await listReceivedPendingInvitations(fbUser.email, uid);
+      receivedPending = await listReceivedPendingInvitations(fbUser.email || '', uid);
     } catch (error) {
       if (!auth.currentUser || auth.currentUser.uid !== uid) return emptyState;
       throw error;
