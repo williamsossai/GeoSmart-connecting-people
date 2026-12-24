@@ -280,6 +280,7 @@ const MainAppContent: React.FC = () => {
   const [requestedWallAction, setRequestedWallAction] = useState<{
     type: 'stories' | 'events';
     promptId?: string;
+    returnTo?: 'home';
     nonce: number;
   } | null>(null);
   const [requestedAddFamilyMember, setRequestedAddFamilyMember] = useState<
@@ -1755,6 +1756,7 @@ const MainAppContent: React.FC = () => {
                   setRequestedWallAction({
                     type: 'stories',
                     promptId,
+                    returnTo: 'home',
                     nonce: Date.now(),
                   });
                   navigateTo('family', 'wall');
@@ -1802,6 +1804,7 @@ const MainAppContent: React.FC = () => {
                   openSuggestionsNonce={openFamilySuggestionsNonce}
                   requestedWallAction={requestedWallAction}
                   onConsumeWallAction={() => setRequestedWallAction(null)}
+                  onReturnHome={() => navigateTo('overview')}
                   requestedAddMember={requestedAddFamilyMember}
                   onConsumeAddMember={() => setRequestedAddFamilyMember(null)}
                 />

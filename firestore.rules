@@ -655,41 +655,37 @@ service cloud.firestore {
       return v is int && v >= 0 && v >= p - m && v <= p + 1;
     }
 
-    function okM(ak, k) {
-      return !(k in ak) || okR(nw().get(k, -1), old().get(k, 0), 1);
-    }
-
-    function okM01(ak, k) {
-      return !(k in ak) || okR(nw().get(k, -1), old().get(k, 0), 0);
+    function okM(k) {
+      return okR(nw().get(k, 0), old().get(k, 0), 1);
     }
 
     function okW(k) {
       return okR(nw().get(k, 0), old().get(k, 0), 0);
     }
 
-    function okSum(ak) {
-      return okM(ak, 'totalUsersCount') && okM(ak, 'usersWithHomePlaceCount')
-        && okM01(ak, 'returningUsersCount') && okM01(ak, 'invitationsSentCount')
-        && okM01(ak, 'invitationsAcceptedCount') && okM(ak, 'communitiesFormingCount')
-        && okM(ak, 'communitiesActiveCount') && okM01(ak, 'stewardsAppointedCount')
-        && okM01(ak, 'joinRequestsApprovedCount') && okM(ak, 'directoryListingsCount')
-        && okM01(ak, 'disputesOpenedCount') && okM01(ak, 'disputesClosedCount')
-        && okM01(ak, 'accountDeletionsCount') && okM01(ak, 'dataExportsCount')
-        && okM01(ak, 'consentRevocationsCount') && okM(ak, 'placesCount')
-        && okM(ak, 'placeFactsApprovedCount') && okM(ak, 'placeFactsPendingCount')
-        && okM(ak, 'placeFactsDisputedCount') && okM(ak, 'communityResourcesPublishedCount')
-        && okM(ak, 'communityResourcesPendingCount') && okM(ak, 'publicOpportunitiesCount')
-        && okM01(ak, 'opportunityEnquiriesCount') && okM(ak, 'pendingJoinRequestsCount')
-        && okM01(ak, 'communityNoticesCount') && okM(ak, 'communityPollsOpenCount')
-        && okM01(ak, 'communityPollsTotalCount') && okM(ak, 'heritageLinksCount')
-        && okM01(ak, 'communityInvitesCount') && okM(ak, 'verificationsSelfReportedCount')
-        && okM(ak, 'verificationsCommunityConfirmedCount') && okM(ak, 'verificationsVerifiedCount')
-        && okM(ak, 'storiesCount') && okM(ak, 'sharedStoriesCount')
-        && okM(ak, 'wallPostsCount') && okM(ak, 'familyEventsCount')
-        && okM(ak, 'familyGroupsCount') && okM(ak, 'childProfilesCount')
-        && okM01(ak, 'childHandoversCount') && okM(ak, 'branchPermissionsCount')
-        && okM(ak, 'discoverableProfilesCount') && okM01(ak, 'connectionRequestsSentCount')
-        && okM(ak, 'connectionsActiveCount') && okM01(ak, 'conversationsCount');
+    function okSum() {
+      return okM('totalUsersCount') && okM('usersWithHomePlaceCount')
+        && okW('returningUsersCount') && okW('invitationsSentCount')
+        && okW('invitationsAcceptedCount') && okM('communitiesFormingCount')
+        && okM('communitiesActiveCount') && okW('stewardsAppointedCount')
+        && okW('joinRequestsApprovedCount') && okM('directoryListingsCount')
+        && okW('disputesOpenedCount') && okW('disputesClosedCount')
+        && okW('accountDeletionsCount') && okW('dataExportsCount')
+        && okW('consentRevocationsCount') && okM('placesCount')
+        && okM('placeFactsApprovedCount') && okM('placeFactsPendingCount')
+        && okM('placeFactsDisputedCount') && okM('communityResourcesPublishedCount')
+        && okM('communityResourcesPendingCount') && okM('publicOpportunitiesCount')
+        && okW('opportunityEnquiriesCount') && okM('pendingJoinRequestsCount')
+        && okW('communityNoticesCount') && okM('communityPollsOpenCount')
+        && okW('communityPollsTotalCount') && okM('heritageLinksCount')
+        && okW('communityInvitesCount') && okM('verificationsSelfReportedCount')
+        && okM('verificationsCommunityConfirmedCount') && okM('verificationsVerifiedCount')
+        && okM('storiesCount') && okM('sharedStoriesCount')
+        && okM('wallPostsCount') && okM('familyEventsCount')
+        && okM('familyGroupsCount') && okM('childProfilesCount')
+        && okW('childHandoversCount') && okM('branchPermissionsCount')
+        && okM('discoverableProfilesCount') && okW('connectionRequestsSentCount')
+        && okM('connectionsActiveCount') && okW('conversationsCount');
     }
 
     function _r9() {
@@ -735,7 +731,7 @@ service cloud.firestore {
         && (_a1()
           || (resource == null
             ? inc.values().hasOnly(['global', now(), 0, 1])
-            : okSum(inc.diff(old()).affectedKeys())));
+            : okSum()));
     }
 
     function _l2(weekId) {
@@ -2178,11 +2174,15 @@ service cloud.firestore {
     function _q0(branchKey, postId) {
       let d = nw();
       let me = myUid();
-      return _a3(postId) && _a0() && _r2(d, branchKey, postId)
-        && d.authorUid == me
-        && (d.mediaType == 'none' || d.storagePath.matches('^' + me + '/[a-zA-Z0-9_-]{1,128}$'))
-        && cNow() && uNow()
-        && _j5(gd(_d2(branchKey)), d);
+      return _a3(postId) && _a0() && uNow() && (
+        resource == null
+          ? (_r2(d, branchKey, postId) && d.authorUid == me
+            && (d.mediaType == 'none' || d.storagePath.matches('^' + me + '/[a-zA-Z0-9_-]{1,128}$'))
+            && cNow() && _j5(gd(_d2(branchKey)), d))
+          : (old().authorUid == me && r2S(d.body, 4000)
+            && (old().postType != 'text' || d.body.size() >= 1)
+            && _a6(['body', 'updatedAt']) && _e8(gd(_d2(branchKey))))
+      );
     }
 
     function _m8(branchKey, postId, responderUid) {
@@ -2216,20 +2216,16 @@ service cloud.firestore {
       }
 
       match /wallPosts/{postId} {
-        allow get: if _a5(branchKey)
-          && !_a2(old().authorUid, myUid())
-          && !_a2(myUid(), old().authorUid);
+        allow get: if _a5(branchKey) && _t4(old().authorUid, myUid());
         allow list: if _a5(branchKey);
-        allow create: if _q0(branchKey, postId);
+        allow create, update: if _q0(branchKey, postId);
         allow delete: if _a5(branchKey) && (
             old().branchOwnerUid == myUid()
             || old().authorUid == myUid()
           );
 
         match /comments/{commentId} {
-          allow get: if _a5(branchKey)
-            && !_a2(old().authorUid, myUid())
-            && !_a2(myUid(), old().authorUid);
+          allow get: if _a5(branchKey) && _t4(old().authorUid, myUid());
           allow list: if _a5(branchKey);
           allow create: if _a3(commentId) && _a5(branchKey)
             && ks(nw(), 9) && nw().id == commentId && _a7(nw().numericId) && nw().branchKey == branchKey && nw().postId == postId
@@ -2240,9 +2236,7 @@ service cloud.firestore {
         }
 
         match /reactions/{responderUid} {
-          allow get: if _a5(branchKey)
-            && !_a2(old().uid, myUid())
-            && !_a2(myUid(), old().uid);
+          allow get: if _a5(branchKey) && _t4(old().uid, myUid());
           allow list: if _a5(branchKey);
           allow create, update: if _m8(branchKey, postId, responderUid);
           allow delete: if _a0() && _g5(branchKey, postId, responderUid == myUid());
@@ -2264,9 +2258,7 @@ service cloud.firestore {
       }
 
       match /wallMedia/{mediaId} {
-        allow get: if _a5(branchKey)
-          && !_a2(old().ownerUid, myUid())
-          && !_a2(myUid(), old().ownerUid);
+        allow get: if _a5(branchKey) && _t4(old().ownerUid, myUid());
         allow create: if _a3(mediaId)
           && _a5(branchKey)
           && nw().branchKey == branchKey
@@ -2702,11 +2694,21 @@ service cloud.firestore {
         && inv.status == 'accepted' && inv.acceptedByUid == me && inv.get('acceptedAt', null) == now();
     }
 
+    function _q2t(d) {
+      return r2Str(d.title, 1, 120) && r2S(d.description, 5000) && r2S(d.language, 60);
+    }
+
+    function _q2e(storyId, d) {
+      let sh = ga(p1('sharedFamilyStories', storyId));
+      return sh.title == d.title && sh.description == d.description && sh.language == d.language;
+    }
+
     function _q2(uid, storyId) {
       let d = nw();
+      let sp = p1('sharedFamilyStories', storyId);
       return _a4(uid)
         && (d.visibility != 'family' || (resource != null && !('storagePath' in old()) && old().mediaType != 'text')
-          || ga(p1('sharedFamilyStories', storyId)).ownerUid == uid)
+          || ga(sp).ownerUid == uid)
         && (
           resource == null
             ? (_a3(storyId) && _i4(d, uid, storyId)
@@ -2714,8 +2716,14 @@ service cloud.firestore {
               && cNow() && exists(uPath(uid))
               && (d.get('narratorMode', 'self') != 'elder_dictation'
                 || _d4(ga(p2('users', uid, 'consentRecords', d.elderConsentId)), uid, storyId)))
-            : (d.visibility in ['private', 'family'] && _a6(['visibility'])
-              && (d.visibility == 'family' || !existsAfter(p1('sharedFamilyStories', storyId))))
+            : (
+              (d.visibility in ['private', 'family'] && _a6(['visibility'])
+                && (d.visibility == 'family' || !existsAfter(sp)))
+              || (_q2t(d) && _a6(['title', 'description', 'language'])
+                && (old().visibility != 'family'
+                  || !exists(sp)
+                  || _q2e(storyId, d)))
+            )
         );
     }
 
@@ -2729,10 +2737,13 @@ service cloud.firestore {
               && exists(uPath(me)) && _g1(me, storyId, d.storagePath)
               && (d.get('narratorMode', 'self') != 'elder_dictation'
                 || _d4(ga(p2('users', me, 'consentRecords', d.elderConsentId)), me, storyId)))
-            : (old().ownerUid == me && isSid(d.ownerName)
-              && d.allowedUids is list && d.allowedUids.size() >= 1 && d.allowedUids.size() <= 50
-              && d.allowedUids[0] is string && (old().ownerUid in d.allowedUids)
-              && _a6(['allowedUids', 'ownerName', 'updatedAt']))
+            : (old().ownerUid == me && (
+              (isSid(d.ownerName)
+                && d.allowedUids is list && d.allowedUids.size() >= 1 && d.allowedUids.size() <= 50
+                && d.allowedUids[0] is string && (old().ownerUid in d.allowedUids)
+                && _a6(['allowedUids', 'ownerName', 'updatedAt']))
+              || (_q2t(d) && _a6(['title', 'description', 'language', 'updatedAt']))
+            ))
         );
     }
 

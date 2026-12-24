@@ -6,6 +6,7 @@ import {
   BookOpen,
   CalendarDays,
   Camera,
+  Check,
   CheckCircle2,
   ChevronRight,
   Flag,
@@ -20,11 +21,14 @@ import {
   MessageSquare,
   Mic,
   PartyPopper,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
+  Search,
   Send,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Tag,
@@ -36,6 +40,9 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
+import { BranchPickerMenu } from './BranchPickerMenu.tsx';
+import { ComposerAttachMenu } from './ComposerAttachMenu.tsx';
+import { OverflowMenu } from './OverflowMenu.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
 import {
   addBranchWallCommentFs,
@@ -54,6 +61,8 @@ import {
   saveBranchWallPhotoFallbackFs,
   setFamilyEventRsvpFs,
   toggleBranchWallReactionFs,
+  updateBranchWallPostFs,
+  updateFamilyStoryContentFs,
   updateFamilyStorySharingFs,
 } from '../lib/firestore-repo.ts';
 import { formatFamilyEventTypeLabel } from '../lib/branch-sharing.ts';
@@ -151,8 +160,9 @@ interface FamilyWallViewProps {
   externalSearchQuery?: string;
   embedded?: boolean;
   members?: FamilyMemberWithPerson[];
-  requestedWallAction?: { type: 'stories' | 'events'; promptId?: string; nonce: number } | null;
+  requestedWallAction?: { type: 'stories' | 'events'; promptId?: string; returnTo?: 'home'; nonce: number } | null;
   onConsumeWallAction?: () => void;
+  onReturnHome?: () => void;
 }
 
 export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
@@ -163,6 +173,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
   members = [],
   requestedWallAction = null,
   onConsumeWallAction,
+  onReturnHome,
 }) => {
   const { currentUser, idToken, userOverview } = useAuth();
   const [branches, setBranches] = useState<AccessibleWallBranch[]>([]);
@@ -172,6 +183,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
   const [stories, setStories] = useState<FamilyStorySummary[]>([]);
   const [loadingStories, setLoadingStories] = useState(false);
   const [filterTab, setFilterTab] = useState<BranchWallFilterTab>('all');
+  const [filterOpen, setFilterOpen] = useState(false);
 
   const [loadingBranches, setLoadingBranches] = useState(true);
   const [loadingWall, setLoadingWall] = useState(false);
@@ -185,6 +197,8 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
   const [eventsSheetOpen, setEventsSheetOpen] = useState(false);
   const [eventsSheetInitialCreate, setEventsSheetInitialCreate] = useState(false);
   const [storiesSheetOpen, setStoriesSheetOpen] = useState(false);
+  const [storiesComposerActive, setStoriesComposerActive] = useState(false);
+  const [storiesReturnToHome, setStoriesReturnToHome] = useState(false);
   const [storiesSheetOpenComposer, setStoriesSheetOpenComposer] = useState(false);
   const [storiesSheetComposerKind, setStoriesSheetComposerKind] = useState<
     'story' | 'voice_note' | 'photo' | 'video'
@@ -214,10 +228,16 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
 
   // Composer state
   const [composerOpen, setComposerOpen] = useState(false);
+  const [composerTab, setComposerTab] = useState<'post' | 'story' | 'event'>('post');
   const [composerMode, setComposerMode] = useState<BranchWallPostType>('text');
   const [postBody, setPostBody] = useState('');
   const [selectedTags, setSelectedTags] = useState<BranchWallTaggableCandidate[]>([]);
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
+  const [postTargetBranchKeys, setPostTargetBranchKeys] = useState<string[]>([]);
+  const [postBranchPickerOpen, setPostBranchPickerOpen] = useState(false);
+  const [postBranchSearch, setPostBranchSearch] = useState('');
+  const [postBranchShowMore, setPostBranchShowMore] = useState(false);
+  const [postingProgressLabel, setPostingProgressLabel] = useState<string | null>(null);
   const [selectedBlob, setSelectedBlob] = useState<Blob | null>(null);
   const [selectedFileName, setSelectedFileName] = useState('');
   const [selectedContentType, setSelectedContentType] = useState('');
@@ -249,6 +269,14 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
   const [busyCommentPostId, setBusyCommentPostId] = useState<string | null>(null);
   const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(null);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
+  const [editPostBody, setEditPostBody] = useState('');
+  const [savingPostEditId, setSavingPostEditId] = useState<string | null>(null);
+  const [editingStoryId, setEditingStoryId] = useState<number | null>(null);
+  const [editStoryTitle, setEditStoryTitle] = useState('');
+  const [editStoryDescription, setEditStoryDescription] = useState('');
+  const [editStoryLanguage, setEditStoryLanguage] = useState('');
+  const [savingStoryEditId, setSavingStoryEditId] = useState<number | null>(null);
   const [reportingPostId, setReportingPostId] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState<BranchWallReportReason>('privacy_concern');
   const [reportDetails, setReportDetails] = useState('');
@@ -324,20 +352,22 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
     lastHandledWallActionNonceRef.current = requestedWallAction.nonce;
     if (requestedWallAction.type === 'stories') {
       setEventsSheetOpen(false);
-      setFilterTab('stories');
       if (requestedWallAction.promptId) {
         setStoriesSheetPromptId(requestedWallAction.promptId);
         setStoriesSheetComposerKind('story');
         setStoriesSheetOpenComposer(true);
+        setStoriesReturnToHome(requestedWallAction.returnTo === 'home');
         setStoriesSheetOpen(true);
       } else {
+        setFilterTab('all');
         setStoriesSheetPromptId(null);
+        setStoriesReturnToHome(false);
         setStoriesSheetOpen(false);
       }
     } else if (requestedWallAction.type === 'events') {
       setStoriesSheetPromptId(null);
+      setStoriesReturnToHome(false);
       setStoriesSheetOpen(false);
-      setFilterTab('events');
       setEventsSheetInitialCreate(false);
       setEventsSheetOpen(true);
     }
@@ -389,11 +419,8 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
       setBranches(list);
       setSelectedBranchKey((prev) => {
         if (prev && list.some((b) => b.branchKey === prev)) return prev;
-        const preferred =
-          list.find((b) => b.accessRole !== 'owner' && b.memberCount > 0) ||
-          list.find((b) => b.memberCount > 0) ||
-          list[0];
-        return preferred?.branchKey || '';
+        // list is already sorted with most recently active / shared branches first
+        return list[0]?.branchKey || '';
       });
     } catch (err) {
       setErrorMsg(formatFirestoreUiError(err, 'Could not load your family branches.'));
@@ -800,13 +827,28 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
 
   const handlePublishPost = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!currentUser?.uid || !selectedBranch) return;
+    if (!currentUser?.uid) return;
     setErrorMsg(null);
     setNotice(null);
 
+    const resolvedTargetKeys =
+      postTargetBranchKeys.length > 0
+        ? postTargetBranchKeys
+        : selectedBranch
+          ? [selectedBranch.branchKey]
+          : [];
+    const targetBranches = resolvedTargetKeys
+      .map((key) => branches.find((b) => b.branchKey === key))
+      .filter((b): b is AccessibleWallBranch => Boolean(b));
+
+    if (targetBranches.length === 0) {
+      setErrorMsg('Choose at least one family branch to post to.');
+      return;
+    }
+
     const cleanBody = postBody.trim();
     if (composerMode === 'text' && !cleanBody) {
-      setErrorMsg('Write something before posting to this branch wall.');
+      setErrorMsg('Write something before posting.');
       return;
     }
     if (composerMode === 'photo' && !selectedBlob) {
@@ -818,134 +860,192 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
       return;
     }
     if (composerMode !== 'text' && isOffline) {
-      setErrorMsg('Connect to the internet to upload photos or voice notes to the branch wall.');
+      setErrorMsg('Connect to the internet to upload photos or voice notes to a branch wall.');
       return;
     }
 
     setPosting(true);
-    let uploadedStoragePath = '';
-    let usedFirestorePhotoFallback = false;
+    setPostingProgressLabel(null);
+    const succeededBranches: AccessibleWallBranch[] = [];
+    const failedBranches: AccessibleWallBranch[] = [];
+    let lastError: unknown = null;
+
     try {
       const token = composerMode !== 'text' ? await getFreshToken() : '';
-      let contentType = 'text/plain';
-      let fileSize = 0;
+      const expectedMime =
+        selectedContentType || (composerMode === 'photo' ? 'image/jpeg' : 'audio/webm');
+      const uploadBody =
+        composerMode !== 'text' && selectedBlob
+          ? await materializeBlobForUpload(selectedBlob, expectedMime)
+          : null;
+      let cachedCompressedPhoto: Awaited<ReturnType<typeof compressPhotoForFirestore>> | null = null;
 
-      if (composerMode !== 'text' && selectedBlob) {
-        const expectedMime =
-          selectedContentType || (composerMode === 'photo' ? 'image/jpeg' : 'audio/webm');
-        const uploadBody = await materializeBlobForUpload(selectedBlob, expectedMime);
+      // Tags only apply when posting to the single active branch so cross-branch tags never leak
+      const isSingleSelectedBranch =
+        targetBranches.length === 1 &&
+        selectedBranch &&
+        targetBranches[0].branchKey === selectedBranch.branchKey;
+      const taggedPeople: BranchWallTaggedPerson[] = isSingleSelectedBranch
+        ? selectedTags.map((t) => ({
+            label: t.label,
+            isLiving: t.isLiving,
+            linkedUid: t.isLiving ? t.linkedUid : '',
+            personNumericId: t.personNumericId,
+            memberId: t.memberId,
+          }))
+        : [];
 
-        let uploadRes: Response | null = null;
-        let fetchErr: unknown = null;
+      for (let i = 0; i < targetBranches.length; i += 1) {
+        const target = targetBranches[i];
+        if (targetBranches.length > 1) {
+          setPostingProgressLabel(`Posting ${i + 1} of ${targetBranches.length}...`);
+        }
+
+        let uploadedStoragePath = '';
+        let usedFirestorePhotoFallback = false;
+        let contentType = 'text/plain';
+        let fileSize = 0;
+
         try {
-          uploadRes = await fetch('/api/branch-wall/media', {
-            method: 'POST',
-            redirect: 'manual',
-            headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': expectedMime,
-            },
-            body: uploadBody,
+          if (composerMode !== 'text' && uploadBody) {
+            let uploadRes: Response | null = null;
+            let fetchErr: unknown = null;
+            try {
+              uploadRes = await fetch('/api/branch-wall/media', {
+                method: 'POST',
+                redirect: 'manual',
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  'Content-Type': expectedMime,
+                },
+                body: uploadBody,
+              });
+            } catch (err) {
+              fetchErr = err;
+            }
+
+            let uploadPayload: {
+              error?: string;
+              storagePath?: string;
+              contentType?: string;
+              fileSize?: number;
+            } = {};
+            if (uploadRes && uploadRes.type !== 'opaqueredirect') {
+              uploadPayload = (await uploadRes.json().catch(() => ({}))) as typeof uploadPayload;
+            }
+
+            const shouldTryFirestorePhotoFallback =
+              composerMode === 'photo' &&
+              (!uploadRes ||
+                isLikelyFetchNetworkOrRedirectError(fetchErr, uploadRes) ||
+                (!uploadRes.ok && !uploadPayload.error));
+
+            if (uploadRes && uploadRes.ok && uploadPayload.storagePath) {
+              uploadedStoragePath = uploadPayload.storagePath;
+              contentType = uploadPayload.contentType || expectedMime;
+              fileSize = uploadPayload.fileSize || uploadBody.size;
+            } else if (shouldTryFirestorePhotoFallback) {
+              if (!cachedCompressedPhoto) {
+                cachedCompressedPhoto = await compressPhotoForFirestore(uploadBody);
+              }
+              const fallbackSaved = await saveBranchWallPhotoFallbackFs(
+                currentUser.uid,
+                target.branchKey,
+                cachedCompressedPhoto,
+              );
+              uploadedStoragePath = fallbackSaved.storagePath;
+              contentType = fallbackSaved.contentType;
+              fileSize = fallbackSaved.fileSize;
+              usedFirestorePhotoFallback = true;
+            } else if (fetchErr) {
+              throw fetchErr;
+            } else if (!uploadRes || isLikelyFetchNetworkOrRedirectError(null, uploadRes)) {
+              throw new Error('Could not reach the media upload server. Please refresh and try again.');
+            } else {
+              throw new Error(uploadPayload.error || 'Could not upload media file.');
+            }
+          }
+
+          await createBranchWallPostFs(currentUser.uid, {
+            branchKey: target.branchKey,
+            postType: composerMode,
+            mediaType: composerMode === 'photo' ? 'photo' : composerMode === 'voice_note' ? 'audio' : 'none',
+            contentType,
+            fileSize,
+            storagePath: uploadedStoragePath,
+            body: cleanBody,
+            taggedPeople,
           });
-        } catch (err) {
-          fetchErr = err;
-        }
-
-        let uploadPayload: {
-          error?: string;
-          storagePath?: string;
-          contentType?: string;
-          fileSize?: number;
-        } = {};
-        if (uploadRes && uploadRes.type !== 'opaqueredirect') {
-          uploadPayload = (await uploadRes.json().catch(() => ({}))) as typeof uploadPayload;
-        }
-
-        const shouldTryFirestorePhotoFallback =
-          composerMode === 'photo' &&
-          (!uploadRes ||
-            isLikelyFetchNetworkOrRedirectError(fetchErr, uploadRes) ||
-            (!uploadRes.ok && !uploadPayload.error));
-
-        if (uploadRes && uploadRes.ok && uploadPayload.storagePath) {
-          uploadedStoragePath = uploadPayload.storagePath;
-          contentType = uploadPayload.contentType || expectedMime;
-          fileSize = uploadPayload.fileSize || uploadBody.size;
-        } else if (shouldTryFirestorePhotoFallback) {
-          const compressed = await compressPhotoForFirestore(uploadBody);
-          const fallbackSaved = await saveBranchWallPhotoFallbackFs(
-            currentUser.uid,
-            selectedBranch.branchKey,
-            compressed,
-          );
-          uploadedStoragePath = fallbackSaved.storagePath;
-          contentType = fallbackSaved.contentType;
-          fileSize = fallbackSaved.fileSize;
-          usedFirestorePhotoFallback = true;
-        } else if (fetchErr) {
-          throw fetchErr;
-        } else if (!uploadRes || isLikelyFetchNetworkOrRedirectError(null, uploadRes)) {
-          throw new Error('Could not reach the media upload server. Please refresh and try again.');
-        } else {
-          throw new Error(uploadPayload.error || 'Could not upload media file.');
-        }
-      }
-
-      const taggedPeople: BranchWallTaggedPerson[] = selectedTags.map((t) => ({
-        label: t.label,
-        isLiving: t.isLiving,
-        linkedUid: t.isLiving ? t.linkedUid : '',
-        personNumericId: t.personNumericId,
-        memberId: t.memberId,
-      }));
-
-      await createBranchWallPostFs(currentUser.uid, {
-        branchKey: selectedBranch.branchKey,
-        postType: composerMode,
-        mediaType: composerMode === 'photo' ? 'photo' : composerMode === 'voice_note' ? 'audio' : 'none',
-        contentType,
-        fileSize,
-        storagePath: uploadedStoragePath,
-        body: cleanBody,
-        taggedPeople,
-      });
-
-      setPostBody('');
-      setSelectedTags([]);
-      setTagPickerOpen(false);
-      clearComposerMedia();
-      setComposerMode('text');
-      setComposerOpen(false);
-      setNotice(`Posted to ${selectedBranch.branchLabel}.`);
-      await loadWallContent(selectedBranch.branchKey);
-    } catch (err) {
-      if (uploadedStoragePath) {
-        if (usedFirestorePhotoFallback) {
-          await deleteBranchWallPhotoFallbackFs(
-            selectedBranch.branchKey,
-            uploadedStoragePath,
-          );
-        } else {
-          const cleanupToken = await getFreshToken().catch(() => '');
-          if (cleanupToken) {
-            await fetch('/api/branch-wall/media', {
-              method: 'DELETE',
-              redirect: 'manual',
-              headers: {
-                Authorization: `Bearer ${cleanupToken}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ storagePath: uploadedStoragePath }),
-            }).catch(() => undefined);
+          succeededBranches.push(target);
+        } catch (branchErr) {
+          lastError = branchErr;
+          failedBranches.push(target);
+          if (uploadedStoragePath) {
+            if (usedFirestorePhotoFallback) {
+              await deleteBranchWallPhotoFallbackFs(target.branchKey, uploadedStoragePath).catch(
+                () => undefined,
+              );
+            } else {
+              const cleanupToken = await getFreshToken().catch(() => '');
+              if (cleanupToken) {
+                await fetch('/api/branch-wall/media', {
+                  method: 'DELETE',
+                  redirect: 'manual',
+                  headers: {
+                    Authorization: `Bearer ${cleanupToken}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({ storagePath: uploadedStoragePath }),
+                }).catch(() => undefined);
+              }
+            }
           }
         }
       }
+
+      if (failedBranches.length === 0) {
+        const primaryRefreshKey =
+          selectedBranch && targetBranches.some((b) => b.branchKey === selectedBranch.branchKey)
+            ? selectedBranch.branchKey
+            : targetBranches[0].branchKey;
+        setPostBody('');
+        setSelectedTags([]);
+        setTagPickerOpen(false);
+        setPostBranchPickerOpen(false);
+        setPostBranchSearch('');
+        setPostBranchShowMore(false);
+        clearComposerMedia();
+        setComposerMode('text');
+        setComposerOpen(false);
+        setNotice(
+          succeededBranches.length === 1
+            ? `Posted to ${succeededBranches[0].branchLabel}.`
+            : `Posted private copies to ${succeededBranches.length} branches.`,
+        );
+        if (primaryRefreshKey !== selectedBranchKey) {
+          setSelectedBranchKey(primaryRefreshKey);
+        } else {
+          await loadWallContent(primaryRefreshKey);
+        }
+        void loadBranches();
+      } else if (succeededBranches.length > 0) {
+        setPostTargetBranchKeys(failedBranches.map((b) => b.branchKey));
+        setErrorMsg(
+          `Posted to ${succeededBranches.length} ${succeededBranches.length === 1 ? 'branch' : 'branches'}, but could not post to ${failedBranches.map((b) => b.branchLabel).join(', ')}. You can try again for the remaining branches.`,
+        );
+        if (selectedBranchKey) void loadWallContent(selectedBranchKey);
+        void loadBranches();
+      } else {
+        throw lastError || new Error('Could not publish your post.');
+      }
+    } catch (err) {
       setErrorMsg(
         isLikelyFetchNetworkOrRedirectError(err)
           ? formatMediaFetchError(err, 'Could not upload media to this branch wall.')
           : formatFirestoreUiError(err, 'Could not publish your post to this branch wall.'),
       );
     } finally {
+      setPostingProgressLabel(null);
       setPosting(false);
     }
   };
@@ -1087,6 +1187,8 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
     openComposer = true,
     kind: 'story' | 'voice_note' | 'photo' | 'video' = 'story',
   ) => {
+    setStoriesReturnToHome(false);
+    setStoriesSheetPromptId(null);
     setStoriesSheetOpenComposer(openComposer);
     setStoriesSheetComposerKind(kind);
     setStoriesSheetOpen(true);
@@ -1140,6 +1242,72 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
       setErrorMsg(formatFirestoreUiError(err, 'Could not delete this story right now.'));
     } finally {
       setDeletingStoryId(null);
+    }
+  };
+
+  const handleSaveEditedStory = async (story: FamilyStorySummary) => {
+    if (!currentUser?.uid || !story.isOwner) return;
+    const trimmedTitle = editStoryTitle.trim();
+    if (!trimmedTitle) {
+      setErrorMsg('Please add a title before saving.');
+      return;
+    }
+    setSavingStoryEditId(story.id);
+    setErrorMsg(null);
+    setNotice(null);
+    try {
+      const saved = await updateFamilyStoryContentFs(currentUser.uid, story.id, {
+        title: trimmedTitle,
+        description: editStoryDescription.trim(),
+        language: editStoryLanguage.trim(),
+      });
+      setStories((prev) =>
+        prev.map((item) =>
+          item.id === story.id
+            ? {
+                ...item,
+                title: saved.title,
+                description: saved.description,
+                language: saved.language || null,
+              }
+            : item,
+        ),
+      );
+      setEditingStoryId(null);
+      setNotice('Story updated.');
+    } catch (err) {
+      setErrorMsg(formatFirestoreUiError(err, 'Could not save your story changes right now.'));
+    } finally {
+      setSavingStoryEditId(null);
+    }
+  };
+
+  const handleSaveEditedPost = async (post: BranchWallPost) => {
+    if (!currentUser?.uid || post.authorUid !== currentUser.uid) return;
+    const trimmedBody = editPostBody.trim();
+    if (post.postType === 'text' && !trimmedBody) {
+      setErrorMsg('Please write something before saving your post.');
+      return;
+    }
+    setSavingPostEditId(post.id);
+    setErrorMsg(null);
+    setNotice(null);
+    try {
+      const saved = await updateBranchWallPostFs(
+        currentUser.uid,
+        post.branchKey,
+        post.id,
+        trimmedBody,
+      );
+      setPosts((prev) =>
+        prev.map((item) => (item.id === post.id ? { ...item, body: saved.body } : item)),
+      );
+      setEditingPostId(null);
+      setNotice('Post updated.');
+    } catch (err) {
+      setErrorMsg(formatFirestoreUiError(err, 'Could not save your post changes right now.'));
+    } finally {
+      setSavingPostEditId(null);
     }
   };
 
@@ -1207,8 +1375,88 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
     return items.sort((a, b) => b.sortMs - a.sortMs);
   }, [filteredPosts, filteredStories]);
 
-  const showEventsSection =
-    filterTab === 'events' || (filterTab === 'all' && (branchEvents.length > 0 || Boolean(selectedBranch)));
+  const activeFilterLabel = useMemo(() => {
+    switch (filterTab) {
+      case 'posts':
+        return 'Posts';
+      case 'photos':
+        return 'Photos';
+      case 'voice_notes':
+        return 'Voice';
+      case 'stories':
+        return 'Stories';
+      case 'events':
+        return 'Events';
+      default:
+        return 'All';
+    }
+  }, [filterTab]);
+
+  const closeComposerSheet = useCallback(() => {
+    if (isRecording) stopVoiceRecording();
+    setComposerOpen(false);
+    clearComposerMedia();
+    setErrorMsg(null);
+    setRecorderError(null);
+  }, [isRecording, clearComposerMedia]);
+
+  const openComposerSheet = useCallback(
+    (tab: BranchWallPostType | 'story' | 'event' = 'text') => {
+      setErrorMsg(null);
+      setRecorderError(null);
+      setPostTargetBranchKeys(selectedBranch ? [selectedBranch.branchKey] : []);
+      setPostBranchPickerOpen(false);
+      setPostBranchSearch('');
+      setPostBranchShowMore(false);
+      const targetTab = !selectedBranch ? 'story' : tab;
+      if (targetTab === 'story') {
+        setComposerTab('story');
+      } else if (targetTab === 'event') {
+        setComposerTab('event');
+      } else {
+        setComposerTab('post');
+        setComposerMode(targetTab);
+        if (targetTab === 'text') {
+          clearComposerMedia();
+        } else if (
+          targetTab === 'photo' &&
+          selectedContentType &&
+          !selectedContentType.startsWith('image/')
+        ) {
+          clearComposerMedia();
+        } else if (
+          targetTab === 'voice_note' &&
+          selectedContentType &&
+          !selectedContentType.startsWith('audio/')
+        ) {
+          clearComposerMedia();
+        }
+      }
+      setComposerOpen(true);
+    },
+    [selectedBranch, selectedContentType, clearComposerMedia],
+  );
+
+  const openCreateForCurrentFilter = useCallback(() => {
+    if (filterTab === 'stories') {
+      openComposerSheet('story');
+      return;
+    }
+    if (filterTab === 'events') {
+      openComposerSheet('event');
+      return;
+    }
+    if (filterTab === 'photos') {
+      openComposerSheet('photo');
+      return;
+    }
+    if (filterTab === 'voice_notes') {
+      openComposerSheet('voice_note');
+      return;
+    }
+    openComposerSheet('text');
+  }, [filterTab, openComposerSheet]);
+
   const taggableNow = useMemo(
     () => (selectedBranch?.taggableCandidates || []).filter((c) => c.canTag),
     [selectedBranch],
@@ -1217,6 +1465,57 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
     () => (selectedBranch?.taggableCandidates || []).filter((c) => !c.canTag),
     [selectedBranch],
   );
+
+  const effectivePostTargetBranches = useMemo(() => {
+    const keys =
+      postTargetBranchKeys.length > 0
+        ? postTargetBranchKeys
+        : selectedBranch
+          ? [selectedBranch.branchKey]
+          : [];
+    return keys
+      .map((k) => branches.find((b) => b.branchKey === k))
+      .filter((b): b is AccessibleWallBranch => Boolean(b));
+  }, [postTargetBranchKeys, selectedBranch, branches]);
+
+  const activeSharedBranchKeys = useMemo(() => {
+    const active = branches.filter((b) => b.isSharedOrActive).map((b) => b.branchKey);
+    if (active.length > 0) return active;
+    const mainGroups = branches
+      .filter((b) => b.branchScope !== 'person' && b.memberCount > 0)
+      .map((b) => b.branchKey);
+    return mainGroups.length > 0 ? mainGroups : branches.slice(0, 4).map((b) => b.branchKey);
+  }, [branches]);
+
+  const postBranchGroups = useMemo(() => {
+    const q = postBranchSearch.trim().toLowerCase();
+    const filtered = q
+      ? branches.filter((b) =>
+          `${b.branchLabel} ${b.branchOwnerName} ${b.description}`.toLowerCase().includes(q),
+        )
+      : branches;
+    const primary: AccessibleWallBranch[] = [];
+    const extra: AccessibleWallBranch[] = [];
+    for (const b of filtered) {
+      if (b.isSharedOrActive || (b.branchScope !== 'person' && b.memberCount > 0)) {
+        primary.push(b);
+      } else {
+        extra.push(b);
+      }
+    }
+    return { primary, extra, total: filtered.length };
+  }, [branches, postBranchSearch]);
+
+  const togglePostTargetBranch = (branchKey: string) => {
+    setPostTargetBranchKeys((prev) => {
+      const base = prev.length > 0 ? prev : selectedBranch ? [selectedBranch.branchKey] : [];
+      if (base.includes(branchKey)) {
+        if (base.length <= 1) return base; // always keep at least one branch selected
+        return base.filter((k) => k !== branchKey);
+      }
+      return [...base, branchKey];
+    });
+  };
 
   const reportedPostsCount = useMemo(
     () =>
@@ -1277,381 +1576,39 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
         </div>
       )}
 
-      {/* Compose Bar Trigger (matches Updates.dc + Write a story entry) */}
-      {!composerOpen && (
-        <div className="flex flex-wrap items-center gap-2">
-          {selectedBranch && (
-            <button
-              type="button"
-              onClick={() => {
-                setComposerMode('text');
-                setComposerOpen(true);
-              }}
-              className="flex min-h-[52px] min-w-[200px] flex-1 items-center gap-2.5 rounded-[26px] border border-gs-border bg-gs-surface px-2.5 py-1.5 text-left transition hover:border-gs-green/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
-            >
-              <UserAvatar
-                firstName={userFirstName}
-                lastName={userLastName}
-                avatarUrl={userAvatarUrl}
-                avatarStyle={userAvatarStyle}
-                size="sm"
-                fallbackClassName="bg-gs-green text-white font-bold"
-              />
-              <span className="min-w-0 flex-1 truncate text-[14px] text-gs-muted">
-                Share an update with your family
-              </span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => openStoriesSheet(true, 'story')}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[13px] font-semibold text-gs-green transition hover:bg-gs-green-tint focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
-          >
-            <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Write a story</span>
-          </button>
-        </div>
-      )}
-
-      {/* Full Post Composer (when open) */}
-      {selectedBranch && composerOpen && (
-        <form
-          onSubmit={handlePublishPost}
-          className="rounded-2xl border border-gs-border bg-gs-surface p-4 space-y-3.5"
+      {/* Unified Compose Bar (single primary creation entry point) */}
+      {(selectedBranch || branches.length > 0 || stories.length > 0) && (
+        <button
+          type="button"
+          onClick={openCreateForCurrentFilter}
+          className="flex min-h-[52px] w-full items-center gap-3 rounded-2xl border border-gs-border bg-gs-surface px-3.5 py-2 text-left transition hover:border-gs-green/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
         >
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h2 className="text-[15px] font-bold text-gs-text">
-                Share on {selectedBranch.branchLabel}
-              </h2>
-              <p className="text-[12px] text-gs-muted">
-                Share text, a photo, or a voice note — or{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setComposerOpen(false);
-                    clearComposerMedia();
-                    openStoriesSheet(true, 'story');
-                  }}
-                  className="font-semibold text-gs-green underline underline-offset-2"
-                >
-                  write a family story
-                </button>
-                .
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setComposerOpen(false);
-                clearComposerMedia();
-              }}
-              aria-label="Close composer"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field hover:text-gs-text"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-
-          {/* Post Type Switcher */}
-          <div className="grid grid-cols-3 items-stretch gap-1 rounded-[22px] bg-gs-field p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setComposerMode('text');
-                clearComposerMedia();
-              }}
-              className={`min-h-11 inline-flex flex-wrap items-center justify-center gap-1 rounded-[18px] px-1.5 py-2 text-center text-[13px] leading-tight whitespace-normal transition ${
-                composerMode === 'text'
-                  ? 'border border-gs-border bg-gs-surface font-bold text-gs-text'
-                  : 'font-medium text-gs-muted'
-              }`}
-            >
-              <Type className="h-4 w-4 shrink-0" />
-              <span>Text</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setComposerMode('photo');
-                if (selectedContentType && !selectedContentType.startsWith('image/')) {
-                  clearComposerMedia();
-                }
-              }}
-              className={`min-h-11 inline-flex flex-wrap items-center justify-center gap-1 rounded-[18px] px-1.5 py-2 text-center text-[13px] leading-tight whitespace-normal transition ${
-                composerMode === 'photo'
-                  ? 'border border-gs-border bg-gs-surface font-bold text-gs-text'
-                  : 'font-medium text-gs-muted'
-              }`}
-            >
-              <Camera className="h-4 w-4 shrink-0" />
-              <span>Photo</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setComposerMode('voice_note');
-                if (selectedContentType && !selectedContentType.startsWith('audio/')) {
-                  clearComposerMedia();
-                }
-              }}
-              className={`min-h-11 inline-flex flex-wrap items-center justify-center gap-1 rounded-[18px] px-1.5 py-2 text-center text-[13px] leading-tight whitespace-normal transition ${
-                composerMode === 'voice_note'
-                  ? 'border border-gs-border bg-gs-surface font-bold text-gs-text'
-                  : 'font-medium text-gs-muted'
-              }`}
-            >
-              <Mic className="h-4 w-4 shrink-0" />
-              <span>Voice</span>
-            </button>
-          </div>
-
-          {/* Photo Picker */}
-          {composerMode === 'photo' && (
-            <div className="rounded-xl border border-dashed border-gs-border bg-gs-bg p-3.5 space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-[22px] border border-gs-border bg-gs-surface px-4 py-2 text-[13px] font-semibold text-gs-text hover:bg-gs-field">
-                  <ImageIcon className="h-4 w-4 text-gs-green" />
-                  <span>{optimizingPhoto ? 'Preparing photo...' : selectedBlob ? 'Change photo' : 'Choose or take photo'}</span>
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={handlePhotoSelected}
-                    className="sr-only"
-                    disabled={optimizingPhoto || posting}
-                  />
-                </label>
-                {selectedBlob && (
-                  <button
-                    type="button"
-                    onClick={clearComposerMedia}
-                    className="inline-flex min-h-11 items-center gap-1 rounded-[22px] border border-gs-border bg-gs-surface px-3.5 text-[13px] font-semibold text-gs-muted hover:text-gs-text"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    <span>Clear</span>
-                  </button>
-                )}
-              </div>
-              {previewObjectUrl && (
-                <div className="space-y-1.5">
-                  <img
-                    src={previewObjectUrl}
-                    alt="Selected branch wall photo preview"
-                    className="max-h-64 w-auto rounded-xl border border-gs-border object-contain bg-gs-surface"
-                  />
-                  <p className="text-[12px] text-gs-muted">
-                    {selectedFileName} · {formatCompactFileSize(selectedBlob?.size || 0)}
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Voice Note Recorder / Uploader */}
-          {composerMode === 'voice_note' && (
-            <div className="rounded-xl border border-dashed border-gs-border bg-gs-bg p-3.5 space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {!isRecording ? (
-                  <button
-                    type="button"
-                    onClick={startVoiceRecording}
-                    disabled={posting}
-                    className="inline-flex min-h-11 items-center gap-2 rounded-[22px] bg-gs-error-fg px-4 py-2 text-[13px] font-bold text-white hover:opacity-90"
-                  >
-                    <Mic className="h-4 w-4" />
-                    <span>{selectedBlob ? 'Record new voice note' : 'Tap to record'}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={stopVoiceRecording}
-                    className="inline-flex min-h-11 items-center gap-2 rounded-[22px] bg-gs-text px-4 py-2 text-[13px] font-bold text-white animate-pulse"
-                  >
-                    <Square className="h-3.5 w-3.5 fill-current" />
-                    <span>Stop recording ({formatDurationSeconds(recordingSeconds)})</span>
-                  </button>
-                )}
-
-                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-[22px] border border-gs-border bg-gs-surface px-4 py-2 text-[13px] font-semibold text-gs-text hover:bg-gs-field">
-                  <Upload className="h-4 w-4 text-gs-green" />
-                  <span>Upload audio file</span>
-                  <input
-                    type="file"
-                    accept="audio/mpeg,audio/mp4,audio/ogg,audio/aac,audio/wav,audio/webm,audio/*"
-                    onChange={handleAudioFileSelected}
-                    className="sr-only"
-                    disabled={isRecording || posting}
-                  />
-                </label>
-
-                {selectedBlob && !isRecording && (
-                  <button
-                    type="button"
-                    onClick={clearComposerMedia}
-                    className="inline-flex min-h-11 items-center gap-1 rounded-[22px] border border-gs-border bg-gs-surface px-3.5 text-[13px] font-semibold text-gs-muted"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    <span>Clear</span>
-                  </button>
-                )}
-              </div>
-
-              {recorderError && <p className="text-[12px] text-gs-error-fg">{recorderError}</p>}
-
-              {previewObjectUrl && !isRecording && (
-                <div className="space-y-1.5">
-                  <audio controls src={previewObjectUrl} className="w-full" />
-                  <p className="text-[12px] text-gs-muted">
-                    {selectedFileName} · {formatCompactFileSize(selectedBlob?.size || 0)}
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Message / Caption */}
-          <label className="block space-y-1">
-            <span className="text-[12px] font-semibold text-gs-muted">
-              {composerMode === 'text' ? 'Message' : 'Caption or note (optional)'}
-            </span>
-            <textarea
-              rows={3}
-              maxLength={4000}
-              value={postBody}
-              onChange={(e) => setPostBody(e.target.value)}
-              placeholder={
-                composerMode === 'text'
-                  ? 'Share a family update, blessing, or memory with this branch...'
-                  : 'Add a short note about this photo or voice recording...'
-              }
-              className="w-full rounded-xl border border-gs-border bg-gs-bg px-3 py-2.5 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-            />
-          </label>
-
-          {/* Tag Relatives Control */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setTagPickerOpen((v) => !v)}
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-[22px] border border-gs-border bg-gs-surface px-3.5 py-2 text-[13px] font-semibold text-gs-text hover:bg-gs-field"
-              >
-                <Tag className="h-3.5 w-3.5 text-gs-green" />
-                <span>
-                  {selectedTags.length > 0
-                    ? `Tagged (${selectedTags.length}/5)`
-                    : 'Tag relatives in this branch'}
-                </span>
-              </button>
-              <span className="text-[12px] text-gs-muted">
-                Only joined relatives or deceased ancestors can be tagged.
-              </span>
-            </div>
-
-            {selectedTags.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {selectedTags.map((tag) => (
-                  <span
-                    key={tag.key}
-                    className="inline-flex items-center gap-1 rounded-2xl border border-gs-green/25 bg-gs-green-tint px-3 py-1 text-[12px] font-semibold text-gs-green"
-                  >
-                    <span>{tag.label}</span>
-                    <button
-                      type="button"
-                      onClick={() => toggleTagCandidate(tag)}
-                      aria-label={`Remove tag ${tag.label}`}
-                      className="rounded-full p-0.5 hover:bg-gs-green/10"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {tagPickerOpen && (
-              <div className="rounded-xl border border-gs-border bg-gs-bg p-3 space-y-3">
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-gs-muted">
-                    Can be tagged (joined accounts &amp; in memory)
-                  </p>
-                  {taggableNow.length === 0 ? (
-                    <p className="text-[13px] text-gs-muted">No taggable people in this branch yet.</p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {taggableNow.map((candidate) => {
-                        const checked = selectedTags.some((t) => t.key === candidate.key);
-                        return (
-                          <button
-                            key={candidate.key}
-                            type="button"
-                            onClick={() => toggleTagCandidate(candidate)}
-                            disabled={!checked && selectedTags.length >= 5}
-                            className={`min-h-10 rounded-2xl border px-3 py-1.5 text-[12px] font-semibold transition ${
-                              checked
-                                ? 'border-gs-green bg-gs-green text-white'
-                                : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field disabled:opacity-50'
-                            }`}
-                          >
-                            {candidate.label} · {candidate.relationshipLabel}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {unjoinedLivingBlockedTags.length > 0 && (
-                  <div className="border-t border-gs-border pt-2.5 space-y-1.5">
-                    <p className="text-[12px] font-semibold text-gs-muted flex items-center gap-1">
-                      <Lock className="h-3 w-3 shrink-0" />
-                      <span>Cannot be tagged (living relatives who have not joined GeoSmart)</span>
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {unjoinedLivingBlockedTags.map((candidate) => (
-                        <button
-                          key={candidate.key}
-                          type="button"
-                          disabled
-                          title={candidate.disabledReason}
-                          className="min-h-9 inline-flex items-center gap-1 rounded-2xl border border-gs-border bg-gs-field px-2.5 py-1 text-[12px] text-gs-muted cursor-not-allowed"
-                        >
-                          <Lock className="h-3 w-3 shrink-0" />
-                          <span>{candidate.label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setComposerOpen(false);
-                clearComposerMedia();
-              }}
-              disabled={posting}
-              className="min-h-11 rounded-[22px] border border-gs-border bg-gs-surface px-4 py-2 text-[14px] font-semibold text-gs-text hover:bg-gs-field"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={posting || optimizingPhoto || isRecording}
-              className="min-h-11 inline-flex items-center gap-1.5 rounded-[22px] bg-gs-green px-5 py-2 text-[14px] font-bold text-white hover:opacity-95 disabled:opacity-50"
-            >
-              <Send className="h-4 w-4 shrink-0" />
-              <span>{posting ? 'Posting...' : 'Post update'}</span>
-            </button>
-          </div>
-        </form>
+          <UserAvatar
+            firstName={userFirstName}
+            lastName={userLastName}
+            avatarUrl={userAvatarUrl}
+            avatarStyle={userAvatarStyle}
+            size="sm"
+            fallbackClassName="bg-gs-green text-white font-bold"
+          />
+          <span className="min-w-0 flex-1 truncate text-[14px] text-gs-muted">
+            {filterTab === 'photos'
+              ? 'Share a photo with your family...'
+              : filterTab === 'voice_notes'
+                ? 'Record or share a voice note...'
+                : filterTab === 'stories'
+                  ? 'Write a family story...'
+                  : filterTab === 'events'
+                    ? 'Create a family event...'
+                    : 'Share an update with your family...'}
+          </span>
+          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gs-green text-white">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+          </span>
+        </button>
       )}
 
-      {/* Branch Selector Row (only compact bar, never overshadowing feed) */}
+      {/* Branch Context + Filter Toggle + Refresh Row */}
       {loadingBranches ? (
         <div className="rounded-2xl border border-gs-border bg-gs-surface p-4 flex items-center gap-2 text-[13px] text-gs-muted">
           <div className="h-4 w-4 rounded-full border-2 border-gs-green border-t-transparent animate-spin" />
@@ -1667,7 +1624,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             <button
               type="button"
-              onClick={() => openStoriesSheet(true, 'story')}
+              onClick={() => openComposerSheet('story')}
               className="min-h-11 inline-flex items-center gap-1.5 rounded-full bg-gs-green px-5 py-2 text-[14px] font-semibold text-white hover:opacity-95"
             >
               <BookOpen className="h-4 w-4" />
@@ -1677,36 +1634,57 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
         </div>
       ) : (
         <>
-          {selectedBranch && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-                {branches.length > 1 ? (
-                  <select
-                    aria-label="Choose a single family branch"
-                    value={selectedBranchKey}
-                    onChange={(e) => setSelectedBranchKey(e.target.value)}
-                    className="min-h-11 max-w-full min-w-0 rounded-[22px] border border-gs-border bg-gs-surface px-4 py-2 text-[14px] font-semibold text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                  >
-                    {branches.map((b) => (
-                      <option key={b.branchKey} value={b.branchKey}>
-                        {b.branchLabel}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-[22px] border border-gs-border bg-gs-surface px-3.5 py-1.5 text-[13px] font-semibold text-gs-text">
-                    <Shield className="h-3.5 w-3.5 shrink-0 text-gs-green" aria-hidden="true" />
-                    <span className="break-words">{selectedBranch.branchLabel}</span>
-                  </span>
-                )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+              <BranchPickerMenu
+                branches={branches}
+                selectedBranchKey={selectedBranchKey}
+                onSelect={setSelectedBranchKey}
+              />
 
-                {reportedPostsCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-2xl bg-gs-warning-bg px-3 py-1.5 text-[12px] font-semibold text-gs-warning-fg">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    <span>{reportedPostsCount} reported</span>
-                  </span>
-                )}
-              </div>
+              {reportedPostsCount > 0 && (
+                <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-gs-warning-fg">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{reportedPostsCount} reported</span>
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {filterTab !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterTab('all');
+                    setFilterOpen(false);
+                  }}
+                  aria-label="Clear filter and show all updates"
+                  className="inline-flex min-h-11 items-center gap-1 rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[13px] font-medium text-gs-muted hover:bg-gs-field hover:text-gs-text whitespace-nowrap"
+                >
+                  <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>All</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                aria-expanded={filterOpen}
+                aria-controls="updates-filter-tabs"
+                aria-label={
+                  filterTab === 'all'
+                    ? 'Filter updates by category'
+                    : `Filter updates (${activeFilterLabel} selected)`
+                }
+                onClick={() => setFilterOpen((v) => !v)}
+                className={`inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green ${
+                  filterOpen || filterTab !== 'all'
+                    ? 'border-gs-green/40 bg-gs-green-tint text-gs-green'
+                    : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
+                }`}
+              >
+                <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{filterTab === 'all' ? 'Filter' : activeFilterLabel}</span>
+              </button>
 
               <button
                 type="button"
@@ -1716,212 +1694,56 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                   void loadStories();
                 }}
                 disabled={loadingWall || loadingBranches || loadingStories}
-                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-gs-border bg-gs-surface text-gs-muted hover:bg-gs-field hover:text-gs-text disabled:opacity-50"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-gs-border bg-gs-surface text-gs-muted hover:bg-gs-field hover:text-gs-text disabled:opacity-50"
               >
                 <RefreshCw className={`h-4 w-4 ${loadingWall || loadingStories ? 'animate-spin' : ''}`} />
               </button>
             </div>
-          )}
-
-          {/* Upcoming Family Events (first under compose when present; tapping opens full Events list) */}
-          {showEventsSection && (
-            <section aria-label="Upcoming family events" className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => openEventsSheet(false)}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-3.5 py-1.5 text-[13px] font-semibold text-gs-text transition hover:bg-gs-field"
-                >
-                  <CalendarDays className="h-4 w-4 text-gs-green shrink-0" aria-hidden="true" />
-                  <span>All events</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openEventsSheet(true)}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-gs-green px-4 py-1.5 text-[13px] font-semibold text-white transition hover:opacity-95"
-                >
-                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>New event</span>
-                </button>
-              </div>
-
-              {branchEvents.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={() => openEventsSheet(false)}
-                  className="flex w-full items-center gap-3 rounded-2xl border border-gs-border bg-gs-surface p-3.5 text-left transition hover:border-gs-green/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
-                >
-                  <div className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-xl bg-gs-green-tint text-gs-green">
-                    <CalendarDays className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-bold uppercase tracking-wide text-gs-muted">
-                      UPCOMING
-                    </div>
-                    <div className="text-[15px] font-bold text-gs-text">
-                      No upcoming family events yet
-                    </div>
-                    <div className="text-[13px] text-gs-muted">
-                      Tap to open events or create a birthday, reunion, wedding, or memorial
-                    </div>
-                  </div>
-                  <ChevronRight className="h-5 w-5 shrink-0 text-gs-muted" aria-hidden="true" />
-                </button>
-              ) : (
-                branchEvents.map((ev) => {
-                  const badge = getEventBadgeParts(ev.date);
-                  const isMemorial = ev.eventType === 'memorial';
-                  const rsvpOptions: Array<{ status: FamilyEventRsvpStatus; label: string }> = isMemorial
-                    ? [
-                        { status: 'going', label: 'Attending' },
-                        { status: 'maybe', label: 'May attend' },
-                        { status: 'no', label: 'Unable' },
-                      ]
-                    : [
-                        { status: 'going', label: 'Going' },
-                        { status: 'maybe', label: 'Maybe' },
-                        { status: 'no', label: 'No' },
-                      ];
-                  return (
-                    <article
-                      key={ev.id}
-                      className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-2.5"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openEventsSheet(false)}
-                        className="flex w-full items-center gap-3 rounded-xl text-left transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
-                      >
-                        <div className="flex h-[52px] w-[52px] shrink-0 flex-col items-center justify-center rounded-xl bg-gs-green-tint text-gs-green">
-                          {badge ? (
-                            <>
-                              <span className="text-[11px] font-bold leading-tight">{badge.month}</span>
-                              <span className="text-[18px] font-bold leading-none mt-0.5">{badge.day}</span>
-                            </>
-                          ) : (
-                            <CalendarDays className="h-5 w-5" />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[11px] font-bold uppercase tracking-wide text-gs-muted">
-                            UPCOMING{ev.eventType ? ` · ${formatFamilyEventTypeLabel(ev.eventType)}` : ''}
-                          </div>
-                          <h3 className="truncate text-[15px] font-bold text-gs-text">{ev.title}</h3>
-                          <div className="truncate text-[13px] text-gs-muted">
-                            {formatFriendlyDateYmd(ev.date) || ev.date}
-                            {ev.place ? ` · ${ev.place}` : ''}
-                          </div>
-                        </div>
-                        <ChevronRight className="h-5 w-5 shrink-0 text-gs-muted" aria-hidden="true" />
-                      </button>
-
-                      {ev.description && (
-                        <p className="text-[13px] text-gs-text leading-relaxed whitespace-pre-wrap">
-                          {ev.description}
-                        </p>
-                      )}
-
-                      {ev.canRsvp && (
-                        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-gs-border">
-                          {rsvpOptions.map((opt) => {
-                            const selected = ev.myRsvp === opt.status;
-                            const busy = busyRsvpEventKey === `${ev.id}:${opt.status}`;
-                            return (
-                              <button
-                                key={opt.status}
-                                type="button"
-                                disabled={Boolean(busyRsvpEventKey)}
-                                onClick={() => handleEventRsvp(ev, opt.status)}
-                                className={`min-h-11 rounded-full border px-3.5 py-1.5 text-[13px] font-semibold transition ${
-                                  selected
-                                    ? 'border-gs-green bg-gs-green text-white'
-                                    : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
-                                }`}
-                              >
-                                {busy ? 'Saving...' : opt.label}
-                              </button>
-                            );
-                          })}
-                          <span className="ml-auto text-[12px] text-gs-muted tabular-nums">
-                            {ev.counts.going} going · {ev.counts.maybe} maybe
-                          </span>
-                        </div>
-                      )}
-                    </article>
-                  );
-                })
-              )}
-            </section>
-          )}
-
-          {/* Filter Strip (wraps onto second line, zero sideways scroll) */}
-          <div
-            role="tablist"
-            aria-label="Filter family updates"
-            className="flex flex-wrap items-center gap-1.5 py-0.5"
-          >
-            {(
-              [
-                { id: 'all', label: 'All', count: counts.all },
-                { id: 'posts', label: 'Posts', count: counts.posts },
-                { id: 'photos', label: 'Photos', count: counts.photos },
-                { id: 'voice_notes', label: 'Voice', count: counts.voice_notes },
-                { id: 'stories', label: 'Stories', count: counts.stories },
-                { id: 'events', label: 'Events', count: counts.events },
-              ] as Array<{ id: BranchWallFilterTab; label: string; count: number }>
-            ).map((tab) => {
-              const active = filterTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setFilterTab(tab.id)}
-                  className={`min-h-11 inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] leading-tight transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green ${
-                    active
-                      ? 'border-gs-green/30 bg-gs-green-tint font-bold text-gs-green'
-                      : 'border-gs-border bg-gs-surface font-medium text-gs-muted hover:text-gs-text'
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  {tab.count > 0 && <span className="tabular-nums text-[12px]">{tab.count}</span>}
-                </button>
-              );
-            })}
           </div>
 
-          {/* Stories toolbar when Stories filter is active */}
-          {filterTab === 'stories' && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gs-border bg-gs-surface px-3.5 py-3">
-              <div className="min-w-0">
-                <p className="text-[14px] font-bold text-gs-text">Family stories &amp; heritage records</p>
-                <p className="text-[12px] text-gs-muted">
-                  Private by default until you share with connected family.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => openStoriesSheet(false, 'story')}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-3.5 py-1.5 text-[13px] font-semibold text-gs-text hover:bg-gs-field"
-                >
-                  <Sparkles className="h-4 w-4 text-gs-green shrink-0" aria-hidden="true" />
-                  <span>Prompts &amp; options</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openStoriesSheet(true, 'story')}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-gs-green px-4 py-1.5 text-[13px] font-semibold text-white hover:opacity-95"
-                >
-                  <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Write a story</span>
-                </button>
-              </div>
+          {/* Collapsible Filter Tab Strip (hidden by default; shown when Filter is toggled) */}
+          {filterOpen && (
+            <div
+              id="updates-filter-tabs"
+              role="tablist"
+              aria-label="Filter family updates"
+              className="flex flex-wrap items-center gap-1 rounded-xl border border-gs-border bg-gs-field p-1"
+            >
+              {(
+                [
+                  { id: 'all', label: 'All', count: counts.all },
+                  { id: 'posts', label: 'Posts', count: counts.posts },
+                  { id: 'photos', label: 'Photos', count: counts.photos },
+                  { id: 'voice_notes', label: 'Voice', count: counts.voice_notes },
+                  { id: 'stories', label: 'Stories', count: counts.stories },
+                  { id: 'events', label: 'Events', count: counts.events },
+                ] as Array<{ id: BranchWallFilterTab; label: string; count: number }>
+              ).map((tab) => {
+                const active = filterTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setFilterTab(tab.id)}
+                    className={`min-h-11 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px] leading-tight whitespace-nowrap shrink-0 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green ${
+                      active
+                        ? 'bg-gs-surface font-semibold text-gs-green shadow-xs'
+                        : 'font-medium text-gs-muted hover:text-gs-text'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.count > 0 && (
+                      <span className="tabular-nums text-[12px] text-gs-muted">{tab.count}</span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
 
-          {/* Feed Content */}
+          {/* Unified Feed Area (EVERY category — including Events — renders below the filter strip) */}
           <div className="space-y-3">
             {loadingWall && filterTab !== 'stories' ? (
               <div className="rounded-2xl border border-gs-border bg-gs-surface p-8 text-center space-y-2">
@@ -1935,13 +1757,268 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                 <div className="h-6 w-6 rounded-full border-2 border-gs-green border-t-transparent animate-spin mx-auto" />
                 <p className="text-[13px] text-gs-muted">Loading family stories...</p>
               </div>
+            ) : filterTab === 'events' ? (
+              /* Events category view — consistently rendered below the filter bar */
+              <section aria-label="Upcoming family events" className="space-y-3">
+                {branchEvents.length === 0 ? (
+                  <div className="rounded-2xl border border-gs-border bg-gs-surface p-7 text-center space-y-3">
+                    <CalendarDays className="h-7 w-7 text-gs-muted mx-auto" aria-hidden="true" />
+                    <div className="space-y-1">
+                      <p className="text-[15px] font-bold text-gs-text">
+                        No upcoming family events yet
+                      </p>
+                      <p className="text-[13px] text-gs-muted max-w-md mx-auto">
+                        Share a birthday, reunion, wedding, or memorial with{' '}
+                        {selectedBranch?.branchLabel || 'your family'}.
+                      </p>
+                    </div>
+                    <div className="flex flex-col items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => openComposerSheet('event')}
+                        className="min-h-11 inline-flex items-center gap-2 rounded-full bg-gs-green px-5 py-2 text-[14px] font-semibold text-white hover:opacity-95"
+                      >
+                        <Plus className="h-4 w-4" aria-hidden="true" />
+                        <span>Create an event</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEventsSheet(false)}
+                        className="min-h-10 px-3 text-[13px] font-medium text-gs-green hover:underline"
+                      >
+                        View all &amp; past events
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                      <span className="text-[13px] font-semibold text-gs-muted">
+                        Upcoming events ({branchEvents.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openEventsSheet(false)}
+                        className="min-h-10 text-[13px] font-semibold text-gs-green hover:underline"
+                      >
+                        View all &amp; past events
+                      </button>
+                    </div>
+
+                    {branchEvents.map((ev) => {
+                      const badge = getEventBadgeParts(ev.date);
+                      const isMemorial = ev.eventType === 'memorial';
+                      const rsvpOptions: Array<{ status: FamilyEventRsvpStatus; label: string }> = isMemorial
+                        ? [
+                            { status: 'going', label: 'Attending' },
+                            { status: 'maybe', label: 'May attend' },
+                            { status: 'no', label: 'Unable' },
+                          ]
+                        : [
+                            { status: 'going', label: 'Going' },
+                            { status: 'maybe', label: 'Maybe' },
+                            { status: 'no', label: 'No' },
+                          ];
+                      return (
+                        <article
+                          key={ev.id}
+                          className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-2.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openEventsSheet(false)}
+                            className="flex w-full items-center gap-3 rounded-xl text-left transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                          >
+                            <div className="flex h-[52px] w-[52px] shrink-0 flex-col items-center justify-center rounded-xl bg-gs-green-tint text-gs-green">
+                              {badge ? (
+                                <>
+                                  <span className="text-[11px] font-bold leading-tight">{badge.month}</span>
+                                  <span className="text-[18px] font-bold leading-none mt-0.5 tabular-nums">{badge.day}</span>
+                                </>
+                              ) : (
+                                <CalendarDays className="h-5 w-5" />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[12px] font-medium text-gs-muted">
+                                Upcoming{ev.eventType ? ` · ${formatFamilyEventTypeLabel(ev.eventType)}` : ''}
+                              </div>
+                              <h3 className="truncate text-[15px] font-bold text-gs-text">{ev.title}</h3>
+                              <div className="truncate text-[13px] text-gs-muted">
+                                {formatFriendlyDateYmd(ev.date) || ev.date}
+                                {ev.place ? ` · ${ev.place}` : ''}
+                              </div>
+                            </div>
+                            <ChevronRight className="h-5 w-5 shrink-0 text-gs-muted" aria-hidden="true" />
+                          </button>
+
+                          {ev.description && (
+                            <p className="text-[13px] text-gs-text leading-relaxed whitespace-pre-wrap">
+                              {ev.description}
+                            </p>
+                          )}
+
+                          {ev.canRsvp && (
+                            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gs-border">
+                              {rsvpOptions.map((opt) => {
+                                const selected = ev.myRsvp === opt.status;
+                                const busy = busyRsvpEventKey === `${ev.id}:${opt.status}`;
+                                return (
+                                  <button
+                                    key={opt.status}
+                                    type="button"
+                                    disabled={Boolean(busyRsvpEventKey)}
+                                    onClick={() => handleEventRsvp(ev, opt.status)}
+                                    className={`min-h-11 rounded-full border px-3.5 py-1.5 text-[13px] font-semibold transition ${
+                                      selected
+                                        ? 'border-gs-green bg-gs-green text-white'
+                                        : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
+                                    }`}
+                                  >
+                                    {busy ? 'Saving...' : opt.label}
+                                  </button>
+                                );
+                              })}
+                              <span className="ml-auto text-[12px] text-gs-muted tabular-nums">
+                                {ev.counts.going} going · {ev.counts.maybe} maybe
+                              </span>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </>
+                )}
+              </section>
             ) : (
-              filterTab !== 'events' && (
-                <>
-                  {unifiedFeedItems.length === 0 ? (
-                    <div className="rounded-2xl border border-gs-border bg-gs-surface p-7 text-center space-y-2.5">
+              <>
+                {/* Quiet family prompts entry when viewing Stories with existing items */}
+                {filterTab === 'stories' && unifiedFeedItems.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                    <span className="text-[13px] text-gs-muted">
+                      Private by default until you share with family.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openStoriesSheet(false, 'story')}
+                      className="inline-flex min-h-10 items-center gap-1.5 text-[13px] font-semibold text-gs-green hover:underline"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Browse family prompts</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* On "All", show upcoming family events inside the feed ONLY when events exist */}
+                {filterTab === 'all' && branchEvents.length > 0 && !externalSearchQuery.trim() && (
+                  <section aria-label="Upcoming family events" className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 px-0.5">
+                      <span className="text-[13px] font-semibold text-gs-muted">
+                        Upcoming events
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openEventsSheet(false)}
+                        className="min-h-10 text-[13px] font-semibold text-gs-green hover:underline"
+                      >
+                        View all events
+                      </button>
+                    </div>
+
+                    {branchEvents.map((ev) => {
+                      const badge = getEventBadgeParts(ev.date);
+                      const isMemorial = ev.eventType === 'memorial';
+                      const rsvpOptions: Array<{ status: FamilyEventRsvpStatus; label: string }> = isMemorial
+                        ? [
+                            { status: 'going', label: 'Attending' },
+                            { status: 'maybe', label: 'May attend' },
+                            { status: 'no', label: 'Unable' },
+                          ]
+                        : [
+                            { status: 'going', label: 'Going' },
+                            { status: 'maybe', label: 'Maybe' },
+                            { status: 'no', label: 'No' },
+                          ];
+                      return (
+                        <article
+                          key={ev.id}
+                          className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-2.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openEventsSheet(false)}
+                            className="flex w-full items-center gap-3 rounded-xl text-left transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                          >
+                            <div className="flex h-[52px] w-[52px] shrink-0 flex-col items-center justify-center rounded-xl bg-gs-green-tint text-gs-green">
+                              {badge ? (
+                                <>
+                                  <span className="text-[11px] font-bold leading-tight">{badge.month}</span>
+                                  <span className="text-[18px] font-bold leading-none mt-0.5 tabular-nums">{badge.day}</span>
+                                </>
+                              ) : (
+                                <CalendarDays className="h-5 w-5" />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[12px] font-medium text-gs-muted">
+                                Event{ev.eventType ? ` · ${formatFamilyEventTypeLabel(ev.eventType)}` : ''}
+                              </div>
+                              <h3 className="truncate text-[15px] font-bold text-gs-text">{ev.title}</h3>
+                              <div className="truncate text-[13px] text-gs-muted">
+                                {formatFriendlyDateYmd(ev.date) || ev.date}
+                                {ev.place ? ` · ${ev.place}` : ''}
+                              </div>
+                            </div>
+                            <ChevronRight className="h-5 w-5 shrink-0 text-gs-muted" aria-hidden="true" />
+                          </button>
+
+                          {ev.description && (
+                            <p className="text-[13px] text-gs-text leading-relaxed whitespace-pre-wrap">
+                              {ev.description}
+                            </p>
+                          )}
+
+                          {ev.canRsvp && (
+                            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gs-border">
+                              {rsvpOptions.map((opt) => {
+                                const selected = ev.myRsvp === opt.status;
+                                const busy = busyRsvpEventKey === `${ev.id}:${opt.status}`;
+                                return (
+                                  <button
+                                    key={opt.status}
+                                    type="button"
+                                    disabled={Boolean(busyRsvpEventKey)}
+                                    onClick={() => handleEventRsvp(ev, opt.status)}
+                                    className={`min-h-11 rounded-full border px-3.5 py-1.5 text-[13px] font-semibold transition ${
+                                      selected
+                                        ? 'border-gs-green bg-gs-green text-white'
+                                        : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
+                                    }`}
+                                  >
+                                    {busy ? 'Saving...' : opt.label}
+                                  </button>
+                                );
+                              })}
+                              <span className="ml-auto text-[12px] text-gs-muted tabular-nums">
+                                {ev.counts.going} going · {ev.counts.maybe} maybe
+                              </span>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </section>
+                )}
+
+                {unifiedFeedItems.length === 0 ? (
+                  (filterTab !== 'all' || branchEvents.length === 0 || Boolean(externalSearchQuery.trim())) && (
+                    <div className="rounded-2xl border border-gs-border bg-gs-surface p-7 text-center space-y-3">
                       {filterTab === 'stories' ? (
                         <BookOpen className="h-7 w-7 text-gs-muted mx-auto" />
+                      ) : filterTab === 'photos' ? (
+                        <Camera className="h-7 w-7 text-gs-muted mx-auto" />
+                      ) : filterTab === 'voice_notes' ? (
+                        <Mic className="h-7 w-7 text-gs-muted mx-auto" />
                       ) : (
                         <Users className="h-7 w-7 text-gs-muted mx-auto" />
                       )}
@@ -1967,101 +2044,156 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                             : `Updates shared with ${selectedBranch?.branchLabel || 'your family'} will appear here.`}
                         </p>
                       </div>
-                      {!composerOpen && !externalSearchQuery.trim() && (
+                      {!externalSearchQuery.trim() && (
                         filterTab === 'stories' ? (
-                          <button
-                            type="button"
-                            onClick={() => openStoriesSheet(true, 'story')}
-                            className="min-h-11 inline-flex items-center gap-2 rounded-full bg-gs-green px-5 py-2 text-[14px] font-semibold text-white hover:opacity-95"
-                          >
-                            <BookOpen className="h-4 w-4" />
-                            <span>Write your first story</span>
-                          </button>
+                          <div className="flex flex-col items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => openComposerSheet('story')}
+                              className="min-h-11 inline-flex items-center gap-2 rounded-full bg-gs-green px-5 py-2 text-[14px] font-semibold text-white hover:opacity-95"
+                            >
+                              <BookOpen className="h-4 w-4" />
+                              <span>Write your first story</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openStoriesSheet(false, 'story')}
+                              className="min-h-10 px-3 text-[13px] font-medium text-gs-green hover:underline"
+                            >
+                              Try a family prompt
+                            </button>
+                          </div>
                         ) : selectedBranch ? (
                           <button
                             type="button"
-                            onClick={() => {
-                              if (filterTab === 'photos') setComposerMode('photo');
-                              else if (filterTab === 'voice_notes') setComposerMode('voice_note');
-                              else setComposerMode('text');
-                              setComposerOpen(true);
-                            }}
+                            onClick={openCreateForCurrentFilter}
                             className="min-h-11 inline-flex items-center gap-2 rounded-full bg-gs-green px-5 py-2 text-[14px] font-semibold text-white hover:opacity-95"
                           >
-                            <MessageSquare className="h-4 w-4" />
-                            <span>Share the first update</span>
+                            {filterTab === 'photos' ? (
+                              <>
+                                <Camera className="h-4 w-4" />
+                                <span>Add a photo</span>
+                              </>
+                            ) : filterTab === 'voice_notes' ? (
+                              <>
+                                <Mic className="h-4 w-4" />
+                                <span>Record a voice note</span>
+                              </>
+                            ) : filterTab === 'posts' ? (
+                              <>
+                                <MessageSquare className="h-4 w-4" />
+                                <span>Write a post</span>
+                              </>
+                            ) : (
+                              <>
+                                <MessageSquare className="h-4 w-4" />
+                                <span>Share your first update</span>
+                              </>
+                            )}
                           </button>
                         ) : null
                       )}
                     </div>
-                  ) : (
-                    unifiedFeedItems.map((entry) => {
-                      if (entry.kind === 'story') {
-                        const story = entry.story;
-                        const storyMediaUrl = storyMediaMap[story.id];
-                        const isConfirmingStoryDelete = confirmDeleteStoryId === story.id;
-                        const ownerParts = (story.ownerName || 'Family member').trim().split(/\s+/);
-                        const ownerFirst = ownerParts[0] || '';
-                        const ownerLast = ownerParts.slice(1).join(' ');
-                        const storyAuthor = story.isOwner ? 'You' : story.ownerName || 'Family member';
-                        const hasMediaFile =
-                          story.mediaType !== 'text' && Boolean(story.storagePath);
+                  )
+                ) : (
+                  unifiedFeedItems.map((entry) => {
+                    if (entry.kind === 'story') {
+                      const story = entry.story;
+                      const storyMediaUrl = storyMediaMap[story.id];
+                      const isConfirmingStoryDelete = confirmDeleteStoryId === story.id;
+                      const ownerParts = (story.ownerName || 'Family member').trim().split(/\s+/);
+                      const ownerFirst = ownerParts[0] || '';
+                      const ownerLast = ownerParts.slice(1).join(' ');
+                      const storyAuthor = story.isOwner ? 'You' : story.ownerName || 'Family member';
+                      const hasMediaFile =
+                        story.mediaType !== 'text' && Boolean(story.storagePath);
 
-                        return (
-                          <article
-                            key={`story-${story.storyId || story.id}`}
-                            className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-2.5"
-                          >
-                            <div className="flex items-start justify-between gap-2.5">
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <UserAvatar
-                                  firstName={ownerFirst}
-                                  lastName={ownerLast}
-                                  size="sm"
-                                  fallbackClassName="bg-gs-green-tint text-gs-green font-bold"
-                                />
-                                <div className="min-w-0">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="truncate text-[15px] font-bold text-gs-text">
-                                      {story.isOwner ? 'You' : story.ownerName}
-                                    </span>
-                                    <span className="inline-flex items-center gap-1 rounded-full bg-gs-green-tint px-2.5 py-0.5 text-[11px] font-bold text-gs-green">
-                                      <BookOpen className="h-3 w-3" aria-hidden="true" />
-                                      <span>Story</span>
-                                    </span>
-                                    <span className="inline-flex items-center gap-1 rounded-full border border-gs-border bg-gs-field px-2.5 py-0.5 text-[11px] font-medium text-gs-muted">
-                                      {story.visibility === 'family' ? (
-                                        <>
-                                          <Globe className="h-3 w-3 text-gs-green" aria-hidden="true" />
-                                          <span>Shared with family</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Lock className="h-3 w-3" aria-hidden="true" />
-                                          <span>Only me</span>
-                                        </>
-                                      )}
-                                    </span>
-                                  </div>
-                                  <div className="text-[12px] text-gs-muted">
-                                    {formatRelativeTime(story.createdAt)}
-                                    {story.personName && story.personName !== 'You'
-                                      ? ` · About ${story.personName}`
-                                      : ''}
-                                    {story.language ? ` · ${story.language}` : ''}
-                                  </div>
+                      return (
+                        <article
+                          key={`story-${story.storyId || story.id}`}
+                          className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <UserAvatar
+                                firstName={ownerFirst}
+                                lastName={ownerLast}
+                                size="sm"
+                                fallbackClassName="bg-gs-green-tint text-gs-green font-bold"
+                              />
+                              <div className="min-w-0">
+                                <div className="truncate text-[15px] font-bold text-gs-text">
+                                  {story.isOwner ? 'You' : story.ownerName}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-gs-muted">
+                                  <span className="font-semibold text-gs-green">Story</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{story.visibility === 'family' ? 'Shared with family' : 'Only me'}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{formatRelativeTime(story.createdAt)}</span>
+                                  {story.personName && story.personName !== 'You' && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span>About {story.personName}</span>
+                                    </>
+                                  )}
+                                  {story.language && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{story.language}</span>
+                                    </>
+                                  )}
                                 </div>
                               </div>
+                            </div>
 
                               {story.isOwner && !isConfirmingStoryDelete && (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteStoryId(story.id)}
-                                  aria-label={`Delete story ${story.title}`}
-                                  className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full border border-gs-border bg-gs-surface text-gs-muted hover:bg-gs-error-bg hover:text-gs-error-fg"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </button>
+                                <OverflowMenu
+                                  label={`Options for ${story.title}`}
+                                  buttonClassName="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-gs-muted transition hover:bg-gs-field hover:text-gs-text"
+                                  items={[
+                                    {
+                                      id: 'edit-story',
+                                      label: 'Edit',
+                                      icon: <Pencil className="h-4 w-4" />,
+                                      disabled: savingStoryEditId === story.id,
+                                      onClick: () => {
+                                        setConfirmDeleteStoryId(null);
+                                        setEditingStoryId(story.id);
+                                        setEditStoryTitle(story.title);
+                                        setEditStoryDescription(story.description || '');
+                                        setEditStoryLanguage(story.language || '');
+                                      },
+                                    },
+                                    {
+                                      id: 'toggle-visibility',
+                                      label:
+                                        story.visibility === 'family'
+                                          ? 'Make private'
+                                          : 'Share with family',
+                                      icon:
+                                        story.visibility === 'family' ? (
+                                          <Lock className="h-4 w-4" />
+                                        ) : (
+                                          <Globe className="h-4 w-4" />
+                                        ),
+                                      disabled: togglingStoryShareId === story.id,
+                                      onClick: () => void handleToggleStoryVisibility(story),
+                                    },
+                                    {
+                                      id: 'delete-story',
+                                      label: 'Delete story',
+                                      icon: <Trash2 className="h-4 w-4" />,
+                                      destructive: true,
+                                      dividerBefore: true,
+                                      disabled: deletingStoryId === story.id,
+                                      onClick: () => {
+                                        setEditingStoryId(null);
+                                        setConfirmDeleteStoryId(story.id);
+                                      },
+                                    },
+                                  ]}
+                                />
                               )}
                             </div>
 
@@ -2091,21 +2223,80 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                               </div>
                             )}
 
-                            <div className="space-y-1.5">
-                              <h3 className="text-[16px] font-bold text-gs-text break-words">
-                                {story.title}
-                              </h3>
-                              {story.narratorMode === 'elder_dictation' && story.narratorName && (
-                                <p className="text-[12px] font-medium text-gs-green">
-                                  Told by {story.narratorName}
-                                </p>
-                              )}
-                              {story.description && (
-                                <p className="text-[14px] text-gs-text leading-relaxed whitespace-pre-wrap break-words">
-                                  {story.description}
-                                </p>
-                              )}
-                            </div>
+                            {editingStoryId === story.id ? (
+                              <div className="rounded-xl border border-gs-border bg-gs-bg p-3 space-y-2.5">
+                                <label className="block space-y-1">
+                                  <span className="text-[12px] font-semibold text-gs-muted">Title</span>
+                                  <input
+                                    type="text"
+                                    maxLength={120}
+                                    value={editStoryTitle}
+                                    onChange={(e) => setEditStoryTitle(e.target.value)}
+                                    className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                                  />
+                                </label>
+                                <label className="block space-y-1">
+                                  <span className="text-[12px] font-semibold text-gs-muted">
+                                    Story or memory
+                                  </span>
+                                  <textarea
+                                    rows={4}
+                                    maxLength={5000}
+                                    value={editStoryDescription}
+                                    onChange={(e) => setEditStoryDescription(e.target.value)}
+                                    placeholder="Update your story…"
+                                    className="w-full rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[14px] text-gs-text leading-relaxed focus:outline-none focus:ring-2 focus:ring-gs-green"
+                                  />
+                                </label>
+                                <label className="block space-y-1">
+                                  <span className="text-[12px] font-semibold text-gs-muted">
+                                    Language (optional)
+                                  </span>
+                                  <input
+                                    type="text"
+                                    maxLength={60}
+                                    value={editStoryLanguage}
+                                    onChange={(e) => setEditStoryLanguage(e.target.value)}
+                                    placeholder="e.g. English, Igbo, Yoruba"
+                                    className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[13px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                                  />
+                                </label>
+                                <div className="flex items-center justify-end gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    disabled={savingStoryEditId === story.id}
+                                    onClick={() => setEditingStoryId(null)}
+                                    className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 text-[13px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={savingStoryEditId === story.id || !editStoryTitle.trim()}
+                                    onClick={() => void handleSaveEditedStory(story)}
+                                    className="min-h-11 rounded-full bg-gs-green px-4 text-[13px] font-bold text-white hover:bg-gs-green-hover disabled:opacity-50"
+                                  >
+                                    {savingStoryEditId === story.id ? 'Saving…' : 'Save changes'}
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="space-y-1.5">
+                                <h3 className="text-[16px] font-bold text-gs-text break-words">
+                                  {story.title}
+                                </h3>
+                                {story.narratorMode === 'elder_dictation' && story.narratorName && (
+                                  <p className="text-[12px] font-medium text-gs-green">
+                                    Told by {story.narratorName}
+                                  </p>
+                                )}
+                                {story.description && (
+                                  <p className="text-[14px] text-gs-text leading-relaxed whitespace-pre-wrap break-words">
+                                    {story.description}
+                                  </p>
+                                )}
+                              </div>
+                            )}
 
                             {hasMediaFile && (
                               <div className="space-y-2">
@@ -2223,41 +2414,6 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                               </div>
                             )}
 
-                            {story.isOwner && (
-                              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gs-border">
-                                <button
-                                  type="button"
-                                  disabled={togglingStoryShareId === story.id}
-                                  onClick={() => void handleToggleStoryVisibility(story)}
-                                  className="min-h-11 inline-flex items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-3.5 py-1.5 text-[13px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
-                                >
-                                  {story.visibility === 'family' ? (
-                                    <>
-                                      <Lock className="h-3.5 w-3.5 text-gs-muted" />
-                                      <span>
-                                        {togglingStoryShareId === story.id ? 'Updating...' : 'Make private'}
-                                      </span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Globe className="h-3.5 w-3.5 text-gs-green" />
-                                      <span>
-                                        {togglingStoryShareId === story.id
-                                          ? 'Updating...'
-                                          : 'Share with family'}
-                                      </span>
-                                    </>
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openStoriesSheet(false, 'story')}
-                                  className="min-h-11 inline-flex items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-3.5 py-1.5 text-[13px] font-medium text-gs-muted hover:bg-gs-field hover:text-gs-text"
-                                >
-                                  <span>Open full stories view</span>
-                                </button>
-                              </div>
-                            )}
                           </article>
                         );
                       }
@@ -2324,39 +2480,73 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                               </div>
 
                               <div className="flex items-center gap-1 shrink-0">
-                                {post.authorUid !== currentUser?.uid && (
-                                  post.myReport ? (
-                                    <span className="inline-flex items-center gap-1 rounded-2xl border border-gs-warning-border bg-gs-warning-bg px-2.5 py-1 text-[11px] font-semibold text-gs-warning-fg">
-                                      <Flag className="h-3 w-3" />
-                                      <span>Reported</span>
-                                    </span>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setReportingPostId(isReportingThis ? null : post.id);
-                                        setReportReason('privacy_concern');
-                                        setReportDetails('');
-                                      }}
-                                      aria-label="Report post"
-                                      className="inline-flex min-h-10 items-center gap-1 rounded-2xl border border-gs-border bg-gs-surface px-2.5 py-1 text-[12px] font-medium text-gs-muted hover:bg-gs-field hover:text-gs-text"
-                                    >
-                                      <Flag className="h-3.5 w-3.5" />
-                                      <span>Report</span>
-                                    </button>
-                                  )
+                                {post.authorUid !== currentUser?.uid && post.myReport && (
+                                  <span className="inline-flex items-center gap-1 rounded-2xl border border-gs-warning-border bg-gs-warning-bg px-2.5 py-1 text-[11px] font-semibold text-gs-warning-fg">
+                                    <Flag className="h-3 w-3" />
+                                    <span>Reported</span>
+                                  </span>
                                 )}
 
-                                {post.canDelete && !isConfirmingDelete && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeletePostId(post.id)}
-                                    aria-label={isOwner && post.authorUid !== currentUser?.uid ? 'Remove post' : 'Delete post'}
-                                    className="inline-flex min-h-10 items-center gap-1 rounded-2xl border border-gs-error-border bg-gs-surface px-2.5 py-1 text-[12px] font-semibold text-gs-error-fg hover:bg-gs-error-bg"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                    <span>{isOwner && post.authorUid !== currentUser?.uid ? 'Remove' : 'Delete'}</span>
-                                  </button>
+                                {((post.authorUid === currentUser?.uid) ||
+                                  (post.authorUid !== currentUser?.uid && !post.myReport) ||
+                                  (post.canDelete && !isConfirmingDelete)) && (
+                                  <OverflowMenu
+                                    label={`Options for post by ${post.authorName}`}
+                                    buttonClassName="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-gs-muted transition hover:bg-gs-field hover:text-gs-text"
+                                    items={[
+                                      ...(post.authorUid === currentUser?.uid
+                                        ? [
+                                            {
+                                              id: 'edit-post',
+                                              label: 'Edit',
+                                              icon: <Pencil className="h-4 w-4" />,
+                                              disabled: savingPostEditId === post.id,
+                                              onClick: () => {
+                                                setConfirmDeletePostId(null);
+                                                setReportingPostId(null);
+                                                setEditingPostId(post.id);
+                                                setEditPostBody(post.body || '');
+                                              },
+                                            },
+                                          ]
+                                        : []),
+                                      ...(post.authorUid !== currentUser?.uid && !post.myReport
+                                        ? [
+                                            {
+                                              id: 'report-post',
+                                              label: 'Report post',
+                                              icon: <Flag className="h-4 w-4" />,
+                                              onClick: () => {
+                                                setReportingPostId(isReportingThis ? null : post.id);
+                                                setReportReason('privacy_concern');
+                                                setReportDetails('');
+                                              },
+                                            },
+                                          ]
+                                        : []),
+                                      ...(post.canDelete && !isConfirmingDelete
+                                        ? [
+                                            {
+                                              id: 'delete-post',
+                                              label:
+                                                isOwner && post.authorUid !== currentUser?.uid
+                                                  ? 'Remove post'
+                                                  : 'Delete post',
+                                              icon: <Trash2 className="h-4 w-4" />,
+                                              destructive: true,
+                                              dividerBefore:
+                                                post.authorUid === currentUser?.uid ||
+                                                (post.authorUid !== currentUser?.uid && !post.myReport),
+                                              disabled: deletingPostId === post.id,
+                                              onClick: () => {
+                                                setEditingPostId(null);
+                                                setConfirmDeletePostId(post.id);
+                                              },
+                                            },
+                                          ]
+                                        : []),
+                                    ]}
+                                  />
                                 )}
                               </div>
                             </div>
@@ -2442,11 +2632,54 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                               </div>
                             )}
 
-                            {/* Post Body */}
-                            {post.body && (
-                              <p className="text-[14px] text-gs-text leading-relaxed whitespace-pre-wrap">
-                                {post.body}
-                              </p>
+                            {/* Post Body / Inline Edit */}
+                            {editingPostId === post.id ? (
+                              <div className="rounded-xl border border-gs-border bg-gs-bg p-3 space-y-2.5">
+                                <label className="block space-y-1">
+                                  <span className="text-[12px] font-semibold text-gs-muted">
+                                    {post.postType === 'text' ? 'Edit post' : 'Edit caption'}
+                                  </span>
+                                  <textarea
+                                    rows={3}
+                                    maxLength={4000}
+                                    value={editPostBody}
+                                    onChange={(e) => setEditPostBody(e.target.value)}
+                                    placeholder={
+                                      post.postType === 'text'
+                                        ? 'Write your update…'
+                                        : 'Add or update a caption (optional)…'
+                                    }
+                                    className="w-full rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[14px] text-gs-text leading-relaxed focus:outline-none focus:ring-2 focus:ring-gs-green"
+                                  />
+                                </label>
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={savingPostEditId === post.id}
+                                    onClick={() => setEditingPostId(null)}
+                                    className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 text-[13px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      savingPostEditId === post.id ||
+                                      (post.postType === 'text' && !editPostBody.trim())
+                                    }
+                                    onClick={() => void handleSaveEditedPost(post)}
+                                    className="min-h-11 rounded-full bg-gs-green px-4 text-[13px] font-bold text-white hover:bg-gs-green-hover disabled:opacity-50"
+                                  >
+                                    {savingPostEditId === post.id ? 'Saving…' : 'Save changes'}
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              post.body && (
+                                <p className="text-[14px] text-gs-text leading-relaxed whitespace-pre-wrap">
+                                  {post.body}
+                                </p>
+                              )
                             )}
 
                             {/* Photo / Voice Note Media */}
@@ -2640,8 +2873,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                     })
                   )}
                 </>
-              )
-            )}
+              )}
           </div>
 
           {/* Subtle privacy footer */}
@@ -2654,7 +2886,711 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
         </>
       )}
 
-      {/* Full Family Events Sheet (opened by tapping Upcoming card or New event / All events) */}
+      {/* Focused Update Composer Sheet (single-layer for Post, Photo, Voice, Story & Event) */}
+      {composerOpen && (selectedBranch || composerTab === 'story') && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Share family update"
+          className="fixed inset-0 z-40 flex flex-col bg-gs-bg"
+        >
+          <header className="shrink-0 border-b border-gs-border bg-gs-surface">
+            <div className="mx-auto flex h-16 w-full max-w-3xl items-center gap-3 px-3 sm:px-4">
+              <button
+                type="button"
+                onClick={closeComposerSheet}
+                aria-label="Back to updates"
+                className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-[14px] font-semibold text-gs-text hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+              >
+                <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Back</span>
+              </button>
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate text-[17px] font-bold text-gs-text leading-tight">
+                  Share an update
+                </h2>
+                <p className="truncate text-[12px] text-gs-muted">
+                  {composerTab === 'story'
+                    ? 'Family story · Private by default'
+                    : composerTab === 'post' && effectivePostTargetBranches.length > 1
+                      ? `${effectivePostTargetBranches.length} selected branches`
+                      : effectivePostTargetBranches[0]?.branchLabel ||
+                        selectedBranch?.branchLabel ||
+                        'Family branch'}
+                </p>
+              </div>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto w-full max-w-3xl px-4 py-4 pb-12 space-y-4">
+              {/* Unified 3-way content type switcher (Post · Story · Event) */}
+              {selectedBranch && (
+                <div
+                  role="tablist"
+                  aria-label="Choose what to share"
+                  className="grid grid-cols-3 gap-1 rounded-xl border border-gs-border bg-gs-field p-1"
+                >
+                  {(
+                    [
+                      { id: 'post', label: 'Post', Icon: Type },
+                      { id: 'story', label: 'Story', Icon: BookOpen },
+                      { id: 'event', label: 'Event', Icon: CalendarDays },
+                    ] as Array<{
+                      id: 'post' | 'story' | 'event';
+                      label: string;
+                      Icon: React.ComponentType<{ className?: string }>;
+                    }>
+                  ).map(({ id, label, Icon }) => {
+                    const active = composerTab === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setErrorMsg(null);
+                          setRecorderError(null);
+                          if (isRecording && id !== 'post') stopVoiceRecording();
+                          setComposerTab(id);
+                        }}
+                        className={`min-h-11 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-[14px] whitespace-nowrap transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green ${
+                          active
+                            ? 'bg-gs-surface font-semibold text-gs-green shadow-xs'
+                            : 'font-medium text-gs-muted hover:text-gs-text'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {composerTab === 'story' ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                    <span className="text-[13px] text-gs-muted">
+                      Looking for ideas?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeComposerSheet();
+                        openStoriesSheet(false, 'story');
+                      }}
+                      className="inline-flex min-h-10 items-center gap-1.5 text-[13px] font-semibold text-gs-green hover:underline"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Browse family prompts</span>
+                    </button>
+                  </div>
+                  <Suspense
+                    fallback={
+                      <div className="rounded-2xl border border-gs-border bg-gs-surface p-8 text-center text-[13px] text-gs-muted">
+                        Loading story composer...
+                      </div>
+                    }
+                  >
+                    <PersonMemoriesPanel
+                      composerOnly
+                      variant="page"
+                      members={members}
+                      selfDisplayName={
+                        `${userFirstName} ${userLastName}`.trim() ||
+                        userOverview?.user.displayName ||
+                        'You'
+                      }
+                      onStoriesChanged={(next) => setStories(next)}
+                      onComposerCancel={closeComposerSheet}
+                      onComposerSaved={(savedMsg) => {
+                        closeComposerSheet();
+                        setNotice(savedMsg);
+                        void loadStories();
+                      }}
+                    />
+                  </Suspense>
+                </div>
+              ) : composerTab === 'event' ? (
+                <Suspense
+                  fallback={
+                    <div className="rounded-2xl border border-gs-border bg-gs-surface p-8 text-center text-[13px] text-gs-muted">
+                      Loading event form...
+                    </div>
+                  }
+                >
+                  <FamilyEventsView
+                    composerOnly
+                    embedded
+                    initialBranchKey={selectedBranchKey || undefined}
+                    onEventsChanged={() => {
+                      if (selectedBranchKey) void loadWallContent(selectedBranchKey);
+                    }}
+                    onComposerCancel={closeComposerSheet}
+                    onComposerSaved={(savedMsg) => {
+                      closeComposerSheet();
+                      setNotice(savedMsg);
+                      if (selectedBranchKey) void loadWallContent(selectedBranchKey);
+                    }}
+                  />
+                </Suspense>
+              ) : selectedBranch ? (
+                <form onSubmit={handlePublishPost} className="space-y-4">
+                  {errorMsg && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-gs-error-border bg-gs-error-bg p-3 text-[13px] text-gs-error-fg flex items-start gap-2"
+                    >
+                      <AlertCircle className="h-4 w-4 text-gs-error-fg shrink-0 mt-0.5" />
+                      <span className="flex-1">{errorMsg}</span>
+                    </div>
+                  )}
+
+                  {/* Unified Update Text Box with inline + attach menu */}
+                  <div className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-2">
+                    <label
+                      htmlFor="branch-wall-post-body"
+                      className="block text-[13px] font-semibold text-gs-text"
+                    >
+                      {composerMode === 'text' ? 'Your update' : 'Caption (optional)'}
+                    </label>
+                    <div className="rounded-xl border border-gs-border bg-gs-bg focus-within:border-gs-green focus-within:ring-2 focus-within:ring-gs-green transition">
+                      <textarea
+                        id="branch-wall-post-body"
+                        rows={composerMode === 'text' ? 4 : 3}
+                        maxLength={4000}
+                        value={postBody}
+                        onChange={(e) => setPostBody(e.target.value)}
+                        placeholder={
+                          composerMode === 'photo'
+                            ? 'Add a note about this photo...'
+                            : composerMode === 'voice_note'
+                              ? 'Add a short title or note for this voice recording...'
+                              : `Share news, a memory, or a quick update with ${selectedBranch.branchLabel}...`
+                        }
+                        className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[15px] text-gs-text leading-relaxed focus:outline-none"
+                      />
+
+                      {/* Inline Photo or Voice Attachment Tray (shown only when attached via +) */}
+                      {composerMode !== 'text' && (
+                        <div className="mx-3 mb-2 rounded-xl border border-gs-border bg-gs-surface p-3 space-y-2.5">
+                          {composerMode === 'photo' ? (
+                            previewObjectUrl && selectedContentType.startsWith('image/') ? (
+                              <div className="space-y-2">
+                                <div className="overflow-hidden rounded-lg border border-gs-border bg-gs-bg">
+                                  <img
+                                    src={previewObjectUrl}
+                                    alt="Selected family photo preview"
+                                    className="block max-h-72 w-full object-contain"
+                                  />
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-gs-muted">
+                                  <span className="truncate">
+                                    {selectedFileName || 'Photo ready'}
+                                    {selectedBlob ? ` · ${formatCompactFileSize(selectedBlob.size)}` : ''}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={clearComposerMedia}
+                                    className="min-h-11 inline-flex items-center gap-1 rounded-full border border-gs-border bg-gs-bg px-3 text-[13px] font-semibold text-gs-green hover:bg-gs-field"
+                                  >
+                                    <span>Change photo</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="space-y-2">
+                                <p className="text-[12px] text-gs-muted">
+                                  Photos are compressed automatically for slow mobile connections.
+                                </p>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <label className="min-h-11 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-gs-border bg-gs-bg px-3.5 py-2 text-[13px] font-semibold text-gs-text hover:bg-gs-field">
+                                    <Camera className="h-4 w-4 text-gs-green shrink-0" aria-hidden="true" />
+                                    <span>{optimizingPhoto ? 'Preparing photo...' : 'Take a photo'}</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      capture="environment"
+                                      disabled={optimizingPhoto || posting}
+                                      onChange={handlePhotoSelected}
+                                      className="sr-only"
+                                    />
+                                  </label>
+                                  <label className="min-h-11 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-gs-border bg-gs-bg px-3.5 py-2 text-[13px] font-semibold text-gs-text hover:bg-gs-field">
+                                    <Upload className="h-4 w-4 text-gs-green shrink-0" aria-hidden="true" />
+                                    <span>{optimizingPhoto ? 'Preparing photo...' : 'Choose from device'}</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      disabled={optimizingPhoto || posting}
+                                      onChange={handlePhotoSelected}
+                                      className="sr-only"
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+                            )
+                          ) : (
+                            <div className="space-y-2.5">
+                              {recorderError && (
+                                <div
+                                  role="alert"
+                                  className="rounded-lg border border-gs-warning-border bg-gs-warning-bg p-2.5 text-[12px] text-gs-warning-fg"
+                                >
+                                  {recorderError}
+                                </div>
+                              )}
+
+                              {isRecording ? (
+                                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gs-error-border bg-gs-error-bg p-2.5">
+                                  <div className="flex items-center gap-2 text-[13px] font-semibold text-gs-error-fg">
+                                    <span className="h-2.5 w-2.5 rounded-full bg-gs-error-fg animate-pulse" />
+                                    <span className="tabular-nums">
+                                      Recording · {formatDurationSeconds(recordingSeconds)}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={stopVoiceRecording}
+                                    className="min-h-11 inline-flex items-center gap-1.5 rounded-full bg-gs-error-fg px-4 py-2 text-[13px] font-semibold text-white"
+                                  >
+                                    <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Stop recording</span>
+                                  </button>
+                                </div>
+                              ) : previewObjectUrl && selectedContentType.startsWith('audio/') ? (
+                                <div className="space-y-2">
+                                  <audio controls src={previewObjectUrl} className="w-full" />
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-gs-muted">
+                                    <span className="truncate">
+                                      {selectedFileName || 'Voice note ready'}
+                                      {selectedBlob ? ` · ${formatCompactFileSize(selectedBlob.size)}` : ''}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={clearComposerMedia}
+                                      className="min-h-11 inline-flex items-center gap-1 rounded-full border border-gs-border bg-gs-bg px-3 text-[13px] font-semibold text-gs-green hover:bg-gs-field"
+                                    >
+                                      <span>Replace audio</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="space-y-2">
+                                  <p className="text-[12px] text-gs-muted">
+                                    Record up to 5 minutes or upload an audio clip from your phone.
+                                  </p>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={posting}
+                                      onClick={() => void startVoiceRecording()}
+                                      className="min-h-11 inline-flex items-center justify-center gap-2 rounded-lg border border-gs-green/35 bg-gs-green-tint px-3.5 py-2 text-[13px] font-semibold text-gs-green hover:opacity-95"
+                                    >
+                                      <Mic className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                      <span>Start recording</span>
+                                    </button>
+                                    <label className="min-h-11 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-gs-border bg-gs-bg px-3.5 py-2 text-[13px] font-semibold text-gs-text hover:bg-gs-field">
+                                      <Upload className="h-4 w-4 text-gs-green shrink-0" aria-hidden="true" />
+                                      <span>Upload audio file</span>
+                                      <input
+                                        type="file"
+                                        accept="audio/*"
+                                        disabled={posting}
+                                        onChange={handleAudioFileSelected}
+                                        className="sr-only"
+                                      />
+                                    </label>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Bottom toolbar inside text box with + attach menu */}
+                      <div className="flex items-center justify-between gap-2 border-t border-gs-border/60 px-2.5 py-1.5">
+                        <ComposerAttachMenu
+                          disabled={posting || isRecording}
+                          buttonLabel="Attach photo or voice note"
+                          activeSummary={
+                            composerMode === 'photo'
+                              ? 'Photo attached'
+                              : composerMode === 'voice_note'
+                                ? 'Voice note'
+                                : null
+                          }
+                          options={[
+                            {
+                              id: 'photo',
+                              label: 'Photo',
+                              icon: 'photo',
+                              active: composerMode === 'photo',
+                              onSelect: () => {
+                                setErrorMsg(null);
+                                setRecorderError(null);
+                                clearComposerMedia();
+                                setComposerMode('photo');
+                              },
+                            },
+                            {
+                              id: 'voice',
+                              label: 'Voice note',
+                              icon: 'voice',
+                              active: composerMode === 'voice_note',
+                              onSelect: () => {
+                                setErrorMsg(null);
+                                setRecorderError(null);
+                                clearComposerMedia();
+                                setComposerMode('voice_note');
+                              },
+                            },
+                          ]}
+                        />
+
+                        {composerMode !== 'text' && (
+                          <button
+                            type="button"
+                            disabled={posting}
+                            onClick={() => {
+                              if (isRecording) stopVoiceRecording();
+                              clearComposerMedia();
+                              setComposerMode('text');
+                              setErrorMsg(null);
+                              setRecorderError(null);
+                            }}
+                            className="min-h-11 px-2.5 text-[13px] font-semibold text-gs-error-fg hover:underline disabled:opacity-50"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+              {/* Choose Target Branches (Option A: single or multi-branch private copies) */}
+              {branches.length > 1 && (
+                <div className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setPostBranchPickerOpen((v) => !v)}
+                    aria-expanded={postBranchPickerOpen}
+                    className="flex min-h-11 w-full items-center justify-between gap-2 text-left"
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <GitBranch className="h-4 w-4 text-gs-green shrink-0" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-semibold text-gs-text truncate">
+                          {effectivePostTargetBranches.length > 1
+                            ? `Post to ${effectivePostTargetBranches.length} branches`
+                            : `Post to: ${effectivePostTargetBranches[0]?.branchLabel || selectedBranch.branchLabel}`}
+                        </div>
+                        {effectivePostTargetBranches.length > 1 && (
+                          <div className="text-[12px] text-gs-muted truncate">
+                            {effectivePostTargetBranches.map((b) => b.branchLabel).join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <ChevronRight
+                      className={`h-4 w-4 shrink-0 text-gs-muted transition-transform ${
+                        postBranchPickerOpen ? 'rotate-90' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  {postBranchPickerOpen && (
+                    <div className="space-y-2.5 border-t border-gs-border pt-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {activeSharedBranchKeys.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setPostTargetBranchKeys(activeSharedBranchKeys)}
+                            className="min-h-11 rounded-full border border-gs-green/40 bg-gs-green-tint px-3.5 py-1.5 text-[13px] font-semibold text-gs-green hover:opacity-95 whitespace-nowrap"
+                          >
+                            All active branches ({activeSharedBranchKeys.length})
+                          </button>
+                        )}
+                        {(effectivePostTargetBranches.length > 1 ||
+                          effectivePostTargetBranches[0]?.branchKey !== selectedBranch.branchKey) && (
+                          <button
+                            type="button"
+                            onClick={() => setPostTargetBranchKeys([selectedBranch.branchKey])}
+                            className="min-h-11 rounded-full border border-gs-border bg-gs-bg px-3.5 py-1.5 text-[13px] font-semibold text-gs-text hover:bg-gs-field whitespace-nowrap"
+                          >
+                            Current branch only
+                          </button>
+                        )}
+                      </div>
+
+                      {branches.length > 5 && (
+                        <div className="relative flex items-center">
+                          <Search
+                            className="pointer-events-none absolute left-3 h-4 w-4 text-gs-muted"
+                            aria-hidden="true"
+                          />
+                          <input
+                            type="text"
+                            value={postBranchSearch}
+                            onChange={(e) => setPostBranchSearch(e.target.value)}
+                            placeholder="Search branches…"
+                            aria-label="Search branches to post to"
+                            className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-bg pl-9 pr-9 py-2 text-[14px] text-gs-text placeholder:text-gs-muted focus:border-gs-green focus:outline-none focus:ring-2 focus:ring-gs-green"
+                          />
+                          {postBranchSearch && (
+                            <button
+                              type="button"
+                              aria-label="Clear branch search"
+                              onClick={() => setPostBranchSearch('')}
+                              className="absolute right-1 flex h-9 w-9 items-center justify-center rounded-full text-gs-muted hover:bg-gs-field"
+                            >
+                              <X className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="max-h-60 overflow-y-auto space-y-1 pr-0.5">
+                        {postBranchGroups.total === 0 ? (
+                          <p className="py-4 text-center text-[13px] text-gs-muted">
+                            No branches match &ldquo;{postBranchSearch.trim()}&rdquo;.
+                          </p>
+                        ) : (
+                          <>
+                            {postBranchGroups.primary.map((branch) => {
+                              const checked = effectivePostTargetBranches.some(
+                                (b) => b.branchKey === branch.branchKey,
+                              );
+                              return (
+                                <button
+                                  key={branch.branchKey}
+                                  type="button"
+                                  role="checkbox"
+                                  aria-checked={checked}
+                                  onClick={() => togglePostTargetBranch(branch.branchKey)}
+                                  className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition ${
+                                    checked
+                                      ? 'bg-gs-green-tint text-gs-text'
+                                      : 'bg-gs-bg text-gs-text hover:bg-gs-field'
+                                  }`}
+                                >
+                                  <span
+                                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                      checked
+                                        ? 'border-gs-green bg-gs-green text-white'
+                                        : 'border-gs-border bg-gs-surface'
+                                    }`}
+                                    aria-hidden="true"
+                                  >
+                                    {checked && <Check className="h-3.5 w-3.5" />}
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-[14px] font-semibold">
+                                      {branch.branchLabel}
+                                    </span>
+                                    <span className="block truncate text-[12px] text-gs-muted">
+                                      {branch.accessRole !== 'owner'
+                                        ? `Shared by ${branch.branchOwnerName}`
+                                        : (branch.invitedCount || 0) > 0
+                                          ? `Shared with ${branch.invitedCount} ${branch.invitedCount === 1 ? 'person' : 'people'}`
+                                          : `${branch.memberCount} ${branch.memberCount === 1 ? 'relative' : 'relatives'}`}
+                                    </span>
+                                  </span>
+                                </button>
+                              );
+                            })}
+
+                            {postBranchGroups.extra.length > 0 && (
+                              <>
+                                {!postBranchSearch.trim() && postBranchGroups.primary.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPostBranchShowMore((v) => !v)}
+                                    className="min-h-11 w-full rounded-xl px-3 py-2 text-left text-[13px] font-semibold text-gs-green hover:bg-gs-field"
+                                  >
+                                    {postBranchShowMore
+                                      ? 'Hide individual branches'
+                                      : `More branches (${postBranchGroups.extra.length})`}
+                                  </button>
+                                )}
+                                {(postBranchShowMore ||
+                                  Boolean(postBranchSearch.trim()) ||
+                                  postBranchGroups.primary.length === 0) &&
+                                  postBranchGroups.extra.map((branch) => {
+                                    const checked = effectivePostTargetBranches.some(
+                                      (b) => b.branchKey === branch.branchKey,
+                                    );
+                                    return (
+                                      <button
+                                        key={branch.branchKey}
+                                        type="button"
+                                        role="checkbox"
+                                        aria-checked={checked}
+                                        onClick={() => togglePostTargetBranch(branch.branchKey)}
+                                        className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition ${
+                                          checked
+                                            ? 'bg-gs-green-tint text-gs-text'
+                                            : 'bg-gs-bg text-gs-text hover:bg-gs-field'
+                                        }`}
+                                      >
+                                        <span
+                                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                            checked
+                                              ? 'border-gs-green bg-gs-green text-white'
+                                              : 'border-gs-border bg-gs-surface'
+                                          }`}
+                                          aria-hidden="true"
+                                        >
+                                          {checked && <Check className="h-3.5 w-3.5" />}
+                                        </span>
+                                        <span className="min-w-0 flex-1">
+                                          <span className="block truncate text-[14px] font-semibold">
+                                            {branch.branchLabel}
+                                          </span>
+                                          <span className="block truncate text-[12px] text-gs-muted">
+                                            {branch.memberCount}{' '}
+                                            {branch.memberCount === 1 ? 'relative' : 'relatives'}
+                                          </span>
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                              </>
+                            )}
+                          </>
+                        )}
+                      </div>
+
+                      <p className="text-[12px] text-gs-muted">
+                        Each selected branch gets its own private copy visible only to people invited to that branch.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Tag Relatives (optional — single branch only to protect cross-branch privacy) */}
+              {effectivePostTargetBranches.length > 1 ? (
+                <p className="px-1 text-[12px] text-gs-muted">
+                  Tagging relatives is available when posting to a single branch so tags never cross between separate branches.
+                </p>
+              ) : (
+                effectivePostTargetBranches[0]?.branchKey === selectedBranch.branchKey &&
+                (selectedBranch.taggableCandidates?.length || 0) > 0 && (
+                  <div className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setTagPickerOpen((v) => !v)}
+                      aria-expanded={tagPickerOpen}
+                      className="flex min-h-11 w-full items-center justify-between gap-2 text-left text-[14px] font-semibold text-gs-text"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Tag className="h-4 w-4 text-gs-green shrink-0" aria-hidden="true" />
+                        <span>
+                          {selectedTags.length > 0
+                            ? `Tagged relatives (${selectedTags.length}/5)`
+                            : 'Tag relatives (optional)'}
+                        </span>
+                      </span>
+                      <ChevronRight
+                        className={`h-4 w-4 text-gs-muted transition-transform ${
+                          tagPickerOpen ? 'rotate-90' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    {tagPickerOpen && (
+                      <div className="space-y-2.5 pt-1 border-t border-gs-border">
+                        {taggableNow.length > 0 ? (
+                          <div className="flex flex-wrap gap-2">
+                            {taggableNow.map((candidate) => {
+                              const selected = selectedTags.some((t) => t.key === candidate.key);
+                              return (
+                                <button
+                                  key={candidate.key}
+                                  type="button"
+                                  onClick={() => toggleTagCandidate(candidate)}
+                                  className={`min-h-11 inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] font-semibold transition ${
+                                    selected
+                                      ? 'border-gs-green bg-gs-green text-white'
+                                      : 'border-gs-border bg-gs-bg text-gs-text hover:bg-gs-field'
+                                  }`}
+                                >
+                                  <span>{candidate.label}</span>
+                                  {!candidate.isLiving && (
+                                    <span className={selected ? 'text-white/80 text-[11px]' : 'text-gs-muted text-[11px]'}>
+                                      (In memory)
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <p className="text-[12px] text-gs-muted">
+                            No joined or remembered relatives available to tag yet.
+                          </p>
+                        )}
+
+                        {unjoinedLivingBlockedTags.length > 0 && (
+                          <p className="text-[12px] text-gs-muted">
+                            Living relatives who have not joined yet ({unjoinedLivingBlockedTags.length}) cannot be tagged until they join and consent.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              )}
+
+              {/* Privacy note + Submit actions */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <span className="inline-flex items-center gap-1.5 text-[12px] text-gs-muted">
+                  <Lock className="h-3.5 w-3.5 text-gs-green shrink-0" aria-hidden="true" />
+                  <span>
+                    {effectivePostTargetBranches.length > 1
+                      ? `Private copies in ${effectivePostTargetBranches.length} branches`
+                      : `Private to ${effectivePostTargetBranches[0]?.branchLabel || selectedBranch.branchLabel}`}
+                  </span>
+                </span>
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    disabled={posting}
+                    onClick={closeComposerSheet}
+                    className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[14px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={posting || optimizingPhoto || isRecording || isOffline}
+                    className="min-h-11 inline-flex items-center gap-2 rounded-full bg-gs-green px-6 py-2 text-[14px] font-semibold text-white hover:opacity-95 disabled:opacity-50"
+                  >
+                    <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {posting
+                        ? postingProgressLabel || 'Posting...'
+                        : effectivePostTargetBranches.length > 1
+                          ? `Post to ${effectivePostTargetBranches.length} branches`
+                          : 'Post update'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+                </form>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full Family Events Sheet (opened by tapping Upcoming card or View all events) */}
       {eventsSheetOpen && (
         <div
           role="dialog"
@@ -2685,31 +3621,43 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
         </div>
       )}
 
-      {/* Full Family Stories & Prompts Sheet (opened by Write a story or Prompts & options) */}
+      {/* Full Family Stories & Prompts Page (opened by Browse family prompts or Prompts & options) */}
       {storiesSheetOpen && (
         <div
-          role="dialog"
-          aria-modal="true"
           aria-label="Family stories"
           className="fixed inset-0 z-40 flex flex-col bg-gs-bg"
         >
-          <header className="shrink-0 border-b border-gs-border bg-gs-surface">
-            <div className="mx-auto flex h-16 w-full max-w-3xl items-center gap-2 px-3 sm:px-4">
-              <button
-                type="button"
-                onClick={() => {
-                  setStoriesSheetOpen(false);
-                  setStoriesSheetPromptId(null);
-                  void loadStories();
-                }}
-                aria-label="Back to updates"
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gs-text hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
-              >
-                <ArrowLeft className="h-5 w-5" aria-hidden="true" />
-              </button>
-              <h2 className="truncate text-[18px] font-bold text-gs-text">Family stories</h2>
-            </div>
-          </header>
+          {!storiesComposerActive && (
+            <header className="shrink-0 border-b border-gs-border bg-gs-surface">
+              <div className="mx-auto flex h-16 w-full max-w-3xl items-center gap-3 px-3 sm:px-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const shouldReturnHome = storiesReturnToHome;
+                    setStoriesSheetOpen(false);
+                    setStoriesComposerActive(false);
+                    setStoriesSheetPromptId(null);
+                    setStoriesReturnToHome(false);
+                    void loadStories();
+                    if (shouldReturnHome) onReturnHome?.();
+                  }}
+                  aria-label={storiesReturnToHome ? 'Back to home' : 'Back to updates'}
+                  className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-[14px] font-semibold text-gs-text hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                >
+                  <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Back</span>
+                </button>
+                <div className="min-w-0 flex-1">
+                  <h2 className="truncate text-[17px] font-bold text-gs-text leading-tight">
+                    Family stories
+                  </h2>
+                  <p className="truncate text-[12px] text-gs-muted">
+                    Prompts &amp; memories · Private by default
+                  </p>
+                </div>
+              </div>
+            </header>
+          )}
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-3xl px-4 py-4 pb-12">
               <Suspense
@@ -2722,6 +3670,7 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                 <PersonMemoriesPanel
                   key={storiesSheetPromptId || 'default-stories-sheet'}
                   variant="page"
+                  hideHeader
                   showPrompts
                   members={members}
                   selfDisplayName={
@@ -2732,6 +3681,19 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                   initialOpenComposer={storiesSheetOpenComposer}
                   initialComposerKind={storiesSheetComposerKind}
                   initialPromptId={storiesSheetPromptId}
+                  onComposerOpenChange={setStoriesComposerActive}
+                  onComposerCancel={
+                    storiesReturnToHome
+                      ? () => {
+                          setStoriesSheetOpen(false);
+                          setStoriesComposerActive(false);
+                          setStoriesSheetPromptId(null);
+                          setStoriesReturnToHome(false);
+                          void loadStories();
+                          onReturnHome?.();
+                        }
+                      : undefined
+                  }
                   onStoriesChanged={(next) => setStories(next)}
                 />
               </Suspense>

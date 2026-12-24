@@ -1195,6 +1195,9 @@ export interface AccessibleWallBranch {
   accessRole: 'owner' | BranchPermissionLevel;
   description: string;
   memberCount: number;
+  isSharedOrActive?: boolean;
+  invitedCount?: number;
+  lastActivityAt?: string | null;
   taggableCandidates: BranchWallTaggableCandidate[];
 }
 

@@ -13,6 +13,7 @@ import {
   getDocs,
   increment,
   limit,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -8518,6 +8519,62 @@ export async function updateFamilyStorySharingFs(
   return { success: true, visibility };
 }
 
+export async function updateFamilyStoryContentFs(
+  uid: string,
+  storyNumericId: number,
+  updates: {
+    title: string;
+    description: string;
+    language?: string;
+  },
+): Promise<{ title: string; description: string; language: string }> {
+  requireVerifiedCurrentUser();
+  const title = clamp(updates.title, 120);
+  if (!title) {
+    throw new Error('Please add a title before saving.');
+  }
+  const description = clamp(updates.description, 5000);
+  const language = clamp(updates.language ?? '', 60);
+
+  const docs = await listOwnerSubcollection<StoryDoc>(uid, 'stories');
+  const target = docs.find((s) => s.numericId === storyNumericId);
+  if (!target) throw new Error('Story not found or permission denied.');
+
+  const sharedRef = doc(db, 'sharedFamilyStories', target.id);
+  let sharedExists = false;
+  if (target.visibility === 'family') {
+    try {
+      const sharedSnap = await getDoc(sharedRef);
+      sharedExists = sharedSnap.exists();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `sharedFamilyStories/${target.id}`);
+    }
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', uid, 'stories', target.id), {
+    title,
+    description,
+    language,
+  });
+  if (sharedExists) {
+    batch.update(sharedRef, {
+      title,
+      description,
+      language,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/stories/${target.id}`);
+  }
+
+  return { title, description, language };
+}
+
 export async function deleteFamilyStoryFs(
   uid: string,
   storyNumericId: number,
@@ -13126,10 +13183,11 @@ function buildWallTaggableCandidatesForSharedBranch(
 
 export async function getAccessibleWallBranchesFs(uid: string): Promise<AccessibleWallBranch[]> {
   requireVerifiedCurrentUser();
-  const [overview, members, sharedWithMe, blockedSets] = await Promise.all([
+  const [overview, members, sharedWithMe, ownedSharedSnap, blockedSets] = await Promise.all([
     getUserOverviewFs(uid),
     getUserFamilyFs(uid),
     getBranchesSharedWithMeFs(uid).catch(() => [] as SharedBranchSummary[]),
+    getDocs(query(collection(db, 'sharedBranches'), where('ownerUid', '==', uid))).catch(() => null),
     getBlockedLookupSetsFs(uid),
   ]);
 
@@ -13144,13 +13202,70 @@ export async function getAccessibleWallBranchesFs(uid: string): Promise<Accessib
       .map((m) => m.personId),
   );
 
+  // Map existing owned sharedBranches docs so we know which own branches are active/shared
+  const ownedSharedMap = new Map<string, { invitedCount: number; updatedAt: string | null }>();
+  if (ownedSharedSnap) {
+    for (const d of ownedSharedSnap.docs) {
+      const data = d.data() as SharedBranchDoc;
+      const uniqueInvited = new Set<string>([
+        ...(Array.isArray(data.viewerUids) ? data.viewerUids : []),
+        ...(Array.isArray(data.contributorUids) ? data.contributorUids : []),
+        ...(Array.isArray(data.editorUids) ? data.editorUids : []),
+      ]);
+      uniqueInvited.delete(uid);
+      ownedSharedMap.set(d.id, {
+        invitedCount: uniqueInvited.size,
+        updatedAt: data.updatedAt ? tsToIso(data.updatedAt) : data.createdAt ? tsToIso(data.createdAt) : null,
+      });
+    }
+  }
+
+  // Probe latest post timestamp (limit 1) only on branches that actually exist in Firestore (quota-safe)
+  const activeBranchKeysToProbe = Array.from(
+    new Set<string>([
+      ...Array.from(ownedSharedMap.keys()),
+      ...sharedWithMe
+        .filter((sb) => isSingleBranchScope(sb.branchScope) && sb.branchId !== 'all' && !blockedSets.blockedUids.has(sb.ownerUid))
+        .map((sb) => sb.branchKey),
+    ]),
+  ).slice(0, 20);
+
+  const latestPostAtByBranchKey = new Map<string, string>();
+  if (activeBranchKeysToProbe.length > 0) {
+    await Promise.all(
+      activeBranchKeysToProbe.map(async (bk) => {
+        try {
+          const snap = await getDocs(
+            query(
+              collection(db, 'sharedBranches', bk, 'wallPosts'),
+              orderBy('createdAt', 'desc'),
+              limit(1),
+            ),
+          );
+          const firstDoc = snap.docs[0]?.data() as BranchWallPostDoc | undefined;
+          if (firstDoc?.createdAt) {
+            latestPostAtByBranchKey.set(bk, tsToIso(firstDoc.createdAt));
+          }
+        } catch {
+          // Ignore probe errors on individual branches; fallback to branch updatedAt
+        }
+      }),
+    );
+  }
+
   const results: AccessibleWallBranch[] = [];
   const ownOptions = buildBranchOptions(members);
   for (const opt of ownOptions) {
     if (!isSingleBranchScope(opt.branchScope) || opt.branchId === 'all') continue;
     if (opt.branchScope === 'person' && minorPersonIds.has(opt.branchRootPersonId)) continue;
+    const branchKey = `${uid}__${opt.branchId}`;
+    const ownedMeta = ownedSharedMap.get(branchKey);
+    const latestPostAt = latestPostAtByBranchKey.get(branchKey) || null;
+    const lastActivityAt = latestPostAt || ownedMeta?.updatedAt || null;
+    const invitedCount = ownedMeta?.invitedCount || 0;
+    const isSharedOrActive = Boolean(latestPostAt || invitedCount > 0 || ownedMeta);
     results.push({
-      branchKey: `${uid}__${opt.branchId}`,
+      branchKey,
       branchOwnerUid: uid,
       branchOwnerName: ownerName,
       branchId: opt.branchId,
@@ -13160,6 +13275,9 @@ export async function getAccessibleWallBranchesFs(uid: string): Promise<Accessib
       accessRole: 'owner',
       description: opt.description,
       memberCount: opt.memberCount,
+      isSharedOrActive,
+      invitedCount,
+      lastActivityAt,
       taggableCandidates: buildWallTaggableCandidatesForOwner(
         uid,
         ownerName,
@@ -13175,6 +13293,8 @@ export async function getAccessibleWallBranchesFs(uid: string): Promise<Accessib
   for (const sb of sharedWithMe) {
     if (!isSingleBranchScope(sb.branchScope) || sb.branchId === 'all') continue;
     if (blockedSets.blockedUids.has(sb.ownerUid)) continue;
+    const latestPostAt = latestPostAtByBranchKey.get(sb.branchKey) || null;
+    const lastActivityAt = latestPostAt || sb.updatedAt || null;
     results.push({
       branchKey: sb.branchKey,
       branchOwnerUid: sb.ownerUid,
@@ -13186,6 +13306,9 @@ export async function getAccessibleWallBranchesFs(uid: string): Promise<Accessib
       accessRole: sb.myPermission,
       description: `Shared by ${sb.ownerName} (${sb.myPermission} access)`,
       memberCount: sb.members.length,
+      isSharedOrActive: true,
+      invitedCount: sb.viewerUids?.length || 0,
+      lastActivityAt,
       taggableCandidates: buildWallTaggableCandidatesForSharedBranch(
         uid,
         ownerName,
@@ -13194,6 +13317,27 @@ export async function getAccessibleWallBranchesFs(uid: string): Promise<Accessib
       ),
     });
   }
+
+  // Sort cleanly:
+  // 1) Active / shared branches ordered by most recent activity (newest first), then A-Z
+  // 2) Main structural family groups with members (A-Z)
+  // 3) Individual / empty branches (A-Z)
+  const getTier = (b: AccessibleWallBranch): number => {
+    if (b.isSharedOrActive) return 0;
+    if (b.branchScope !== 'person' && b.memberCount > 0) return 1;
+    if (b.memberCount > 0) return 2;
+    return 3;
+  };
+  results.sort((a, b) => {
+    const tierDiff = getTier(a) - getTier(b);
+    if (tierDiff !== 0) return tierDiff;
+    if (getTier(a) === 0) {
+      const aMs = a.lastActivityAt ? Date.parse(a.lastActivityAt) || 0 : 0;
+      const bMs = b.lastActivityAt ? Date.parse(b.lastActivityAt) || 0 : 0;
+      if (aMs !== bMs) return bMs - aMs;
+    }
+    return a.branchLabel.localeCompare(b.branchLabel);
+  });
 
   return results;
 }
@@ -13676,6 +13820,52 @@ export async function createBranchWallPostFs(
   );
 
   return postId;
+}
+
+export async function updateBranchWallPostFs(
+  uid: string,
+  branchKey: string,
+  postId: string,
+  body: string,
+): Promise<{ body: string }> {
+  requireVerifiedCurrentUser();
+  if (!isValidSafeDocId(branchKey) || !isValidSafeDocId(postId)) {
+    throw new Error('Invalid family wall post reference.');
+  }
+
+  const postPath = `sharedBranches/${branchKey}/wallPosts/${postId}`;
+  const postRef = doc(db, 'sharedBranches', branchKey, 'wallPosts', postId);
+  let existingData: { authorUid?: string; postType?: string } | null = null;
+  try {
+    const snap = await getDoc(postRef);
+    if (!snap.exists()) {
+      throw new Error('Post not found.');
+    }
+    existingData = snap.data() as { authorUid?: string; postType?: string };
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Post not found.') throw error;
+    handleFirestoreError(error, OperationType.GET, postPath);
+  }
+
+  if (existingData?.authorUid !== uid) {
+    throw new Error('Only the author can edit this post.');
+  }
+
+  const cleanedBody = clamp(body, 4000);
+  if (existingData?.postType === 'text' && !cleanedBody) {
+    throw new Error('Please write something before saving your post.');
+  }
+
+  try {
+    await updateDoc(postRef, {
+      body: cleanedBody,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, postPath);
+  }
+
+  return { body: cleanedBody };
 }
 
 async function deleteWallPostCascadeFs(

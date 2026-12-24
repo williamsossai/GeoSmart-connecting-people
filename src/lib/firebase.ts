@@ -30,13 +30,31 @@ if (appCheckSiteKey && typeof window !== 'undefined') {
 }
 
 function createFirestoreInstance(): Firestore {
+  const canUseIndexedDb =
+    typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
+
+  if (canUseIndexedDb) {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          experimentalAutoDetectLongPolling: true,
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        },
+        firebaseConfig.firestoreDatabaseId,
+      );
+    } catch {
+      // Fall through to memory-cached Firestore with long-polling auto-detection
+    }
+  }
+
   try {
     return initializeFirestore(
       app,
       {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
+        experimentalAutoDetectLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId,
     );
@@ -220,11 +238,35 @@ export function formatFirestoreUiError(error: unknown, fallback: string): string
 }
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
+
+  const probe = () => getDocFromServer(doc(db, 'test', 'connection'));
+
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await probe();
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const isOfflineError =
+      error instanceof Error && error.message.includes('the client is offline');
+    if (!isOfflineError) return;
+
+    // Give experimentalAutoDetectLongPolling a brief moment to switch transports
+    // before treating the initial offline response as a configuration error.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return;
+    }
+
+    try {
+      await probe();
+    } catch (retryError) {
+      if (
+        retryError instanceof Error &&
+        retryError.message.includes('the client is offline')
+      ) {
+        console.error('Please check your Firebase configuration.');
+      }
     }
   }
 }

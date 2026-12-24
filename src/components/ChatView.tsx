@@ -22,6 +22,7 @@ import {
   buildDirectConvId,
   buildFamilyConvId,
   formatConnectionLabelDisplay,
+  getConversationOnceFs,
   markConversationReadFs,
   sendChatMessageFs,
   setConversationMutedFs,
@@ -185,6 +186,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onOpenFamilyGroupDetails,
 }) => {
   const [liveConv, setLiveConv] = useState<ConversationRecord | null>(initialConversation);
+  const [convDocResolved, setConvDocResolved] = useState<boolean>(Boolean(initialConversation));
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(true);
   const [text, setText] = useState('');
@@ -200,6 +202,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const menuRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastMarkedCountRef = useRef<number>(-1);
+  const initialConvRef = useRef<ConversationRecord | null>(initialConversation);
+  initialConvRef.current = initialConversation;
 
   const meta = useMemo(
     () => resolveConvMeta(target, myUid, liveConv, liveGroupTargets),
@@ -213,19 +217,46 @@ export const ChatView: React.FC<ChatViewProps> = ({
       ? avatarByUid[meta.otherUid] || meta.photoUrl
       : meta.photoUrl;
 
-  // Subscribe to conversation doc in real time
-  useEffect(() => {
-    setLiveConv(initialConversation);
-    const unsub = subscribeSingleConversationFs(meta.convId, (docVal) => {
-      if (docVal) setLiveConv(docVal);
-    });
-    return () => unsub();
-  }, [meta.convId, initialConversation]);
+  const hasConversationDoc = Boolean(liveConv);
 
-  // Subscribe to messages in real time
+  // If the parent list receives the conversation doc before our single-doc listener emits it, adopt it.
   useEffect(() => {
+    if (initialConversation && initialConversation.id === meta.convId && !liveConv) {
+      setLiveConv(initialConversation);
+      setConvDocResolved(true);
+    }
+  }, [initialConversation, meta.convId, liveConv]);
+
+  // Subscribe to conversation doc in real time (re-subscribe only when convId changes)
+  useEffect(() => {
+    const seed = initialConvRef.current?.id === meta.convId ? initialConvRef.current : null;
+    setLiveConv(seed);
+    setConvDocResolved(Boolean(seed));
+    const unsub = subscribeSingleConversationFs(
+      meta.convId,
+      (docVal) => {
+        if (docVal) {
+          setLiveConv(docVal);
+        }
+        setConvDocResolved(true);
+      },
+      () => {
+        setConvDocResolved(true);
+      },
+    );
+    return () => unsub();
+  }, [meta.convId]);
+
+  // Subscribe to messages in real time ONLY once the parent conversation doc exists in Firestore.
+  // Before the first message is sent, conversations/{convId} does not exist yet, so subscribing
+  // prematurely would be rejected by Firestore rules and permanently terminate the listener.
+  useEffect(() => {
+    if (!hasConversationDoc) {
+      setMessages([]);
+      setLoadingMessages(false);
+      return;
+    }
     setLoadingMessages(true);
-    setMessages([]);
     const unsub = subscribeConversationMessagesFs(
       meta.convId,
       (items) => {
@@ -237,7 +268,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       },
     );
     return () => unsub();
-  }, [meta.convId]);
+  }, [meta.convId, hasConversationDoc]);
 
   // Resolve private label for direct chat header if not already provided
   useEffect(() => {
@@ -388,6 +419,16 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
       setText('');
       clearPendingPhoto();
+
+      // Ensure liveConv flips to non-null immediately after the very first message creates the
+      // conversation doc, even if the single-doc snapshot arrives slightly later.
+      if (!liveConv) {
+        const createdConv = await getConversationOnceFs(meta.convId);
+        if (createdConv) {
+          setLiveConv(createdConv);
+          setConvDocResolved(true);
+        }
+      }
     } catch (err) {
       console.error('Could not send message:', err);
       setErrorMsg('We could not send your message. Check your connection and try again.');
@@ -525,7 +566,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       {/* Message list */}
       <main className="flex-1 overflow-y-auto px-3 py-4 sm:px-4">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
-          {loadingMessages ? (
+          {loadingMessages || (!hasConversationDoc && !convDocResolved) ? (
             <div className="py-10 text-center text-[14px] text-gs-muted">
               Loading messages...
             </div>

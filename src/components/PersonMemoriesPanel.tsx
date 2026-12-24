@@ -1,16 +1,20 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   BookOpen,
   Camera,
   CheckCircle2,
   Image as ImageIcon,
   Lock,
+  Maximize2,
   Mic,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
   ShieldOff,
+  SlidersHorizontal,
   Square,
   Trash2,
   Upload,
@@ -20,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
+import { ComposerAttachMenu } from './ComposerAttachMenu.tsx';
 import { FamilyPromptsPanel } from './FamilyPromptsPanel.tsx';
 import { OverflowMenu } from './OverflowMenu.tsx';
 import type {
@@ -38,6 +43,7 @@ import {
   revokeConsentRecordFs,
   skipFamilyPromptFs,
   unskipFamilyPromptFs,
+  updateFamilyStoryContentFs,
   updateFamilyStorySharingFs,
 } from '../lib/firestore-repo.ts';
 import { getPromptById, type FamilyPromptItem } from '../lib/family-prompts.ts';
@@ -81,6 +87,8 @@ interface PersonMemoriesPanelProps {
   /** Lock panel to one person (used inside FamilyMemberDetailModal). Omit for full Stories Hub. */
   lockedPersonNumericId?: number;
   lockedPersonName?: string;
+  /** Optional linked account UID when viewing a joined relative's profile so their own shared stories appear */
+  lockedPersonLinkedUid?: string;
   /** Optional tree personId for Self so legacy/self items match both 0 and selfPersonId */
   selfTreePersonId?: number;
   /** Available family members when not locked */
@@ -100,11 +108,22 @@ interface PersonMemoriesPanelProps {
   initialComposerKind?: ComposerKind;
   /** Optional: pre-select a specific gentle prompt ID when opening directly */
   initialPromptId?: string | null;
+  /** Hide the inner heading when wrapped in a sheet that already has a header bar */
+  hideHeader?: boolean;
+  /** Render only the inline story composer form (used inside Share an update sheet, no nested modal) */
+  composerOnly?: boolean;
+  /** Called when Cancel is clicked in composerOnly mode */
+  onComposerCancel?: () => void;
+  /** Called after a story is saved in composerOnly mode */
+  onComposerSaved?: (message: string) => void;
+  /** Notifies parent when the inline full-page story composer opens or closes */
+  onComposerOpenChange?: (open: boolean) => void;
 }
 
 export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   lockedPersonNumericId,
   lockedPersonName,
+  lockedPersonLinkedUid,
   selfTreePersonId,
   members = [],
   selfDisplayName = 'You',
@@ -115,6 +134,11 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   initialOpenComposer = false,
   initialComposerKind = 'voice_note',
   initialPromptId = null,
+  hideHeader = false,
+  composerOnly = false,
+  onComposerCancel,
+  onComposerSaved,
+  onComposerOpenChange,
 }) => {
   const { currentUser, idToken } = useAuth();
   const { t } = useTranslation();
@@ -149,10 +173,10 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
 
   // Composer state
   const [composerOpen, setComposerOpen] = useState(
-    Boolean(initialOpenComposer || initialPromptItem),
+    Boolean(composerOnly || initialOpenComposer || initialPromptItem),
   );
   const [composerKind, setComposerKind] = useState<ComposerKind>(
-    initialPromptItem ? 'story' : initialComposerKind,
+    composerOnly ? 'story' : initialPromptItem ? 'story' : initialComposerKind,
   );
   const [selectedPersonId, setSelectedPersonId] = useState<number>(
     isPersonLocked ? lockedPersonNumericId! : 0,
@@ -191,25 +215,48 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   const recorderStartMsRef = useRef<number>(0);
 
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const audioVideoInputRef = useRef<HTMLInputElement | null>(null);
+  const composerPageTopRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (composerOnly) return;
+    onComposerOpenChange?.(composerOpen);
+    if (composerOpen) {
+      composerPageTopRef.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [composerOpen, composerOnly, onComposerOpenChange]);
 
   // Filter state (when page variant)
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [filterPersonId, setFilterPersonId] = useState<'all' | number>('all');
   const [filterKind, setFilterKind] = useState<'all' | StoryItemKind>('all');
 
-  // Playback & image preview state
+  // Playback & media preview state
   const [activeMediaStoryId, setActiveMediaStoryId] = useState<number | null>(null);
   const [loadedMediaMap, setLoadedMediaMap] = useState<Record<number, string>>({});
-  const [mediaLoadingId, setMediaLoadingId] = useState<number | null>(null);
+  const [loadingMediaIds, setLoadingMediaIds] = useState<Record<number, boolean>>({});
+  const loadedMediaRef = useRef<Record<number, string>>({});
+  loadedMediaRef.current = loadedMediaMap;
+  const mediaRequestedRef = useRef<Set<number>>(new Set());
   const [pendingLocalPreviewId, setPendingLocalPreviewId] = useState<string | null>(null);
   const [pendingLocalPreviewUrl, setPendingLocalPreviewUrl] = useState<string | null>(null);
-  const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null);
+  const [lightboxMedia, setLightboxMedia] = useState<{
+    mediaType: 'photo' | 'video';
+    src: string;
+    title: string;
+  } | null>(null);
 
   // Item actions
   const [sharingId, setSharingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [revokingConsentId, setRevokingConsentId] = useState<string | null>(null);
   const [retryingQueueId, setRetryingQueueId] = useState<string | null>(null);
+  const [editingStoryId, setEditingStoryId] = useState<number | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editLanguage, setEditLanguage] = useState('');
+  const [savingEditStoryId, setSavingEditStoryId] = useState<number | null>(null);
   const [pendingShareStory, setPendingShareStory] = useState<FamilyStorySummary | null>(null);
   const [pendingDeleteStory, setPendingDeleteStory] = useState<FamilyStorySummary | null>(null);
   const [pendingRevokeConsentStory, setPendingRevokeConsentStory] =
@@ -378,7 +425,9 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
 
   useEffect(() => {
     return () => {
-      (Object.values(loadedMediaMap) as string[]).forEach((url) => URL.revokeObjectURL(url));
+      (Object.values(loadedMediaRef.current) as string[]).forEach((url) => {
+        if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+      });
     };
   }, []);
 
@@ -422,6 +471,7 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
     setSelectedFileName('');
     setSelectedContentType('');
     if (photoInputRef.current) photoInputRef.current.value = '';
+    if (videoInputRef.current) videoInputRef.current.value = '';
     if (audioVideoInputRef.current) audioVideoInputRef.current.value = '';
   };
 
@@ -814,23 +864,29 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       if (result.success) {
         const wasElderDictation = narratorMode === 'elder_dictation';
         const chosenVisibility = visibility;
+        const savedNotice = wasElderDictation
+          ? chosenVisibility === 'family'
+            ? 'Saved with elder permission recorded and shared with direct family connections.'
+            : 'Saved privately to your profile with elder permission recorded.'
+          : chosenVisibility === 'family'
+            ? 'Saved and shared with direct family connections.'
+            : 'Saved privately.';
         resetComposer(true);
-        setComposerOpen(false);
+        if (!composerOnly) {
+          setComposerOpen(false);
+        }
         const refreshed = await getFamilyStoriesFs(currentUser.uid);
         setStories(refreshed);
         onStoriesChanged?.(refreshed);
-        setNotice(
-          wasElderDictation
-            ? chosenVisibility === 'family'
-              ? 'Saved with elder permission recorded and shared with direct family connections.'
-              : 'Saved privately to your profile with elder permission recorded.'
-            : chosenVisibility === 'family'
-              ? 'Saved and shared with direct family connections.'
-              : 'Saved privately.',
-        );
+        setNotice(savedNotice);
+        if (composerOnly) {
+          onComposerSaved?.(savedNotice);
+        }
       } else {
-        resetComposer(true);
-        setComposerOpen(false);
+        if (!composerOnly) {
+          resetComposer(true);
+          setComposerOpen(false);
+        }
         setError('error' in result ? result.error : 'Upload failed.');
       }
     } catch (saveErr: any) {
@@ -889,85 +945,193 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
     setPendingLocalPreviewUrl(url);
   };
 
-  const loadRemoteMedia = async (story: FamilyStorySummary) => {
-    if (!currentUser?.uid || !story.storyId || !story.storagePath) return;
-    if (loadedMediaMap[story.id]) {
-      setActiveMediaStoryId(story.id);
-      if (story.mediaType === 'photo') {
-        setLightboxImage({ src: loadedMediaMap[story.id], title: story.title });
-      }
-      return;
-    }
-
-    setMediaLoadingId(story.id);
-    setError(null);
-    try {
-      if (story.mediaType === 'photo' && story.storagePath.includes('/smedia_')) {
-        const directUrl = await getStoryPhotoFallbackFs(currentUser.uid, {
-          storyId: story.storyId,
-          ownerUid: story.ownerUid,
-          storagePath: story.storagePath,
-        });
-        if (directUrl) {
-          setLoadedMediaMap((prev) => ({ ...prev, [story.id]: directUrl }));
-          setActiveMediaStoryId(story.id);
-          setLightboxImage({ src: directUrl, title: story.title });
-          return;
+  const fetchStoryMedia = useCallback(
+    async (
+      story: FamilyStorySummary,
+      options?: {
+        forceRetry?: boolean;
+        isCancelled?: () => boolean;
+        showErrorOnFailure?: boolean;
+        openLightbox?: boolean;
+      },
+    ) => {
+      if (!currentUser?.uid || !story.storyId || !story.storagePath) return;
+      const existingUrl = loadedMediaRef.current[story.id];
+      if (existingUrl) {
+        setActiveMediaStoryId(story.id);
+        if (options?.openLightbox && (story.mediaType === 'photo' || story.mediaType === 'video')) {
+          setLightboxMedia({ mediaType: story.mediaType, src: existingUrl, title: story.title });
         }
+        return;
       }
+      if (!options?.forceRetry && mediaRequestedRef.current.has(story.id)) return;
 
-      const token = await getFreshToken();
-      const ownerQuery =
-        story.ownerUid && story.ownerUid !== currentUser.uid
-          ? `?ownerUid=${encodeURIComponent(story.ownerUid)}`
-          : '';
-      let response: Response | null = null;
-      let fetchErr: unknown = null;
+      const isCancelled = options?.isCancelled || (() => false);
+      mediaRequestedRef.current.add(story.id);
+      setLoadingMediaIds((prev) => ({ ...prev, [story.id]: true }));
+      if (options?.showErrorOnFailure) setError(null);
+
       try {
-        response = await fetch(
-          `/api/family/stories/${encodeURIComponent(story.storyId)}/media${ownerQuery}`,
-          {
-            redirect: 'manual',
-            headers: { Authorization: `Bearer ${token}` },
-          },
-        );
-      } catch (err) {
-        fetchErr = err;
-      }
-
-      if (!response || !response.ok || response.type === 'opaqueredirect') {
-        if (story.mediaType === 'photo') {
-          const fallbackUrl = await getStoryPhotoFallbackFs(currentUser.uid, {
+        if (story.mediaType === 'photo' && story.storagePath.includes('/smedia_')) {
+          const directUrl = await getStoryPhotoFallbackFs(currentUser.uid, {
             storyId: story.storyId,
             ownerUid: story.ownerUid,
             storagePath: story.storagePath,
           });
-          if (fallbackUrl) {
-            setLoadedMediaMap((prev) => ({ ...prev, [story.id]: fallbackUrl }));
+          if (!isCancelled() && directUrl) {
+            setLoadedMediaMap((prev) => (prev[story.id] ? prev : { ...prev, [story.id]: directUrl }));
             setActiveMediaStoryId(story.id);
-            setLightboxImage({ src: fallbackUrl, title: story.title });
+            if (options?.openLightbox) {
+              setLightboxMedia({ mediaType: 'photo', src: directUrl, title: story.title });
+            }
             return;
           }
         }
-        if (fetchErr) throw fetchErr;
-        if (!response || response.type === 'opaqueredirect') {
-          throw new Error('Could not reach the media service.');
-        }
-        const errPayload = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errPayload.error || 'Could not load this file.');
-      }
 
-      const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      setLoadedMediaMap((prev) => ({ ...prev, [story.id]: objectUrl }));
-      setActiveMediaStoryId(story.id);
-      if (story.mediaType === 'photo') {
-        setLightboxImage({ src: objectUrl, title: story.title });
+        const token = await getFreshToken();
+        const ownerQuery =
+          story.ownerUid && story.ownerUid !== currentUser.uid
+            ? `?ownerUid=${encodeURIComponent(story.ownerUid)}`
+            : '';
+        let response: Response | null = null;
+        let fetchErr: unknown = null;
+        try {
+          response = await fetch(
+            `/api/family/stories/${encodeURIComponent(story.storyId)}/media${ownerQuery}`,
+            {
+              redirect: 'manual',
+              headers: { Authorization: `Bearer ${token}` },
+            },
+          );
+        } catch (err) {
+          fetchErr = err;
+        }
+
+        if (!response || !response.ok || response.type === 'opaqueredirect') {
+          if (story.mediaType === 'photo') {
+            const fallbackUrl = await getStoryPhotoFallbackFs(currentUser.uid, {
+              storyId: story.storyId,
+              ownerUid: story.ownerUid,
+              storagePath: story.storagePath,
+            });
+            if (!isCancelled() && fallbackUrl) {
+              setLoadedMediaMap((prev) =>
+                prev[story.id] ? prev : { ...prev, [story.id]: fallbackUrl },
+              );
+              setActiveMediaStoryId(story.id);
+              if (options?.openLightbox) {
+                setLightboxMedia({ mediaType: 'photo', src: fallbackUrl, title: story.title });
+              }
+              return;
+            }
+          }
+          if (fetchErr) throw fetchErr;
+          if (!response || response.type === 'opaqueredirect') {
+            throw new Error('Could not reach the media service.');
+          }
+          const errPayload = (await response.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errPayload.error || 'Could not load this file.');
+        }
+
+        const blob = await response.blob();
+        if (!isCancelled() && blob.size > 0) {
+          const objectUrl = URL.createObjectURL(blob);
+          setLoadedMediaMap((prev) => {
+            if (prev[story.id]) {
+              URL.revokeObjectURL(objectUrl);
+              return prev;
+            }
+            return { ...prev, [story.id]: objectUrl };
+          });
+          setActiveMediaStoryId(story.id);
+          if (options?.openLightbox && (story.mediaType === 'photo' || story.mediaType === 'video')) {
+            setLightboxMedia({ mediaType: story.mediaType, src: objectUrl, title: story.title });
+          }
+        }
+      } catch (mediaErr: any) {
+        if (!isCancelled() && options?.showErrorOnFailure) {
+          setError(formatMediaFetchError(mediaErr, 'Could not load this media item.'));
+        }
+      } finally {
+        if (isCancelled() && !loadedMediaRef.current[story.id]) {
+          mediaRequestedRef.current.delete(story.id);
+        }
+        if (!isCancelled()) {
+          setLoadingMediaIds((prev) => {
+            if (!prev[story.id]) return prev;
+            const next = { ...prev };
+            delete next[story.id];
+            return next;
+          });
+        }
       }
-    } catch (mediaErr: any) {
-      setError(formatMediaFetchError(mediaErr, 'Could not load this media item.'));
+    },
+    [currentUser?.uid, idToken],
+  );
+
+  const loadRemoteMedia = async (story: FamilyStorySummary) => {
+    await fetchStoryMedia(story, {
+      forceRetry: true,
+      showErrorOnFailure: true,
+      openLightbox: story.mediaType === 'photo',
+    });
+  };
+
+  const startEditingStory = (story: FamilyStorySummary) => {
+    setError(null);
+    setNotice(null);
+    setEditingStoryId(story.id);
+    setEditTitle(story.title);
+    setEditDescription(story.description || '');
+    setEditLanguage(story.language || '');
+  };
+
+  const cancelEditingStory = () => {
+    setEditingStoryId(null);
+    setEditTitle('');
+    setEditDescription('');
+    setEditLanguage('');
+  };
+
+  const executeSaveStoryEdit = async (story: FamilyStorySummary) => {
+    if (!currentUser?.uid) return;
+    const trimmedTitle = editTitle.trim();
+    if (!trimmedTitle) {
+      setError('Please add a title before saving.');
+      return;
+    }
+    setSavingEditStoryId(story.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await updateFamilyStoryContentFs(currentUser.uid, story.id, {
+        title: trimmedTitle,
+        description: editDescription.trim(),
+        language: editLanguage.trim(),
+      });
+      const next = stories.map((item) =>
+        item.id === story.id
+          ? {
+              ...item,
+              title: saved.title,
+              description: saved.description,
+              language: saved.language || null,
+            }
+          : item,
+      );
+      setStories(next);
+      onStoriesChanged?.(next);
+      cancelEditingStory();
+      setNotice('Changes saved.');
+    } catch (editErr: any) {
+      console.error('Could not save story edit:', editErr);
+      setError(
+        editErr instanceof Error && editErr.message
+          ? editErr.message
+          : "We couldn't save your changes right now. Check your connection and try again.",
+      );
     } finally {
-      setMediaLoadingId(null);
+      setSavingEditStoryId(null);
     }
   };
 
@@ -1019,13 +1183,16 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
         }).catch(() => {});
       }
       if (loadedMediaMap[story.id]) {
-        URL.revokeObjectURL(loadedMediaMap[story.id]);
+        if (loadedMediaMap[story.id].startsWith('blob:')) {
+          URL.revokeObjectURL(loadedMediaMap[story.id]);
+        }
         setLoadedMediaMap((prev) => {
           const copy = { ...prev };
           delete copy[story.id];
           return copy;
         });
       }
+      mediaRequestedRef.current.delete(story.id);
       if (activeMediaStoryId === story.id) {
         setActiveMediaStoryId(null);
       }
@@ -1137,12 +1304,62 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
   const visibleStories = useMemo(
     () =>
       stories.filter((story) => {
+        if (isPersonLocked) {
+          if (lockedPersonNumericId === 0) {
+            // Own profile: match stories owned by you about yourself
+            return (
+              story.isOwner &&
+              (story.personNumericId === 0 ||
+                (selfTreePersonId ? story.personNumericId === selfTreePersonId : false))
+            );
+          }
+          // Relative's profile: match your stories about/dictated by them,
+          // plus authorized shared stories that a joined relative wrote about themselves
+          const matchesOwnRecord =
+            story.isOwner &&
+            (story.personNumericId === lockedPersonNumericId ||
+              story.dictatedByPersonNumericId === lockedPersonNumericId);
+          const matchesJoinedRelativeSelfStory =
+            Boolean(lockedPersonLinkedUid) &&
+            story.ownerUid === lockedPersonLinkedUid &&
+            story.personNumericId === 0;
+          return matchesOwnRecord || matchesJoinedRelativeSelfStory;
+        }
         if (!matchesPerson(story.personNumericId, story.dictatedByPersonNumericId)) return false;
-        if (!isPersonLocked && filterKind !== 'all' && story.itemKind !== filterKind) return false;
+        if (filterKind !== 'all' && story.itemKind !== filterKind) return false;
         return true;
       }),
-    [stories, isPersonLocked, lockedPersonNumericId, filterPersonId, filterKind, selfTreePersonId],
+    [
+      stories,
+      isPersonLocked,
+      lockedPersonNumericId,
+      lockedPersonLinkedUid,
+      filterPersonId,
+      filterKind,
+      selfTreePersonId,
+    ],
   );
+
+  // Auto-load inline photo and video previews for visible stories
+  useEffect(() => {
+    if (!currentUser?.uid || composerOnly || isOffline || visibleStories.length === 0) return;
+    let cancelled = false;
+    const toPreview = visibleStories.filter(
+      (s) =>
+        (s.mediaType === 'photo' || s.mediaType === 'video') &&
+        Boolean(s.storyId) &&
+        Boolean(s.storagePath) &&
+        !loadedMediaRef.current[s.id] &&
+        !mediaRequestedRef.current.has(s.id),
+    );
+    if (toPreview.length === 0) return;
+    toPreview.forEach((story) => {
+      void fetchStoryMedia(story, { isCancelled: () => cancelled });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleStories, currentUser?.uid, composerOnly, isOffline, fetchStoryMedia]);
 
   const renderKindIcon = (kind: StoryItemKind) => {
     switch (kind) {
@@ -1230,32 +1447,684 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
     setComposerOpen(true);
   };
 
-  return (
-    <div className={variant === 'modal' ? 'space-y-3.5' : 'space-y-5'}>
-      {/* Section Header */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h4
-            className={
-              variant === 'modal'
-                ? 'text-sm font-semibold text-gs-text'
-                : 'text-xl sm:text-2xl font-bold text-gs-text'
-            }
+  const renderUnifiedStoryFields = () => (
+    <>
+      {isOffline && (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-xl border border-gs-warning-fg/25 bg-gs-warning-bg px-3.5 py-2.5 text-[13px] text-gs-warning-fg"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0 text-gs-warning-fg mt-0.5" />
+          <span>{t('stories.offlineNotice')}</span>
+        </div>
+      )}
+
+      {draftRestored && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-xl border border-gs-border bg-gs-green-tint px-3.5 py-2 text-[13px] text-gs-text"
+        >
+          <span>{t('connectivity.draftRestored')}</span>
+          <button
+            type="button"
+            onClick={() => resetComposer(true)}
+            className="min-h-11 px-2 shrink-0 font-semibold text-gs-green underline"
           >
-            {isPersonLocked
-              ? lockedPersonNumericId === 0
-                ? t('stories.yourMemories')
-                : t('stories.memoriesOf', { name: activeShortPersonName })
-              : t('stories.hubTitle')}
-          </h4>
-          {variant === 'page' && (
-            <p className="mt-0.5 text-xs text-gs-muted">
-              {t('stories.subtitle')}
+            Clear
+          </button>
+        </div>
+      )}
+
+      {(error || recorderError) && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-gs-error-fg/25 bg-gs-error-bg px-3.5 py-2.5 text-[13px] text-gs-error-fg"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{error || recorderError}</span>
+        </div>
+      )}
+
+      {selectedPrompt && (
+        <div className="rounded-xl border border-gs-warning-fg/25 bg-gs-warning-bg/70 px-3.5 py-2.5 flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-gs-warning-fg">Answering family prompt</p>
+            <p className="text-[13px] font-semibold text-gs-text mt-0.5 leading-snug">
+              {selectedPrompt.question}
             </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSelectedPrompt(null)}
+            className="min-h-11 px-2 text-xs font-semibold text-gs-muted hover:text-gs-text shrink-0 underline"
+          >
+            Clear
+          </button>
+        </div>
+      )}
+
+      {/* Story Title & Body */}
+      <div className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-3">
+        <label className="block text-[13px] font-semibold text-gs-text">
+          Title
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={120}
+            required
+            placeholder={`A family story about ${activeShortPersonName}`}
+            className="mt-1 w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3.5 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+          />
+        </label>
+
+        <div>
+          <label
+            htmlFor="story-composer-body"
+            className="block text-[13px] font-semibold text-gs-text mb-1"
+          >
+            {composerKind === 'story' ? 'Your story *' : 'Story or note (optional)'}
+          </label>
+          <div className="rounded-xl border border-gs-border bg-gs-bg focus-within:border-gs-green focus-within:ring-2 focus-within:ring-gs-green transition">
+            <textarea
+              id="story-composer-body"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              maxLength={5000}
+              required={composerKind === 'story'}
+              rows={composerKind === 'story' ? 5 : 3}
+              placeholder={`Write a memory, saying, or family story about ${activeShortPersonName}…`}
+              className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[15px] font-normal leading-relaxed text-gs-text focus:outline-none"
+            />
+
+            {/* Inline Attachment Tray (only shown when photo, voice, or video is chosen via +) */}
+            {composerKind !== 'story' && (
+              <div className="mx-3 mb-2 rounded-xl border border-gs-border bg-gs-surface p-3 space-y-2.5">
+                {composerKind === 'photo' ? (
+                  optimizingPhoto ? (
+                    <p className="py-3 text-center text-[13px] text-gs-muted">
+                      Preparing photo for fast upload…
+                    </p>
+                  ) : previewObjectUrl && selectedBlob ? (
+                    <div className="space-y-2">
+                      <img
+                        src={previewObjectUrl}
+                        alt="Selected story photo preview"
+                        className="max-h-56 w-full rounded-lg object-contain bg-gs-bg border border-gs-border"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[12px] text-gs-muted truncate">
+                          {selectedFileName} · {formatCompactFileSize(selectedBlob.size)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => photoInputRef.current?.click()}
+                          className="min-h-11 px-3 rounded-full border border-gs-border bg-gs-bg hover:bg-gs-field text-[13px] font-semibold text-gs-green whitespace-nowrap"
+                        >
+                          Change photo
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => photoInputRef.current?.click()}
+                      className="min-h-16 w-full rounded-lg border-2 border-dashed border-gs-border bg-gs-bg hover:bg-gs-field px-4 py-3 text-[13px] font-semibold text-gs-green inline-flex items-center justify-center gap-2 transition"
+                    >
+                      <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Tap to choose or take a photo</span>
+                    </button>
+                  )
+                ) : composerKind === 'voice_note' ? (
+                  isRecording ? (
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-gs-error-fg/20 bg-gs-error-bg p-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-gs-error-fg animate-pulse" />
+                        <div className="text-[13px] text-gs-text min-w-0">
+                          <span className="font-semibold text-gs-error-fg">{t('stories.recording')}</span>
+                          <span className="ml-2 font-mono font-semibold tabular-nums text-gs-text">
+                            {formatDurationSeconds(recordingSeconds)}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleOneTapRecordToggle()}
+                        className="min-h-11 px-4 rounded-full bg-gs-error-fg hover:opacity-90 text-gs-surface text-[13px] font-semibold inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        <Square className="h-3.5 w-3.5 fill-current" />
+                        <span>{t('stories.stop')}</span>
+                      </button>
+                    </div>
+                  ) : previewObjectUrl && selectedBlob ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[12px] text-gs-text">
+                        <span className="font-semibold">
+                          Voice recording ready · {formatCompactFileSize(selectedBlob.size)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleOneTapRecordToggle()}
+                          className="min-h-11 px-3 rounded-full border border-gs-border bg-gs-bg text-[13px] font-semibold text-gs-green hover:bg-gs-field"
+                        >
+                          Record again
+                        </button>
+                      </div>
+                      <audio className="w-full" controls src={previewObjectUrl} />
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleOneTapRecordToggle()}
+                        className="min-h-11 w-full rounded-lg border border-gs-green/35 bg-gs-green-tint hover:opacity-90 text-gs-green text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition"
+                      >
+                        <Mic className="h-4 w-4" aria-hidden="true" />
+                        <span>Start recording</span>
+                      </button>
+                      <div className="text-center text-[12px] text-gs-muted">or choose an audio file</div>
+                      <input
+                        ref={audioVideoInputRef}
+                        type="file"
+                        accept="audio/mp4,audio/mpeg,audio/ogg,audio/webm,audio/x-m4a,audio/aac,audio/wav"
+                        onChange={handleAudioOrVideoFileSelected}
+                        className="block w-full rounded-lg border border-gs-border bg-gs-bg px-3 py-2 text-[13px] text-gs-text file:mr-3 file:rounded-full file:border-0 file:bg-gs-field file:px-3 file:py-1.5 file:text-gs-text"
+                      />
+                    </div>
+                  )
+                ) : selectedBlob ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Video className="h-4 w-4 text-gs-green shrink-0" aria-hidden="true" />
+                      <span className="text-[13px] text-gs-text truncate">
+                        {selectedFileName} · {formatCompactFileSize(selectedBlob.size)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => videoInputRef.current?.click()}
+                      className="min-h-11 px-3 rounded-full border border-gs-border bg-gs-bg hover:bg-gs-field text-[13px] font-semibold text-gs-green whitespace-nowrap"
+                    >
+                      Change video
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => videoInputRef.current?.click()}
+                    className="min-h-16 w-full rounded-lg border-2 border-dashed border-gs-border bg-gs-bg hover:bg-gs-field px-4 py-3 text-[13px] font-semibold text-gs-green inline-flex items-center justify-center gap-2 transition"
+                  >
+                    <Video className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Tap to choose a video</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Bottom toolbar inside text box with + attach menu */}
+            <div className="flex items-center justify-between gap-2 border-t border-gs-border/60 px-2.5 py-1.5">
+              <ComposerAttachMenu
+                disabled={saving || isRecording}
+                buttonLabel="Attach photo, voice note, or video"
+                activeSummary={
+                  composerKind === 'photo'
+                    ? 'Photo attached'
+                    : composerKind === 'voice_note'
+                      ? 'Voice note'
+                      : composerKind === 'video'
+                        ? 'Video attached'
+                        : null
+                }
+                options={[
+                  {
+                    id: 'photo',
+                    label: 'Photo',
+                    icon: 'photo',
+                    active: composerKind === 'photo',
+                    onSelect: () => {
+                      clearDraftMedia();
+                      setError(null);
+                      setRecorderError(null);
+                      setComposerKind('photo');
+                      photoInputRef.current?.click();
+                    },
+                  },
+                  {
+                    id: 'voice',
+                    label: 'Voice note',
+                    icon: 'voice',
+                    active: composerKind === 'voice_note',
+                    onSelect: () => {
+                      clearDraftMedia();
+                      setError(null);
+                      setRecorderError(null);
+                      setComposerKind('voice_note');
+                    },
+                  },
+                  {
+                    id: 'video',
+                    label: 'Video',
+                    icon: 'video',
+                    active: composerKind === 'video',
+                    onSelect: () => {
+                      clearDraftMedia();
+                      setError(null);
+                      setRecorderError(null);
+                      setComposerKind('video');
+                      videoInputRef.current?.click();
+                    },
+                  },
+                ]}
+              />
+
+              {composerKind !== 'story' && (
+                <button
+                  type="button"
+                  disabled={isRecording || saving}
+                  onClick={() => {
+                    clearDraftMedia();
+                    setComposerKind('story');
+                    setError(null);
+                    setRecorderError(null);
+                  }}
+                  className="min-h-11 px-2.5 text-[13px] font-semibold text-gs-error-fg hover:underline disabled:opacity-50"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Person, Narrator & Privacy Settings */}
+      <div className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-3.5">
+        {!isPersonLocked && (
+          <label className="block text-[13px] font-semibold text-gs-text">
+            Save to profile / person
+            <select
+              value={selectedPersonId}
+              onChange={(e) => setSelectedPersonId(Number(e.target.value))}
+              className="mt-1 w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+            >
+              {personOptions.map((p) => (
+                <option key={p.personNumericId} value={p.personNumericId}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        <div className="space-y-2">
+          <p className="text-[13px] font-semibold text-gs-text">Whose story is this?</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              aria-pressed={narratorMode === 'self'}
+              onClick={() => {
+                setNarratorMode('self');
+                setConsentConfirmed(false);
+              }}
+              className={`min-h-11 rounded-full border px-3 text-[13px] font-semibold transition ${
+                narratorMode === 'self'
+                  ? 'border-gs-green bg-gs-green-tint text-gs-green'
+                  : 'border-gs-border bg-gs-bg text-gs-text hover:bg-gs-field'
+              }`}
+            >
+              My own story
+            </button>
+            <button
+              type="button"
+              aria-pressed={narratorMode === 'elder_dictation'}
+              onClick={() => {
+                setNarratorMode('elder_dictation');
+                setConsentConfirmed(false);
+                if (isPersonLocked && lockedPersonNumericId && lockedPersonNumericId > 0) {
+                  setElderPersonNumericId(lockedPersonNumericId);
+                  setElderManualName(lockedPersonName || '');
+                }
+              }}
+              className={`min-h-11 rounded-full border px-3 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition ${
+                narratorMode === 'elder_dictation'
+                  ? 'border-gs-green bg-gs-green-tint text-gs-green'
+                  : 'border-gs-border bg-gs-bg text-gs-text hover:bg-gs-field'
+              }`}
+            >
+              <UserCheck className="h-4 w-4 shrink-0" />
+              <span>Elder dictating</span>
+            </button>
+          </div>
+
+          {narratorMode === 'elder_dictation' && (
+            <div className="space-y-2.5 pt-2 border-t border-gs-border">
+              {elderMemberOptions.length > 0 && (
+                <label className="block text-[13px] font-semibold text-gs-text">
+                  Which elder is dictating?
+                  <select
+                    value={elderPersonNumericId}
+                    onChange={(e) => setElderPersonNumericId(Number(e.target.value))}
+                    className="mt-1 w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                  >
+                    <option value={0}>Enter elder's name manually…</option>
+                    {elderMemberOptions.map((m) => (
+                      <option key={m.personId} value={m.personId}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {elderPersonNumericId === 0 && (
+                <label className="block text-[13px] font-semibold text-gs-text">
+                  Elder's name *
+                  <input
+                    type="text"
+                    value={elderManualName}
+                    onChange={(e) => setElderManualName(e.target.value)}
+                    maxLength={120}
+                    required={narratorMode === 'elder_dictation' && elderPersonNumericId === 0}
+                    placeholder="e.g. Grandma Grace or Uncle Tunde"
+                    className="mt-1 w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                  />
+                </label>
+              )}
+
+              <label className="block text-[13px] font-semibold text-gs-text">
+                How the elder gave permission
+                <select
+                  value={elderConsentMethod}
+                  onChange={(e) => setElderConsentMethod(e.target.value as ElderConsentMethod)}
+                  className="mt-1 w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                >
+                  <option value="verbal_in_person">Verbal permission (in person)</option>
+                  <option value="verbal_phone_video">Verbal permission (phone or video call)</option>
+                  <option value="written_note">Written permission note</option>
+                </select>
+              </label>
+
+              <label className="block text-[13px] font-semibold text-gs-text">
+                Permission note (optional)
+                <input
+                  type="text"
+                  value={elderConsentNote}
+                  onChange={(e) => setElderConsentNote(e.target.value)}
+                  maxLength={300}
+                  placeholder="e.g. Sitting together in the compound on Sunday afternoon"
+                  className="mt-1 w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                />
+              </label>
+            </div>
           )}
         </div>
-        {headerAction && <div className="shrink-0">{headerAction}</div>}
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block text-[13px] font-semibold text-gs-text">
+            Language (optional)
+            <select
+              value={languageChoice}
+              onChange={(e) => setLanguageChoice(e.target.value)}
+              className="mt-1 w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+            >
+              <option value="">Not specified</option>
+              {STORY_LANGUAGE_OPTIONS.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+              <option value="__custom__">Other language…</option>
+            </select>
+          </label>
+
+          <label className="block text-[13px] font-semibold text-gs-text">
+            Who can see this
+            <select
+              value={visibility}
+              onChange={(e) => setVisibility(e.target.value as 'private' | 'family')}
+              className="mt-1 w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+            >
+              <option value="private">Private — only me</option>
+              <option value="family">Direct family connections</option>
+            </select>
+          </label>
+        </div>
+
+        {languageChoice === '__custom__' && (
+          <label className="block text-[13px] font-semibold text-gs-text">
+            Enter language name
+            <input
+              type="text"
+              value={customLanguage}
+              onChange={(e) => setCustomLanguage(e.target.value)}
+              maxLength={60}
+              placeholder="e.g. Isoko, Kalabari, Nupe, Cree"
+              className="mt-1 w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+            />
+          </label>
+        )}
+
+        <label className="flex items-start gap-2.5 rounded-xl border border-gs-border bg-gs-bg p-3 text-[13px] leading-relaxed text-gs-text cursor-pointer">
+          <input
+            type="checkbox"
+            checked={consentConfirmed}
+            onChange={(e) => setConsentConfirmed(e.target.checked)}
+            required
+            className="mt-0.5 h-4 w-4 shrink-0 accent-gs-green"
+          />
+          <span>
+            {narratorMode === 'elder_dictation'
+              ? `${resolvedElderName || 'This elder'} agreed for me to record this story and store this permission record (revocable anytime).`
+              : 'I confirm I have permission from any living people featured in this story.'}
+          </span>
+        </label>
       </div>
+    </>
+  );
+
+  if (composerOnly) {
+    return (
+      <form onSubmit={handleSaveItem} className="space-y-4">
+        <input
+          ref={photoInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/*"
+          onChange={(e) => {
+            setComposerKind('photo');
+            void handlePhotoSelected(e);
+          }}
+          className="hidden"
+        />
+        <input
+          ref={videoInputRef}
+          type="file"
+          accept="video/mp4,video/quicktime,video/webm"
+          onChange={(e) => {
+            setComposerKind('video');
+            handleAudioOrVideoFileSelected(e);
+          }}
+          className="hidden"
+        />
+
+        {renderUnifiedStoryFields()}
+
+        {/* Footer Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <span className="inline-flex items-center gap-1.5 text-[12px] text-gs-muted">
+            <Lock className="h-3.5 w-3.5 text-gs-green shrink-0" aria-hidden="true" />
+            <span>{visibility === 'family' ? 'Shared with direct family' : 'Private — only me'}</span>
+          </span>
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              disabled={isRecording || saving}
+              onClick={() => {
+                resetComposer();
+                setError(null);
+                onComposerCancel?.();
+              }}
+              className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[14px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="submit"
+              disabled={saving || isRecording || optimizingPhoto}
+              className="min-h-11 inline-flex items-center gap-2 rounded-full bg-gs-green px-6 py-2 text-[14px] font-semibold text-white hover:opacity-95 disabled:opacity-50 whitespace-nowrap"
+            >
+              <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                {saving
+                  ? t('common.saving')
+                  : composerKind === 'story'
+                    ? t('stories.saveStory')
+                    : composerKind === 'photo'
+                      ? t('stories.savePhoto')
+                      : composerKind === 'voice_note'
+                        ? t('stories.saveVoiceNote')
+                        : t('stories.saveVideo')}
+              </span>
+            </button>
+          </div>
+        </div>
+      </form>
+    );
+  }
+
+  const hasActiveStoryFilter = filterPersonId !== 'all' || filterKind !== 'all';
+
+  if (composerOpen) {
+    return (
+      <div ref={composerPageTopRef} className="space-y-4">
+        {/* Always-mounted hidden photo & video inputs so mobile browsers allow synchronous picker trigger */}
+        <input
+          ref={photoInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/*"
+          onChange={(e) => {
+            setComposerKind('photo');
+            void handlePhotoSelected(e);
+          }}
+          className="hidden"
+        />
+        <input
+          ref={videoInputRef}
+          type="file"
+          accept="video/mp4,video/quicktime,video/webm"
+          onChange={(e) => {
+            setComposerKind('video');
+            handleAudioOrVideoFileSelected(e);
+          }}
+          className="hidden"
+        />
+
+        {/* Normal Page Header (no modal overlay or dark backdrop) */}
+        <div className="flex items-center gap-3 border-b border-gs-border pb-3">
+          <button
+            type="button"
+            disabled={isRecording || saving}
+            onClick={() => {
+              setComposerOpen(false);
+              resetComposer();
+              setError(null);
+              onComposerCancel?.();
+            }}
+            aria-label={isPersonLocked ? 'Back to memories' : 'Back'}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-[14px] font-semibold text-gs-text hover:bg-gs-field focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green disabled:opacity-40"
+          >
+            <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Back</span>
+          </button>
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-[17px] font-bold text-gs-text leading-tight">
+              {selectedPrompt
+                ? 'Answer family prompt'
+                : isPersonLocked && lockedPersonNumericId !== 0
+                  ? `Story about ${activeShortPersonName}`
+                  : 'Write a family story'}
+            </h3>
+            <p className="truncate text-[12px] text-gs-muted">
+              Private by default · Saved safely even on slow connections
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleSaveItem} className="space-y-4">
+          {renderUnifiedStoryFields()}
+
+          {/* Page Footer Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <span className="inline-flex items-center gap-1.5 text-[12px] text-gs-muted">
+              <Lock className="h-3.5 w-3.5 text-gs-green shrink-0" aria-hidden="true" />
+              <span>{visibility === 'family' ? 'Shared with direct family' : 'Private — only me'}</span>
+            </span>
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                disabled={isRecording || saving}
+                onClick={() => {
+                  setComposerOpen(false);
+                  resetComposer();
+                  setError(null);
+                  onComposerCancel?.();
+                }}
+                className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[14px] font-semibold text-gs-text hover:bg-gs-field transition disabled:opacity-40"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="submit"
+                disabled={saving || isRecording || optimizingPhoto}
+                className="min-h-11 inline-flex items-center gap-2 rounded-full bg-gs-green px-6 py-2 text-[14px] font-semibold text-gs-surface hover:opacity-95 transition disabled:opacity-50 whitespace-nowrap"
+              >
+                <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {saving
+                    ? t('common.saving')
+                    : composerKind === 'story'
+                      ? t('stories.saveStory')
+                      : composerKind === 'photo'
+                        ? t('stories.savePhoto')
+                        : composerKind === 'voice_note'
+                          ? t('stories.saveVoiceNote')
+                          : t('stories.saveVideo')}
+                </span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div className={variant === 'modal' ? 'space-y-3.5' : 'space-y-4'}>
+      {/* Section Header (hidden when parent sheet already renders a header bar) */}
+      {!hideHeader && (
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h4
+              className={
+                variant === 'modal'
+                  ? 'text-sm font-semibold text-gs-text'
+                  : 'text-xl sm:text-2xl font-bold text-gs-text'
+              }
+            >
+              {isPersonLocked
+                ? lockedPersonNumericId === 0
+                  ? t('stories.yourMemories')
+                  : t('stories.memoriesOf', { name: activeShortPersonName })
+                : t('stories.hubTitle')}
+            </h4>
+            {variant === 'page' && (
+              <p className="mt-0.5 text-xs text-gs-muted">
+                {t('stories.subtitle')}
+              </p>
+            )}
+          </div>
+          {headerAction && <div className="shrink-0">{headerAction}</div>}
+        </div>
+      )}
 
       {/* Offline banner */}
       {isOffline && (
@@ -1283,84 +2152,49 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
         />
       )}
 
-      {/* Always-mounted hidden photo input so mobile browsers allow synchronous picker trigger */}
+      {/* Always-mounted hidden photo & video inputs so mobile browsers allow synchronous picker trigger */}
       <input
         ref={photoInputRef}
         type="file"
         accept="image/jpeg,image/png,image/webp,image/*"
         onChange={(e) => {
-          openQuickAction('photo');
+          if (!composerOpen) openQuickAction('photo');
+          else setComposerKind('photo');
           void handlePhotoSelected(e);
         }}
         className="hidden"
       />
+      <input
+        ref={videoInputRef}
+        type="file"
+        accept="video/mp4,video/quicktime,video/webm"
+        onChange={(e) => {
+          if (!composerOpen) openQuickAction('video');
+          else setComposerKind('video');
+          handleAudioOrVideoFileSelected(e);
+        }}
+        className="hidden"
+      />
 
-      {/* Quick One-Tap Capture Bar */}
-      <div className="grid grid-cols-3 gap-2">
-        <button
-          type="button"
-          aria-label={isRecording ? 'Tap to stop recording voice note' : t('stories.tapRecord')}
-          onClick={() => void handleOneTapRecordToggle()}
-          className={`${
-            variant === 'modal' ? 'min-h-11 px-2' : 'min-h-11 sm:min-h-12 px-2 sm:px-3.5'
-          } rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
-            isRecording
-              ? 'bg-gs-error-fg hover:opacity-90 text-gs-surface shadow-xs'
-              : 'bg-gs-green hover:opacity-95 text-gs-surface shadow-xs'
-          }`}
-        >
-          {isRecording ? (
-            <>
-              <Square className="h-3.5 w-3.5 fill-current shrink-0" />
-              <span className="tabular-nums">{t('stories.stop')} · {formatDurationSeconds(recordingSeconds)}</span>
-            </>
-          ) : (
-            <>
-              <Mic className="h-3.5 w-3.5 shrink-0" />
-              <span className="sm:hidden">{t('stories.tapRecordShort')}</span>
-              <span className="hidden sm:inline">
-                {variant === 'modal' ? t('stories.tapRecordShort') : t('stories.tapRecord')}
-              </span>
-            </>
-          )}
-        </button>
-
-        <button
-          type="button"
-          disabled={isRecording}
-          onClick={() => {
-            openQuickAction('photo');
-            photoInputRef.current?.click();
-          }}
-          className={`${
-            variant === 'modal' ? 'min-h-11 px-2' : 'min-h-11 sm:min-h-12 px-2 sm:px-3.5'
-          } rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-xs font-semibold text-gs-text inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap disabled:opacity-50`}
-        >
-          <Camera className="h-3.5 w-3.5 shrink-0 text-gs-green" />
-          <span className="sm:hidden">{t('stories.addPhotoShort')}</span>
-          <span className="hidden sm:inline">
-            {variant === 'modal' ? t('stories.addPhotoShort') : t('stories.addPhoto')}
-          </span>
-        </button>
-
+      {/* Single clean creation bar on the full Family Stories hub (person profiles lead with stories first) */}
+      {showPrompts && (
         <button
           type="button"
           disabled={isRecording}
           onClick={() => openQuickAction('story')}
-          className={`${
-            variant === 'modal' ? 'min-h-11 px-2' : 'min-h-11 sm:min-h-12 px-2 sm:px-3.5'
-          } rounded-full border border-gs-border bg-gs-surface hover:bg-gs-bg text-xs font-semibold text-gs-text inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap disabled:opacity-50`}
+          className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl border border-gs-border bg-gs-surface px-4 py-2 text-left transition hover:border-gs-green/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green disabled:opacity-50"
         >
-          <Plus className="h-3.5 w-3.5 shrink-0 text-gs-green" />
-          <span className="sm:hidden">{t('stories.writeStoryShort')}</span>
-          <span className="hidden sm:inline">
-            {variant === 'modal' ? t('stories.writeStoryShort') : t('stories.writeStory')}
+          <span className="truncate text-[14px] font-medium text-gs-muted">
+            Write your own family story…
+          </span>
+          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
+            <Plus className="h-4 w-4" aria-hidden="true" />
           </span>
         </button>
-      </div>
+      )}
 
-      {/* Feedback messages (outside popup when popup is closed) */}
-      {!composerOpen && (error || notice || recorderError) && (
+      {/* Feedback messages */}
+      {(error || notice || recorderError) && (
         <div
           role={error || recorderError ? 'alert' : 'status'}
           className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
@@ -1375,529 +2209,6 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
             <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
           )}
           <span>{error || recorderError || notice}</span>
-        </div>
-      )}
-
-      {/* Focused Composer Popup */}
-      {composerOpen && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-gs-text/60 p-4 backdrop-blur-xs"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget && !isRecording && !saving) {
-              setComposerOpen(false);
-              resetComposer();
-              setError(null);
-            }
-          }}
-        >
-          <form
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="memory-composer-title"
-            onSubmit={handleSaveItem}
-            className="w-full max-w-md overflow-hidden rounded-2xl border border-gs-border bg-gs-surface shadow-2xl flex flex-col max-h-[90vh]"
-          >
-            {/* Popup Header */}
-            <div className="bg-gs-green px-5 py-4 text-gs-surface flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gs-surface/15 text-gs-on-green-body">
-                  {composerKind === 'voice_note' ? (
-                    <Mic className="h-4 w-4" />
-                  ) : composerKind === 'photo' ? (
-                    <Camera className="h-4 w-4" />
-                  ) : composerKind === 'video' ? (
-                    <Video className="h-4 w-4" />
-                  ) : (
-                    <BookOpen className="h-4 w-4" />
-                  )}
-                </span>
-                <div className="min-w-0">
-                  <h4 id="memory-composer-title" className="font-bold text-base truncate">
-                    {composerKind === 'voice_note'
-                      ? isPersonLocked && lockedPersonNumericId === 0
-                        ? 'Record a voice note'
-                        : `Voice note for ${activeShortPersonName}`
-                      : composerKind === 'photo'
-                        ? isPersonLocked && lockedPersonNumericId === 0
-                          ? 'Add a photo'
-                          : `Photo of ${activeShortPersonName}`
-                        : composerKind === 'video'
-                          ? isPersonLocked && lockedPersonNumericId === 0
-                            ? 'Add a video'
-                            : `Video for ${activeShortPersonName}`
-                          : isPersonLocked && lockedPersonNumericId === 0
-                            ? 'Write a story'
-                            : `Story about ${activeShortPersonName}`}
-                  </h4>
-                  <p className="text-xs text-gs-on-green-label truncate">
-                    Private by default · Saved safely even on slow connections
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={isRecording || saving}
-                onClick={() => {
-                  setComposerOpen(false);
-                  resetComposer();
-                  setError(null);
-                }}
-                aria-label="Close memory composer"
-                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-gs-on-green-label hover:bg-gs-surface/10 hover:text-gs-surface transition disabled:opacity-40"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {/* Popup Scrollable Body */}
-            <div className="p-5 overflow-y-auto space-y-4 flex-1 text-sm text-gs-text">
-              {/* Mode selector */}
-              <div className="grid grid-cols-4 gap-1 rounded-xl border border-gs-border bg-gs-field p-1">
-                {(
-                  [
-                    { id: 'voice_note', label: 'Voice' },
-                    { id: 'photo', label: 'Photo' },
-                    { id: 'story', label: 'Story' },
-                    { id: 'video', label: 'Video' },
-                  ] as Array<{ id: ComposerKind; label: string }>
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    disabled={isRecording}
-                    aria-pressed={composerKind === tab.id}
-                    onClick={() => openQuickAction(tab.id)}
-                    className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition whitespace-nowrap ${
-                      composerKind === tab.id
-                        ? 'bg-gs-surface text-gs-green shadow-xs'
-                        : 'text-gs-muted hover:text-gs-text'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
-              {draftRestored && (
-                <div role="status" className="flex items-center justify-between gap-2 rounded-xl border border-gs-border bg-gs-green-tint px-3 py-2 text-xs text-gs-text">
-                  <span>{t('connectivity.draftRestored')}</span>
-                  <button
-                    type="button"
-                    onClick={() => resetComposer(true)}
-                    className="min-h-11 px-2 shrink-0 font-semibold text-gs-green underline"
-                  >
-                    Clear
-                  </button>
-                </div>
-              )}
-
-              {(error || recorderError) && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-gs-error-fg/25 bg-gs-error-bg px-3.5 py-2.5 text-xs text-gs-error-fg"
-                >
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{error || recorderError}</span>
-                </div>
-              )}
-
-              {selectedPrompt && (
-                <div className="rounded-xl border border-gs-warning-fg/25 bg-gs-warning-bg/70 px-3.5 py-2.5 flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold text-gs-warning-fg">Answering family prompt</p>
-                    <p className="text-xs font-semibold text-gs-text mt-0.5 leading-snug">
-                      {selectedPrompt.question}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPrompt(null)}
-                    className="min-h-11 px-2 text-xs font-semibold text-gs-muted hover:text-gs-text shrink-0 underline"
-                  >
-                    Clear
-                  </button>
-                </div>
-              )}
-
-              {/* Narrator mode selector: own answer vs elder dictating */}
-              <div className="space-y-2 rounded-xl border border-gs-border bg-gs-bg p-3">
-                <p className="text-xs font-semibold text-gs-text">Whose answer is this?</p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    aria-pressed={narratorMode === 'self'}
-                    onClick={() => {
-                      setNarratorMode('self');
-                      setConsentConfirmed(false);
-                    }}
-                    className={`min-h-11 rounded-full border px-2.5 text-xs font-semibold transition ${
-                      narratorMode === 'self'
-                        ? 'border-gs-green bg-gs-green-tint text-gs-green'
-                        : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
-                    }`}
-                  >
-                    My own answer
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={narratorMode === 'elder_dictation'}
-                    onClick={() => {
-                      setNarratorMode('elder_dictation');
-                      setConsentConfirmed(false);
-                      if (isPersonLocked && lockedPersonNumericId && lockedPersonNumericId > 0) {
-                        setElderPersonNumericId(lockedPersonNumericId);
-                        setElderManualName(lockedPersonName || '');
-                      }
-                    }}
-                    className={`min-h-11 rounded-full border px-2.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition ${
-                      narratorMode === 'elder_dictation'
-                        ? 'border-gs-green bg-gs-green-tint text-gs-green'
-                        : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
-                    }`}
-                  >
-                    <UserCheck className="h-3.5 w-3.5 shrink-0" />
-                    <span>Elder dictating</span>
-                  </button>
-                </div>
-
-                {narratorMode === 'elder_dictation' && (
-                  <div className="space-y-2.5 pt-2 border-t border-gs-border">
-                    {elderMemberOptions.length > 0 && (
-                      <label className="block text-xs font-semibold text-gs-text">
-                        Which elder is dictating?
-                        <select
-                          value={elderPersonNumericId}
-                          onChange={(e) => setElderPersonNumericId(Number(e.target.value))}
-                          className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-surface px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                        >
-                          <option value={0}>Enter elder's name manually…</option>
-                          {elderMemberOptions.map((m) => (
-                            <option key={m.personId} value={m.personId}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-
-                    {elderPersonNumericId === 0 && (
-                      <label className="block text-xs font-semibold text-gs-text">
-                        Elder's name *
-                        <input
-                          type="text"
-                          value={elderManualName}
-                          onChange={(e) => setElderManualName(e.target.value)}
-                          maxLength={120}
-                          required={narratorMode === 'elder_dictation' && elderPersonNumericId === 0}
-                          placeholder="e.g. Grandma Grace or Uncle Tunde"
-                          className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-surface px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                        />
-                      </label>
-                    )}
-
-                    <label className="block text-xs font-semibold text-gs-text">
-                      How the elder gave permission
-                      <select
-                        value={elderConsentMethod}
-                        onChange={(e) => setElderConsentMethod(e.target.value as ElderConsentMethod)}
-                        className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-surface px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                      >
-                        <option value="verbal_in_person">Verbal permission (in person)</option>
-                        <option value="verbal_phone_video">Verbal permission (phone or video call)</option>
-                        <option value="written_note">Written permission note</option>
-                      </select>
-                    </label>
-
-                    <label className="block text-xs font-semibold text-gs-text">
-                      Permission note (optional)
-                      <input
-                        type="text"
-                        value={elderConsentNote}
-                        onChange={(e) => setElderConsentNote(e.target.value)}
-                        maxLength={300}
-                        placeholder="e.g. Sitting together in the compound on Sunday afternoon"
-                        className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-surface px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
-
-              {/* Person picker when not locked */}
-              {!isPersonLocked && (
-                <label className="block text-xs font-semibold text-gs-text">
-                  Save to profile / person
-                  <select
-                    value={selectedPersonId}
-                    onChange={(e) => setSelectedPersonId(Number(e.target.value))}
-                    className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                  >
-                    {personOptions.map((p) => (
-                      <option key={p.personNumericId} value={p.personNumericId}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              {/* Voice note capture area */}
-              {composerKind === 'voice_note' && (
-                <div className="rounded-xl border border-gs-border bg-gs-bg p-3.5 space-y-2.5">
-                  {isRecording ? (
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-gs-error-fg animate-pulse" />
-                        <div className="text-xs text-gs-text min-w-0">
-                          <span className="font-semibold text-gs-error-fg">{t('stories.recording')}</span>
-                          <span className="ml-2 font-mono font-semibold tabular-nums text-gs-text">
-                            {formatDurationSeconds(recordingSeconds)}
-                          </span>
-                          <p className="mt-0.5 text-xs text-gs-muted">
-                            {t('stories.recordingHint')}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleOneTapRecordToggle()}
-                        className="min-h-11 px-4 rounded-full bg-gs-error-fg hover:opacity-90 text-gs-surface text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 shadow-xs"
-                      >
-                        <Square className="h-3.5 w-3.5 fill-current" />
-                        <span>{t('stories.stop')}</span>
-                      </button>
-                    </div>
-                  ) : previewObjectUrl && selectedBlob ? (
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2 text-xs text-gs-text">
-                        <span className="font-semibold text-gs-text">
-                          Voice note ready · {formatCompactFileSize(selectedBlob.size)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleOneTapRecordToggle()}
-                          className="min-h-11 px-3 rounded-full border border-gs-border bg-gs-surface text-xs font-semibold text-gs-green hover:bg-gs-field"
-                        >
-                          Record again
-                        </button>
-                      </div>
-                      <audio className="w-full" controls src={previewObjectUrl} />
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleOneTapRecordToggle()}
-                        className="min-h-12 w-full rounded-full border border-gs-green bg-gs-green-tint hover:opacity-90 text-gs-green text-xs font-semibold inline-flex items-center justify-center gap-2 transition"
-                      >
-                        <Mic className="h-4 w-4" />
-                        <span>Tap to start recording</span>
-                      </button>
-                      <div className="text-center text-xs text-gs-muted">or choose an audio file</div>
-                      <input
-                        ref={audioVideoInputRef}
-                        type="file"
-                        accept="audio/mp4,audio/mpeg,audio/ogg,audio/webm,audio/x-m4a,audio/aac,audio/wav"
-                        onChange={handleAudioOrVideoFileSelected}
-                        className="block w-full rounded-lg border border-gs-border bg-gs-surface px-2.5 py-2 text-xs text-gs-text file:mr-3 file:rounded-full file:border-0 file:bg-gs-field file:px-3 file:py-1.5 file:text-gs-text"
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Photo capture / picker area */}
-              {composerKind === 'photo' && (
-                <div className="rounded-xl border border-gs-border bg-gs-bg p-3.5 space-y-2.5">
-                  {optimizingPhoto ? (
-                    <p className="py-4 text-center text-xs text-gs-muted">
-                      Preparing photo for fast upload…
-                    </p>
-                  ) : previewObjectUrl && selectedBlob ? (
-                    <div className="space-y-2">
-                      <img
-                        src={previewObjectUrl}
-                        alt="Selected memory preview"
-                        className="max-h-56 w-full rounded-lg object-contain bg-gs-field border border-gs-border"
-                      />
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-gs-muted truncate">
-                          {selectedFileName} · {formatCompactFileSize(selectedBlob.size)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => photoInputRef.current?.click()}
-                          className="min-h-11 px-3.5 rounded-full border border-gs-border bg-gs-surface hover:bg-gs-field text-xs font-semibold text-gs-green whitespace-nowrap"
-                        >
-                          Change photo
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => photoInputRef.current?.click()}
-                      className="min-h-24 w-full rounded-xl border-2 border-dashed border-gs-border bg-gs-surface hover:bg-gs-field px-4 py-4 text-xs font-semibold text-gs-green inline-flex flex-col items-center justify-center gap-1.5 transition"
-                    >
-                      <Camera className="h-5 w-5" />
-                      <span>Tap to choose or take a photo</span>
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Video picker area */}
-              {composerKind === 'video' && (
-                <div className="rounded-xl border border-gs-border bg-gs-bg p-3.5 space-y-2">
-                  <input
-                    ref={audioVideoInputRef}
-                    type="file"
-                    accept="video/mp4,video/quicktime,video/webm"
-                    onChange={handleAudioOrVideoFileSelected}
-                    className="block w-full rounded-lg border border-gs-border bg-gs-surface px-2.5 py-2 text-xs text-gs-text file:mr-3 file:rounded-full file:border-0 file:bg-gs-field file:px-3 file:py-1.5 file:text-gs-text"
-                  />
-                  {selectedBlob && (
-                    <p className="text-xs text-gs-muted">
-                      {selectedFileName} · {formatCompactFileSize(selectedBlob.size)}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {/* Title & Story Text */}
-              <div className="space-y-3">
-                <label className="block text-xs font-semibold text-gs-text">
-                  Title
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    maxLength={120}
-                    required
-                    placeholder={
-                      composerKind === 'photo'
-                        ? `Photo of ${activeShortPersonName}`
-                        : composerKind === 'voice_note'
-                          ? `Voice note for ${activeShortPersonName}`
-                          : `A story about ${activeShortPersonName}`
-                    }
-                    className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                  />
-                </label>
-
-                <label className="block text-xs font-semibold text-gs-text">
-                  {composerKind === 'story' ? 'Story *' : 'Caption or note (optional)'}
-                  <textarea
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    maxLength={5000}
-                    required={composerKind === 'story'}
-                    rows={composerKind === 'story' ? 5 : 2}
-                    placeholder={
-                      composerKind === 'story'
-                        ? `Write a memory, saying, or family story about ${activeShortPersonName}…`
-                        : 'Add place, year, or context for your family…'
-                    }
-                    className="mt-1 w-full rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-sm font-normal leading-relaxed text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                  />
-                </label>
-              </div>
-
-              {/* Language & Visibility */}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-xs font-semibold text-gs-text">
-                  Language (optional)
-                  <select
-                    value={languageChoice}
-                    onChange={(e) => setLanguageChoice(e.target.value)}
-                    className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                  >
-                    <option value="">Not specified</option>
-                    {STORY_LANGUAGE_OPTIONS.map((lang) => (
-                      <option key={lang} value={lang}>
-                        {lang}
-                      </option>
-                    ))}
-                    <option value="__custom__">Other language…</option>
-                  </select>
-                </label>
-
-                <label className="block text-xs font-semibold text-gs-text">
-                  Who can see this
-                  <select
-                    value={visibility}
-                    onChange={(e) => setVisibility(e.target.value as 'private' | 'family')}
-                    className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                  >
-                    <option value="private">Private — only me</option>
-                    <option value="family">Direct family connections</option>
-                  </select>
-                </label>
-              </div>
-
-              {languageChoice === '__custom__' && (
-                <label className="block text-xs font-semibold text-gs-text">
-                  Enter language name
-                  <input
-                    type="text"
-                    value={customLanguage}
-                    onChange={(e) => setCustomLanguage(e.target.value)}
-                    maxLength={60}
-                    placeholder="e.g. Isoko, Kalabari, Nupe, Cree"
-                    className="mt-1 w-full min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-2 text-xs font-normal text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-                  />
-                </label>
-              )}
-
-              <label className="flex items-start gap-2.5 rounded-xl border border-gs-border bg-gs-bg p-3 text-xs leading-relaxed text-gs-text">
-                <input
-                  type="checkbox"
-                  checked={consentConfirmed}
-                  onChange={(e) => setConsentConfirmed(e.target.checked)}
-                  required
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-gs-green"
-                />
-                <span>
-                  {narratorMode === 'elder_dictation'
-                    ? `${resolvedElderName || 'This elder'} agreed for me to record this answer and store this permission record (which can be revoked anytime).`
-                    : 'I confirm I have permission from any living people featured in this memory.'}
-                </span>
-              </label>
-            </div>
-
-            {/* Popup Footer */}
-            <div className="bg-gs-bg px-5 py-3.5 border-t border-gs-border flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={isRecording || saving}
-                onClick={() => {
-                  setComposerOpen(false);
-                  setError(null);
-                }}
-                className="min-h-11 px-4 rounded-full border border-gs-border bg-gs-surface text-xs font-medium text-gs-text hover:bg-gs-field transition disabled:opacity-40"
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="submit"
-                disabled={saving || isRecording || optimizingPhoto}
-                className="min-h-11 px-5 rounded-full bg-gs-green hover:opacity-95 text-gs-surface text-xs font-semibold inline-flex items-center gap-2 transition disabled:opacity-50 whitespace-nowrap"
-              >
-                <Upload className="h-4 w-4" />
-                <span>
-                  {saving
-                    ? t('common.saving')
-                    : composerKind === 'story'
-                      ? t('stories.saveStory')
-                      : composerKind === 'photo'
-                        ? t('stories.savePhoto')
-                        : composerKind === 'voice_note'
-                          ? t('stories.saveVoiceNote')
-                          : t('stories.saveVideo')}
-                </span>
-              </button>
-            </div>
-          </form>
         </div>
       )}
 
@@ -1975,37 +2286,77 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
         </div>
       )}
 
-      {/* Filter Bar (Page Variant only) */}
+      {/* Saved Stories Heading + Collapsible Filter Bar (Page Variant only) */}
       {!isPersonLocked && stories.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gs-border bg-gs-surface p-2.5">
-          <select
-            aria-label="Filter by person"
-            value={filterPersonId === 'all' ? 'all' : String(filterPersonId)}
-            onChange={(e) =>
-              setFilterPersonId(e.target.value === 'all' ? 'all' : Number(e.target.value))
-            }
-            className="min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-1.5 text-xs font-medium text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-          >
-            <option value="all">All people</option>
-            {personOptions.map((p) => (
-              <option key={p.personNumericId} value={p.personNumericId}>
-                {p.label}
-              </option>
-            ))}
-          </select>
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <span className="text-[13px] font-semibold text-gs-muted">
+              Saved stories ({visibleStories.length})
+            </span>
+            <div className="flex items-center gap-1.5">
+              {hasActiveStoryFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterPersonId('all');
+                    setFilterKind('all');
+                    setFiltersOpen(false);
+                  }}
+                  aria-label="Clear story filters"
+                  className="inline-flex min-h-11 items-center gap-1 rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[13px] font-medium text-gs-muted hover:bg-gs-field hover:text-gs-text whitespace-nowrap"
+                >
+                  <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>All</span>
+                </button>
+              )}
+              <button
+                type="button"
+                aria-expanded={filtersOpen}
+                onClick={() => setFiltersOpen((v) => !v)}
+                className={`inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green ${
+                  filtersOpen || hasActiveStoryFilter
+                    ? 'border-gs-green/40 bg-gs-green-tint text-gs-green'
+                    : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
+                }`}
+              >
+                <SlidersHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Filter</span>
+              </button>
+            </div>
+          </div>
 
-          <select
-            aria-label="Filter by memory type"
-            value={filterKind}
-            onChange={(e) => setFilterKind(e.target.value as 'all' | StoryItemKind)}
-            className="min-h-11 rounded-lg border border-gs-border bg-gs-field px-3 py-1.5 text-xs font-medium text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
-          >
-            <option value="all">All types</option>
-            <option value="voice_note">Voice notes</option>
-            <option value="photo">Photos</option>
-            <option value="story">Stories</option>
-            <option value="video">Videos</option>
-          </select>
+          {filtersOpen && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gs-border bg-gs-surface p-2.5">
+              <select
+                aria-label="Filter by person"
+                value={filterPersonId === 'all' ? 'all' : String(filterPersonId)}
+                onChange={(e) =>
+                  setFilterPersonId(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                }
+                className="min-h-11 flex-1 min-w-[140px] rounded-lg border border-gs-border bg-gs-field px-3 py-1.5 text-[13px] font-medium text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+              >
+                <option value="all">All people</option>
+                {personOptions.map((p) => (
+                  <option key={p.personNumericId} value={p.personNumericId}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by memory type"
+                value={filterKind}
+                onChange={(e) => setFilterKind(e.target.value as 'all' | StoryItemKind)}
+                className="min-h-11 flex-1 min-w-[140px] rounded-lg border border-gs-border bg-gs-field px-3 py-1.5 text-[13px] font-medium text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+              >
+                <option value="all">All types</option>
+                <option value="story">Stories</option>
+                <option value="photo">Photos</option>
+                <option value="voice_note">Voice notes</option>
+                <option value="video">Videos</option>
+              </select>
+            </div>
+          )}
         </div>
       )}
 
@@ -2015,13 +2366,28 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
           {t('common.loading')}
         </p>
       ) : visibleStories.length === 0 ? (
-        <p className="py-2 text-xs leading-relaxed text-gs-muted">
-          {isPersonLocked
-            ? t('stories.emptyLocked', { name: lockedPersonNumericId === 0 ? 'you' : activeShortPersonName })
-            : t('stories.emptyPage')}
-        </p>
+        isPersonLocked || !showPrompts ? (
+          <div className="rounded-xl border border-dashed border-gs-border bg-gs-bg/60 px-4 py-4 space-y-1">
+            <p className="text-[13px] leading-relaxed text-gs-muted">
+              {isPersonLocked
+                ? t('stories.emptyLocked', { name: lockedPersonNumericId === 0 ? 'you' : activeShortPersonName })
+                : t('stories.emptyPage')}
+            </p>
+            <p className="text-[12px] text-gs-muted">
+              Tap the + button to add a story, photo, voice note, or video.
+            </p>
+          </div>
+        ) : (
+          <p className="py-2 text-xs leading-relaxed text-gs-muted">
+            {t('stories.emptyPage')}
+          </p>
+        )
       ) : (
-        <div className={variant === 'modal' ? 'space-y-3' : 'grid gap-3 md:grid-cols-2'}>
+        <div
+          className={`${variant === 'modal' ? 'space-y-3' : 'grid gap-3 md:grid-cols-2'} ${
+            !showPrompts ? 'pb-20' : ''
+          }`}
+        >
           {visibleStories.map((story) => {
             const loadedSrc = loadedMediaMap[story.id];
             const metadataParts = [
@@ -2076,6 +2442,13 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                       buttonClassName="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full text-gs-muted transition hover:bg-gs-field hover:text-gs-text"
                       items={[
                         {
+                          id: 'edit-story',
+                          label: 'Edit',
+                          icon: <Pencil className="h-4 w-4" />,
+                          disabled: savingEditStoryId === story.id,
+                          onClick: () => startEditingStory(story),
+                        },
+                        {
                           id: 'toggle-sharing',
                           label:
                             story.visibility === 'private'
@@ -2127,72 +2500,233 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
                   )}
                 </div>
 
-                {story.description && (
-                  <p className="text-xs leading-relaxed text-gs-text whitespace-pre-line">
-                    {story.description}
-                  </p>
+                {editingStoryId === story.id ? (
+                  <div className="rounded-xl border border-gs-border bg-gs-bg p-3 space-y-2.5">
+                    <label className="block space-y-1">
+                      <span className="text-[12px] font-semibold text-gs-muted">Title</span>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={editTitle}
+                        onChange={(e) => setEditTitle(e.target.value)}
+                        className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[13px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[12px] font-semibold text-gs-muted">
+                        Story or note
+                      </span>
+                      <textarea
+                        rows={4}
+                        maxLength={5000}
+                        value={editDescription}
+                        onChange={(e) => setEditDescription(e.target.value)}
+                        placeholder="Add or update your story details…"
+                        className="w-full rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[13px] text-gs-text leading-relaxed focus:outline-none focus:ring-2 focus:ring-gs-green"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[12px] font-semibold text-gs-muted">
+                        Language (optional)
+                      </span>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={editLanguage}
+                        onChange={(e) => setEditLanguage(e.target.value)}
+                        placeholder="e.g. English, Igbo, Yoruba"
+                        className="min-h-11 w-full rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[13px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+                      />
+                    </label>
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={savingEditStoryId === story.id}
+                        onClick={cancelEditingStory}
+                        className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-xs font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingEditStoryId === story.id || !editTitle.trim()}
+                        onClick={() => void executeSaveStoryEdit(story)}
+                        className="min-h-11 rounded-full bg-gs-green px-4 py-2 text-xs font-bold text-white hover:bg-gs-green-hover disabled:opacity-50"
+                      >
+                        {savingEditStoryId === story.id ? 'Saving…' : 'Save changes'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  story.description && (
+                    <p className="text-xs leading-relaxed text-gs-text whitespace-pre-line">
+                      {story.description}
+                    </p>
+                  )
                 )}
 
-                {story.mediaType !== 'text' && (
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <span className="text-[11px] text-gs-muted">
-                      {formatCompactFileSize(story.fileSize)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void loadRemoteMedia(story)}
-                      disabled={mediaLoadingId === story.id}
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-3.5 py-1.5 text-xs font-semibold text-gs-green hover:bg-gs-bg disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      <span>
-                        {mediaLoadingId === story.id
-                          ? 'Loading…'
-                          : story.mediaType === 'photo'
-                            ? 'View photo'
-                            : activeMediaStoryId === story.id && loadedSrc
-                              ? 'Reload'
-                              : 'Play'}
-                      </span>
-                    </button>
+                {story.mediaType === 'photo' && (
+                  <div className="pt-0.5">
+                    {loadedSrc ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightboxMedia({
+                            mediaType: 'photo',
+                            src: loadedSrc,
+                            title: story.title,
+                          })
+                        }
+                        className="relative flex w-full items-center justify-center overflow-hidden rounded-xl border border-gs-border bg-gs-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+                      >
+                        <img
+                          src={loadedSrc}
+                          alt={story.title}
+                          loading="lazy"
+                          className="block max-h-72 w-full h-auto object-contain"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs"
+                        >
+                          <Maximize2 className="h-3 w-3" />
+                          <span>View photo</span>
+                        </span>
+                      </button>
+                    ) : loadingMediaIds[story.id] ? (
+                      <div className="flex h-40 w-full items-center justify-center gap-1.5 rounded-xl border border-gs-border bg-gs-field/70 animate-pulse text-[12px] text-gs-muted">
+                        <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                        <span>Loading photo preview…</span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-gs-muted">
+                          {formatCompactFileSize(story.fileSize)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void loadRemoteMedia(story)}
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-3.5 py-1.5 text-xs font-semibold text-gs-green hover:bg-gs-bg whitespace-nowrap"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Load photo</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {loadedSrc && story.mediaType === 'photo' && (
-                  <button
-                    type="button"
-                    onClick={() => setLightboxImage({ src: loadedSrc, title: story.title })}
-                    className="block w-full overflow-hidden rounded-lg border border-gs-border bg-gs-field"
-                  >
-                    <img
-                      src={loadedSrc}
-                      alt={story.title}
-                      className="max-h-64 w-full object-contain"
-                    />
-                  </button>
+                {story.mediaType === 'video' && (
+                  <div className="pt-0.5 space-y-1.5">
+                    {loadedSrc ? (
+                      <>
+                        <div className="overflow-hidden rounded-xl border border-gs-border bg-black">
+                          <video
+                            className="block max-h-72 w-full h-auto bg-black object-contain"
+                            controls
+                            playsInline
+                            preload="metadata"
+                            src={loadedSrc}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-gs-muted">
+                            {formatCompactFileSize(story.fileSize)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLightboxMedia({
+                                mediaType: 'video',
+                                src: loadedSrc,
+                                title: story.title,
+                              })
+                            }
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-3.5 py-1.5 text-xs font-semibold text-gs-green hover:bg-gs-bg whitespace-nowrap"
+                          >
+                            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Expand video</span>
+                          </button>
+                        </div>
+                      </>
+                    ) : loadingMediaIds[story.id] ? (
+                      <div className="flex h-40 w-full items-center justify-center gap-1.5 rounded-xl border border-gs-border bg-gs-field/70 animate-pulse text-[12px] text-gs-muted">
+                        <Video className="h-4 w-4" aria-hidden="true" />
+                        <span>Loading video preview…</span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-gs-muted">
+                          {formatCompactFileSize(story.fileSize)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void fetchStoryMedia(story, {
+                              forceRetry: true,
+                              showErrorOnFailure: true,
+                            })
+                          }
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-3.5 py-1.5 text-xs font-semibold text-gs-green hover:bg-gs-bg whitespace-nowrap"
+                        >
+                          <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Load video</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
 
-                {activeMediaStoryId === story.id &&
-                  loadedSrc &&
-                  story.mediaType === 'audio' && (
-                    <audio className="w-full" controls src={loadedSrc} />
-                  )}
-
-                {activeMediaStoryId === story.id &&
-                  loadedSrc &&
-                  story.mediaType === 'video' && (
-                    <video
-                      className="max-h-72 w-full rounded-lg bg-gs-text"
-                      controls
-                      playsInline
-                      src={loadedSrc}
-                    />
-                  )}
+                {story.mediaType === 'audio' && (
+                  <>
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[11px] text-gs-muted">
+                        {formatCompactFileSize(story.fileSize)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void loadRemoteMedia(story)}
+                        disabled={Boolean(loadingMediaIds[story.id])}
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-gs-border bg-gs-surface px-3.5 py-1.5 text-xs font-semibold text-gs-green hover:bg-gs-bg disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        <span>
+                          {loadingMediaIds[story.id]
+                            ? 'Loading…'
+                            : activeMediaStoryId === story.id && loadedSrc
+                              ? 'Reload'
+                              : 'Play'}
+                        </span>
+                      </button>
+                    </div>
+                    {activeMediaStoryId === story.id && loadedSrc && (
+                      <audio className="w-full" controls src={loadedSrc} />
+                    )}
+                  </>
+                )}
               </article>
             );
           })}
         </div>
       )}
+
+      {!showPrompts &&
+        !composerOpen &&
+        !pendingShareStory &&
+        !pendingDeleteStory &&
+        !pendingRevokeConsentStory &&
+        !lightboxMedia && (
+          <button
+            type="button"
+            disabled={isRecording}
+            aria-label="Add a story or memory"
+            title="Add a story or memory"
+            onClick={() => openQuickAction('story')}
+            className="fixed bottom-[88px] right-4 z-30 inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-gs-green text-white shadow-lg shadow-gs-green/25 transition hover:bg-gs-green-hover active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green disabled:opacity-50 md:bottom-6 md:right-6"
+          >
+            <Plus className="h-6 w-6" strokeWidth={2.5} aria-hidden="true" />
+          </button>
+        )}
 
       {/* Share confirmation dialog */}
       {pendingShareStory && (
@@ -2332,31 +2866,45 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
         </div>
       )}
 
-      {/* Photo Lightbox */}
-      {lightboxImage && (
+      {/* Photo & Video Lightbox */}
+      {lightboxMedia && (
         <div
           className="fixed inset-0 z-[70] flex items-center justify-center bg-gs-text/85 p-4"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setLightboxImage(null);
+            if (e.target === e.currentTarget) setLightboxMedia(null);
           }}
         >
           <div className="max-w-3xl w-full space-y-3">
             <div className="flex items-center justify-between text-gs-surface">
-              <span className="text-sm font-semibold truncate">{lightboxImage.title}</span>
+              <span className="text-sm font-semibold truncate">{lightboxMedia.title}</span>
               <button
                 type="button"
-                onClick={() => setLightboxImage(null)}
-                aria-label="Close photo preview"
+                onClick={() => setLightboxMedia(null)}
+                aria-label={
+                  lightboxMedia.mediaType === 'video'
+                    ? 'Close video preview'
+                    : 'Close photo preview'
+                }
                 className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full bg-gs-surface/10 hover:bg-gs-surface/20 text-gs-surface"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <img
-              src={lightboxImage.src}
-              alt={lightboxImage.title}
-              className="max-h-[80vh] w-full rounded-xl object-contain bg-gs-text"
-            />
+            {lightboxMedia.mediaType === 'video' ? (
+              <video
+                src={lightboxMedia.src}
+                controls
+                autoPlay
+                playsInline
+                className="max-h-[80vh] w-full rounded-xl object-contain bg-black"
+              />
+            ) : (
+              <img
+                src={lightboxMedia.src}
+                alt={lightboxMedia.title}
+                className="max-h-[80vh] w-full rounded-xl object-contain bg-gs-text"
+              />
+            )}
           </div>
         </div>
       )}

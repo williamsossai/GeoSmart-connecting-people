@@ -1446,8 +1446,10 @@ export const FamilyMemberDetailModal: React.FC<FamilyMemberDetailModalProps> = (
                 <div className="pb-3.5">
                   <PersonMemoriesPanel
                     variant="modal"
+                    hideHeader
                     lockedPersonNumericId={isSelf ? 0 : node.personId}
                     lockedPersonName={isSelf ? 'You' : fullName}
+                    lockedPersonLinkedUid={!isSelf ? node.linkedUid || undefined : undefined}
                     selfTreePersonId={isSelf ? node.personId : undefined}
                     onStoriesChanged={() => {
                       onUpdated();
