@@ -128,8 +128,9 @@ interface FamilyViewProps {
   onClearExternalSearch?: () => void;
   onSearchEverywhere?: (q: string) => void;
   openSuggestionsNonce?: number;
-  requestedWallAction?: { type: 'stories' | 'events'; promptId?: string; nonce: number } | null;
+  requestedWallAction?: { type: 'stories' | 'events'; promptId?: string; returnTo?: 'home'; nonce: number } | null;
   onConsumeWallAction?: () => void;
+  onReturnHome?: () => void;
   requestedAddMember?: {
     anchorPersonId: number;
     relationshipType: RelationshipType;
@@ -154,6 +155,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
   openSuggestionsNonce = 0,
   requestedWallAction = null,
   onConsumeWallAction,
+  onReturnHome,
   requestedAddMember = null,
   onConsumeAddMember,
 }) => {
@@ -1370,6 +1372,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 topBanner={suggestedEditsBanner}
                 requestedWallAction={requestedWallAction}
                 onConsumeWallAction={onConsumeWallAction}
+                onReturnHome={onReturnHome}
               />
             </Suspense>
           ) : subView === 'traits' ? (

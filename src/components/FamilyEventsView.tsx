@@ -94,6 +94,12 @@ interface FamilyEventsViewProps {
   initialOpenCreate?: boolean;
   onEventsChanged?: () => void;
   onClose?: () => void;
+  /** Render only the inline create-event form (used inside Share an update sheet, no nested modal) */
+  composerOnly?: boolean;
+  /** Called when Cancel is clicked in composerOnly mode */
+  onComposerCancel?: () => void;
+  /** Called after an event is created in composerOnly mode */
+  onComposerSaved?: (message: string) => void;
 }
 
 export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
@@ -104,6 +110,9 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
   initialOpenCreate = false,
   onEventsChanged,
   onClose,
+  composerOnly = false,
+  onComposerCancel,
+  onComposerSaved,
 }) => {
   const { currentUser, userOverview } = useAuth();
   const [events, setEvents] = useState<FamilyEventRecord[]>([]);
@@ -185,6 +194,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
   }, [currentUser?.uid]);
 
   useEffect(() => {
+    if (composerOnly) return;
     if (initialOpenCreate && !didAutoOpenCreate && !loading && accessibleBranches.length > 0) {
       setDidAutoOpenCreate(true);
       const preferred =
@@ -202,7 +212,7 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
       setFormError(null);
       setModalOpen(true);
     }
-  }, [initialOpenCreate, didAutoOpenCreate, loading, accessibleBranches, initialBranchKey]);
+  }, [composerOnly, initialOpenCreate, didAutoOpenCreate, loading, accessibleBranches, initialBranchKey]);
 
   useEffect(() => {
     if (!modalOpen) return;
@@ -323,6 +333,15 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
           recurrence: formRecurrence,
           branchKey: formBranchKey,
         });
+        const createdMessage =
+          formType === 'memorial'
+            ? 'Memorial notice saved for your selected branch.'
+            : 'Family event created for your selected branch.';
+        if (composerOnly) {
+          onEventsChanged?.();
+          onComposerSaved?.(createdMessage);
+          return;
+        }
         setModalOpen(false);
         await loadEventsData();
         onEventsChanged?.();
@@ -398,6 +417,235 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
   };
 
   const eventsUrl = useMemo(() => buildFamilyEventsLink(), []);
+
+  if (composerOnly) {
+    if (loading) {
+      return (
+        <div className="rounded-2xl border border-gs-border bg-gs-surface p-8 text-center space-y-2">
+          <div className="h-6 w-6 rounded-full border-2 border-gs-green border-t-transparent animate-spin mx-auto" />
+          <p className="text-[13px] text-gs-muted">Loading your family branch...</p>
+        </div>
+      );
+    }
+
+    if (accessibleBranches.length === 0) {
+      return (
+        <div className="rounded-2xl border border-gs-border bg-gs-surface p-6 text-center space-y-3">
+          <CalendarDays className="h-7 w-7 text-gs-muted mx-auto" aria-hidden="true" />
+          <p className="text-[15px] font-bold text-gs-text">No family branch ready yet</p>
+          <p className="text-[13px] text-gs-muted max-w-md mx-auto">
+            Add relatives to your family or accept a branch invitation before creating a family event.
+          </p>
+          <button
+            type="button"
+            onClick={onComposerCancel}
+            className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-5 py-2 text-[14px] font-semibold text-gs-text hover:bg-gs-field"
+          >
+            Back
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <form onSubmit={handleSubmitForm} className="space-y-4">
+        {formError && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl bg-gs-error-bg border border-gs-error-fg/20 text-gs-error-fg text-[13px] flex items-center gap-2"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{formError}</span>
+          </div>
+        )}
+
+        <div className="rounded-2xl border border-gs-border bg-gs-surface p-3.5 space-y-4">
+          {/* Event Type */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="inline-event-type-select"
+              className="block text-[13px] font-semibold text-gs-text"
+            >
+              Event type
+            </label>
+            <select
+              id="inline-event-type-select"
+              value={formType}
+              onChange={(e) => setFormType(e.target.value as FamilyEventType)}
+              className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+            >
+              {EVENT_TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-[12px] text-gs-muted">
+              {formType === 'memorial'
+                ? 'Memorial notices use respectful attendance wording and disable reactions and emoji prompts.'
+                : EVENT_TYPE_OPTIONS.find((o) => o.value === formType)?.helper}
+            </p>
+          </div>
+
+          {/* Branch Scope Selector */}
+          <div className="space-y-1">
+            <label
+              htmlFor="inline-event-branch-select"
+              className="block text-[13px] font-semibold text-gs-text"
+            >
+              Visible to branch <span className="text-gs-error-fg">*</span>
+            </label>
+            <select
+              id="inline-event-branch-select"
+              required
+              value={formBranchKey}
+              onChange={(e) => setFormBranchKey(e.target.value)}
+              className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+            >
+              {accessibleBranches.map((branch) => (
+                <option key={branch.branchKey} value={branch.branchKey}>
+                  {branch.branchLabel}
+                  {branch.accessRole === 'owner'
+                    ? ' (Your branch)'
+                    : ` (${branch.branchOwnerName} · ${branch.accessRole} access)`}
+                </option>
+              ))}
+            </select>
+            <p className="text-[12px] text-gs-muted">
+              Only confirmed members of this branch can see this event and reply.
+            </p>
+          </div>
+
+          {/* Title */}
+          <div>
+            <label
+              htmlFor="inline-event-title-input"
+              className="block text-[13px] font-semibold text-gs-text mb-1"
+            >
+              Title <span className="text-gs-error-fg">*</span>
+            </label>
+            <input
+              id="inline-event-title-input"
+              type="text"
+              required
+              maxLength={140}
+              value={formTitle}
+              onChange={(e) => setFormTitle(e.target.value)}
+              placeholder={
+                formType === 'memorial'
+                  ? 'e.g. Memorial gathering for Elder Okafor'
+                  : formType === 'wedding'
+                    ? 'e.g. Chinedu & Adaora Traditional Marriage'
+                    : formType === 'reunion'
+                      ? 'e.g. Annual Home Town Family Reunion'
+                      : formType === 'birthday'
+                        ? 'e.g. Mama 70th Birthday Dinner'
+                        : 'e.g. Family naming ceremony'
+              }
+              className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+            />
+          </div>
+
+          {/* Date & Place */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label
+                htmlFor="inline-event-date-input"
+                className="block text-[13px] font-semibold text-gs-text mb-1"
+              >
+                Date <span className="text-gs-error-fg">*</span>
+              </label>
+              <input
+                id="inline-event-date-input"
+                type="date"
+                required
+                value={formDate}
+                onChange={(e) => setFormDate(e.target.value)}
+                className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="inline-event-place-input"
+                className="block text-[13px] font-semibold text-gs-text mb-1"
+              >
+                Place
+              </label>
+              <input
+                id="inline-event-place-input"
+                type="text"
+                maxLength={160}
+                value={formPlace}
+                onChange={(e) => setFormPlace(e.target.value)}
+                placeholder="Village, town, city, or family compound"
+                className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+              />
+            </div>
+          </div>
+
+          {/* Yearly Recurrence */}
+          <label className="flex items-start gap-2.5 rounded-xl border border-gs-border bg-gs-bg p-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={formRecurrence === 'yearly'}
+              onChange={(e) => setFormRecurrence(e.target.checked ? 'yearly' : 'none')}
+              className="mt-0.5 h-4 w-4 rounded border-gs-border accent-gs-green"
+            />
+            <span className="text-[13px] text-gs-text leading-relaxed">
+              <strong className="font-semibold">Repeat every year</strong> on this month and day
+              {formType === 'memorial' ? ' as an annual remembrance date.' : '.'}
+            </span>
+          </label>
+
+          {/* Description */}
+          <div>
+            <label
+              htmlFor="inline-event-desc-input"
+              className="block text-[13px] font-semibold text-gs-text mb-1"
+            >
+              {formType === 'memorial' ? 'Service details or remembrance note' : 'Description'}
+            </label>
+            <textarea
+              id="inline-event-desc-input"
+              rows={3}
+              maxLength={1500}
+              value={formDescription}
+              onChange={(e) => setFormDescription(e.target.value)}
+              placeholder={
+                formType === 'memorial'
+                  ? 'Share time, venue notes, dress code, or remembrance arrangements...'
+                  : 'Share helpful details for family members (time, directions, notes)...'
+              }
+              className="w-full rounded-xl border border-gs-border bg-gs-bg px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={savingForm}
+            onClick={onComposerCancel}
+            className="min-h-11 rounded-full border border-gs-border bg-gs-surface px-4 py-2 text-[14px] font-semibold text-gs-text hover:bg-gs-field disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={savingForm}
+            className="min-h-11 rounded-full bg-gs-green px-6 py-2 text-[14px] font-semibold text-white transition hover:opacity-95 disabled:opacity-60"
+          >
+            {savingForm
+              ? 'Saving...'
+              : formType === 'memorial'
+                ? 'Save memorial notice'
+                : 'Create event'}
+          </button>
+        </div>
+      </form>
+    );
+  }
 
   return (
     <div
@@ -917,29 +1165,25 @@ export const FamilyEventsView: React.FC<FamilyEventsViewProps> = ({
 
                 {/* Event Type */}
                 <div className="space-y-1.5">
-                  <label className="block text-[12px] font-semibold text-gs-muted uppercase tracking-wide">
+                  <label
+                    htmlFor="event-type-select"
+                    className="block text-[12px] font-semibold text-gs-muted uppercase tracking-wide"
+                  >
                     Event type
                   </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {EVENT_TYPE_OPTIONS.map((opt) => {
-                      const active = formType === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          disabled={Boolean(editingEvent?.isAutoGenerated)}
-                          onClick={() => setFormType(opt.value)}
-                          className={`min-h-11 rounded-full border px-3.5 py-2 text-[13px] font-semibold transition ${
-                            active
-                              ? 'border-gs-green bg-gs-green text-white'
-                              : 'border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field'
-                          } disabled:opacity-60`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <select
+                    id="event-type-select"
+                    disabled={Boolean(editingEvent?.isAutoGenerated)}
+                    value={formType}
+                    onChange={(e) => setFormType(e.target.value as FamilyEventType)}
+                    className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-surface px-3 py-2 text-[14px] text-gs-text focus:outline-none focus:ring-2 focus:ring-gs-green disabled:opacity-60"
+                  >
+                    {EVENT_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
                   <p className="text-[12px] text-gs-muted">
                     {formType === 'memorial'
                       ? 'Memorial notices use respectful attendance wording and disable reactions and emoji prompts.'
