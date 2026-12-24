@@ -891,9 +891,14 @@
           "type": "string",
           "maxLength": 254
         },
+        "inviteeUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Target GeoSmart account UID for direct in-app branch invitations (shareMode='account')"
+        },
         "shareMode": {
           "type": "string",
-          "enum": ["email", "link"],
+          "enum": ["email", "link", "account"],
           "maxLength": 16
         },
         "branchId": {

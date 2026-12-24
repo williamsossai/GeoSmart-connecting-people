@@ -155,6 +155,7 @@ export async function loadUserNotificationsFs(options: {
     memberships,
     isPlaceApprover,
     receivedFamilyInvitesSnap,
+    receivedDirectFamilyInvitesSnap,
     pendingStewardInvites,
     myStewardRequests,
   ] = await Promise.all([
@@ -174,6 +175,15 @@ export async function loadUserNotificationsFs(options: {
           query(
             collection(db, 'familyInvitations'),
             where('inviteeEmail', '==', emailLower),
+            limit(25),
+          ),
+        ).catch(() => null)
+      : Promise.resolve(null),
+    familyInvitationsEnabled
+      ? getDocs(
+          query(
+            collection(db, 'familyInvitations'),
+            where('inviteeUid', '==', uid),
             limit(25),
           ),
         ).catch(() => null)
@@ -282,26 +292,32 @@ export async function loadUserNotificationsFs(options: {
 
   // 3. Pending family invitations (branch & family group)
   if (familyInvitationsEnabled) {
-    if (receivedFamilyInvitesSnap) {
-      for (const d of receivedFamilyInvitesSnap.docs) {
-        const data = d.data() as Record<string, unknown>;
-        const status = String(data.status || '');
-        const inviterUid = String(data.inviterUid || '');
-        const expMs = toMs(data.expiresAt);
-        if (status !== 'pending' || inviterUid === uid || (expMs > 0 && expMs <= now)) continue;
-        const ms = toMs(data.createdAt);
-        const inviterName = String(data.inviterName || 'A family member');
-        items.push({
-          id: `fam-inv:${d.id}`,
-          kind: 'family_invitation',
-          title: `${inviterName} invited you to a family tree`,
-          subtitle: 'Tap to review this family invitation',
-          createdAtMs: ms,
-          createdAtIso: toIso(data.createdAt),
-          isActionRequired: true,
-          isUnread: true,
-        });
-      }
+    const seenInviteIds = new Set<string>();
+    const combinedInviteDocs = [
+      ...(receivedFamilyInvitesSnap?.docs || []),
+      ...(receivedDirectFamilyInvitesSnap?.docs || []),
+    ];
+    for (const d of combinedInviteDocs) {
+      if (seenInviteIds.has(d.id)) continue;
+      seenInviteIds.add(d.id);
+      const data = d.data() as Record<string, unknown>;
+      const status = String(data.status || '');
+      const inviterUid = String(data.inviterUid || '');
+      const expMs = toMs(data.expiresAt);
+      if (status !== 'pending' || inviterUid === uid || (expMs > 0 && expMs <= now)) continue;
+      const ms = toMs(data.createdAt);
+      const inviterName = String(data.inviterName || 'A family member');
+      const branchLabel = String(data.branchLabel || '').trim();
+      items.push({
+        id: `fam-inv:${d.id}`,
+        kind: 'family_invitation',
+        title: `${inviterName} shared ${branchLabel ? `"${branchLabel}"` : 'a family branch'} with you`,
+        subtitle: 'Tap to review and accept or decline',
+        createdAtMs: ms,
+        createdAtIso: toIso(data.createdAt),
+        isActionRequired: true,
+        isUnread: true,
+      });
     }
 
     for (const grpInv of groupInvites) {
