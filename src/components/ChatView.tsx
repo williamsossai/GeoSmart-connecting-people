@@ -17,6 +17,7 @@ import {
   formatMessageTime,
   getDateDayKey,
 } from './MessagingShared.tsx';
+import { ZoomablePhotoStage } from './ZoomablePhotoStage.tsx';
 import {
   buildCommunityConvId,
   buildDirectConvId,
@@ -753,28 +754,32 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </form>
       </footer>
 
-      {/* Simple photo lightbox */}
+      {/* Photo lightbox with focal-point tap-to-zoom */}
       {lightboxUrl && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Shared photo"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-gs-text/80 p-4"
-          onClick={() => setLightboxUrl(null)}
+          className="fixed inset-0 z-50 flex flex-col bg-black/90 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLightboxUrl(null);
+          }}
         >
-          <button
-            type="button"
-            onClick={() => setLightboxUrl(null)}
-            aria-label="Close photo"
-            className="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-gs-surface text-gs-text"
-          >
-            <X className="h-5 w-5" />
-          </button>
-          <img
+          <div className="flex items-center justify-end px-4 py-3 sm:px-6">
+            <button
+              type="button"
+              onClick={() => setLightboxUrl(null)}
+              aria-label="Close photo"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+          <ZoomablePhotoStage
             src={lightboxUrl}
             alt="Shared photo enlarged"
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[85vh] max-w-full rounded-xl object-contain"
+            onBackdropClick={() => setLightboxUrl(null)}
+            className="p-3 sm:p-6"
           />
         </div>
       )}

@@ -894,11 +894,15 @@ export const PrivacyToolsView: React.FC<PrivacyToolsViewProps> = ({
                     const isRevokingInv = busyActionKey === `revoke-inv:${invKey}`;
                     const recipientText = inv.inviteeEmail
                       ? inv.inviteeEmail
-                      : `${inv.personName || 'Relative'} (invitation link)`;
+                      : inv.shareMode === 'account'
+                        ? inv.personName || 'GeoSmart relative'
+                        : `${inv.personName || 'Relative'} (invitation link)`;
                     const modeText =
-                      inv.shareMode === 'link'
-                        ? 'Pending shareable link'
-                        : 'Pending email invitation';
+                      inv.shareMode === 'account'
+                        ? 'Direct GeoSmart share'
+                        : inv.shareMode === 'link'
+                          ? 'Pending shareable link'
+                          : 'Pending email invitation';
 
                     return (
                       <li

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from './AuthContext.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
+import { ZoomablePhotoStage } from './ZoomablePhotoStage.tsx';
 import {
   getAccessibleWallBranchesFs,
   getBranchWallPhotoFallbackFs,
@@ -2029,29 +2030,24 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               </div>
 
               {/* Main media stage */}
-              <div
-                className={
-                  photoZoomed
-                    ? 'flex min-h-0 flex-1 overflow-auto p-3 sm:p-6'
-                    : 'flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6'
-                }
-                onClick={(e) => {
-                  if (e.target === e.currentTarget) closeViewer();
-                }}
-              >
-                {selectedFeedItem.media.mediaType === 'photo' ? (
-                  activeMediaUrl ? (
-                    <img
-                      src={activeMediaUrl}
-                      alt={selectedFeedItem.title || `${selectedFeedItem.authorName} shared a photo`}
-                      onClick={() => setPhotoZoomed((z) => !z)}
-                      className={
-                        photoZoomed
-                          ? 'm-auto max-w-none cursor-zoom-out rounded-xl object-contain shadow-2xl'
-                          : 'max-h-full max-w-full h-auto w-auto cursor-zoom-in rounded-xl object-contain shadow-2xl'
-                      }
-                    />
-                  ) : activeMediaLoading ? (
+              {selectedFeedItem.media.mediaType === 'photo' && activeMediaUrl ? (
+                <ZoomablePhotoStage
+                  src={activeMediaUrl}
+                  alt={selectedFeedItem.title || `${selectedFeedItem.authorName} shared a photo`}
+                  zoomed={photoZoomed}
+                  onZoomChange={setPhotoZoomed}
+                  onBackdropClick={closeViewer}
+                  className="p-3 sm:p-6"
+                />
+              ) : (
+                <div
+                  className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) closeViewer();
+                  }}
+                >
+                  {selectedFeedItem.media.mediaType === 'photo' ? (
+                    activeMediaLoading ? (
                     <div className="flex flex-col items-center gap-2 text-white/80">
                       <ImageIcon className="h-8 w-8 animate-pulse" aria-hidden="true" />
                       <span className="text-[14px]">Loading photo…</span>
@@ -2101,7 +2097,8 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                     </button>
                   </div>
                 )}
-              </div>
+                </div>
+              )}
 
               {/* Caption & full details panel */}
               <div className="max-h-[30vh] overflow-y-auto border-t border-white/10 bg-gs-surface px-4 py-3.5 text-gs-text sm:px-6">
