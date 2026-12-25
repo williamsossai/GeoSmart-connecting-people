@@ -89,17 +89,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const loadVerifiedUserOverview = async (user: User): Promise<boolean> => {
+  const loadVerifiedUserOverview = async (
+    user: User,
+    options?: { hasCachedOverview?: boolean },
+  ): Promise<boolean> => {
     try {
-      await ensureUserDocumentFs(user);
+      const ensuredDoc = await ensureUserDocumentFs(user);
       void triggerWelcomeEmailIfEligible(user);
-      const data = await getUserOverviewFs(user.uid);
+      const data = await getUserOverviewFs(user.uid, ensuredDoc);
       setServiceError(null);
       setUserOverview(data);
       void saveOfflineOverview(user.uid, data);
       return true;
     } catch (err) {
       console.error('Failed to load Firestore user overview:', err);
+      if (options?.hasCachedOverview) {
+        return true;
+      }
       const offlineOverview = await getOfflineOverview<GeoSmartOverview>(user.uid);
       if (offlineOverview && !navigator.onLine) {
         setUserOverview(offlineOverview);
@@ -146,8 +152,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     localStorage.removeItem(LEGACY_SESSION_KEY);
+    let authRunId = 0;
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      const runId = ++authRunId;
       if (user) {
         setOfflineUserScope(user.uid);
         setCurrentUser(user);
@@ -162,13 +170,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         setEmailVerificationRequired(false);
+
+        // Hydrate immediately from the encrypted local snapshot so returning users
+        // enter the app right away while live Firestore data refreshes in the background.
+        const cachedOverview = await getOfflineOverview<GeoSmartOverview>(user.uid);
+        if (runId !== authRunId) return;
+
+        if (cachedOverview) {
+          setUserOverview(cachedOverview);
+          setServiceError(null);
+          setLoading(false);
+          void user
+            .getIdToken()
+            .then((token) => {
+              if (runId === authRunId) setIdToken(token);
+            })
+            .catch(() => undefined);
+          void loadVerifiedUserOverview(user, { hasCachedOverview: true });
+          return;
+        }
+
         try {
-          const token = await user.getIdToken();
-          setIdToken(token);
-          await loadVerifiedUserOverview(user);
+          const tokenPromise = user
+            .getIdToken()
+            .then((token) => {
+              if (runId === authRunId) setIdToken(token);
+            })
+            .catch((error) => {
+              console.warn('Could not prefetch auth ID token:', error);
+            });
+          await Promise.all([tokenPromise, loadVerifiedUserOverview(user)]);
         } catch (error) {
           console.error('Error initializing signed-in user session:', error);
           const offlineOverview = await getOfflineOverview<GeoSmartOverview>(user.uid);
+          if (runId !== authRunId) return;
           if (offlineOverview) {
             setUserOverview(offlineOverview);
             setServiceError(null);
@@ -176,7 +211,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setServiceError('Your account is signed in, but GeoSmart could not verify your session. Reconnect and try again.');
           }
         }
-        setLoading(false);
+        if (runId === authRunId) {
+          setLoading(false);
+        }
       } else {
         setOfflineUserScope(null);
         setCurrentUser(null);
@@ -188,7 +225,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      authRunId += 1;
+      unsubscribe();
+    };
   }, []);
 
   const handleSignInWithGoogle = async () => {
