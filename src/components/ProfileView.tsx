@@ -614,19 +614,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setSaving(true);
     try {
       const nextDisplayName = `${editFirstName.trim()} ${editLastName.trim()}`.trim();
-      await updateUserProfileFs(currentUser.uid, {
-        firstName: editFirstName.trim(),
-        lastName: editLastName.trim(),
-        tagline: editTagline.trim(),
-        gender: editGender,
-      });
-      await persistHeader({
-        displayName: nextDisplayName,
-        tagline: editTagline.trim(),
-      });
-      await refreshOverview();
+      await Promise.all([
+        updateUserProfileFs(currentUser.uid, {
+          firstName: editFirstName.trim(),
+          lastName: editLastName.trim(),
+          tagline: editTagline.trim(),
+          gender: editGender,
+        }),
+        persistHeader({
+          displayName: nextDisplayName,
+          tagline: editTagline.trim(),
+        }),
+      ]);
       setEditingSection(null);
       showTempFeedback('success', 'Saved');
+      void refreshOverview();
     } catch {
       showTempFeedback('error', "We couldn't save that. Check your connection and try again.");
     } finally {
@@ -641,21 +643,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     try {
       const cleanedLangs = normalizeLanguagesList(editLanguages);
       const audience = getSectionAudience('about');
-      await updateUserProfileFs(currentUser.uid, {
-        bio: editBio.trim(),
-        languages: cleanedLangs,
-      });
-      const rec = await saveProfileSectionFs(currentUser.uid, 'about', {
-        audience,
-        bio: editBio.trim(),
-        languages: cleanedLangs,
-      });
+      const [, rec] = await Promise.all([
+        updateUserProfileFs(currentUser.uid, {
+          bio: editBio.trim(),
+          languages: cleanedLangs,
+        }),
+        saveProfileSectionFs(currentUser.uid, 'about', {
+          audience,
+          bio: editBio.trim(),
+          languages: cleanedLangs,
+        }),
+      ]);
       const nextSections = { ...sectionsMap, about: rec };
       setSectionsMap(nextSections);
-      await persistHeader({ nextSections });
-      await refreshOverview();
       setEditingSection(null);
       showTempFeedback('success', 'Saved');
+      void persistHeader({ nextSections });
+      void refreshOverview();
     } catch {
       showTempFeedback('error', "We couldn't save that. Check your connection and try again.");
     } finally {
@@ -673,27 +677,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       const cleanCity = editCurrentCity.trim();
       const nextOriginSummary = [cleanOrigin, cleanCountry].filter(Boolean).join(', ');
       const audience = getSectionAudience('places');
-      await updateUserProfileFs(currentUser.uid, {
-        originSummary: nextOriginSummary,
-        currentCity: cleanCity,
-        currentResidenceSummary: cleanCity,
-      });
-      const rec = await saveProfileSectionFs(currentUser.uid, 'places', {
-        audience,
-        originPlace: cleanOrigin,
-        originCountry: cleanCountry,
-        currentCity: cleanCity,
-      });
+      const [, rec] = await Promise.all([
+        updateUserProfileFs(currentUser.uid, {
+          originSummary: nextOriginSummary,
+          currentCity: cleanCity,
+          currentResidenceSummary: cleanCity,
+        }),
+        saveProfileSectionFs(currentUser.uid, 'places', {
+          audience,
+          originPlace: cleanOrigin,
+          originCountry: cleanCountry,
+          currentCity: cleanCity,
+        }),
+      ]);
       const nextSections = { ...sectionsMap, places: rec };
       setSectionsMap(nextSections);
-      await persistHeader({
+      setEditingSection(null);
+      showTempFeedback('success', 'Saved');
+      void persistHeader({
         placeOfOriginName: cleanOrigin,
         placeOfOriginCountry: cleanCountry,
         nextSections,
       });
-      await refreshOverview();
-      setEditingSection(null);
-      showTempFeedback('success', 'Saved');
+      void refreshOverview();
     } catch {
       showTempFeedback('error', "We couldn't save that. Check your connection and try again.");
     } finally {
@@ -707,19 +713,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     try {
       const cleanTraits = normalizeUserTraitsList(editTraits);
       const audience = getSectionAudience('traits');
-      await updateUserProfileFs(currentUser.uid, {
-        traits: cleanTraits,
-      });
-      const rec = await saveProfileSectionFs(currentUser.uid, 'traits', {
-        audience,
-        items: cleanTraits.map((t) => t.name),
-      });
+      const [, rec] = await Promise.all([
+        updateUserProfileFs(currentUser.uid, {
+          traits: cleanTraits,
+        }),
+        saveProfileSectionFs(currentUser.uid, 'traits', {
+          audience,
+          items: cleanTraits.map((t) => t.name),
+        }),
+      ]);
       const nextSections = { ...sectionsMap, traits: rec };
       setSectionsMap(nextSections);
-      await persistHeader({ nextSections });
-      await refreshOverview();
       setEditingSection(null);
       showTempFeedback('success', 'Saved');
+      void persistHeader({ nextSections });
+      void refreshOverview();
     } catch {
       showTempFeedback('error', "We couldn't save that. Check your connection and try again.");
     } finally {
@@ -743,25 +751,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       }
       const cleanHighlights = normalizeLifeHighlightsList(nextList);
       const audience = getSectionAudience('highlights');
-      await updateUserProfileFs(currentUser.uid, {
-        lifeHighlights: cleanHighlights,
-        occupation: editWork.trim() || userOverview?.profile?.occupation || '',
-      });
-      const rec = await saveProfileSectionFs(currentUser.uid, 'highlights', {
-        audience,
-        work: editWork.trim(),
-        school: editSchool.trim(),
-        items: cleanHighlights.map(formatHighlightEntry),
-      });
+      const [, rec] = await Promise.all([
+        updateUserProfileFs(currentUser.uid, {
+          lifeHighlights: cleanHighlights,
+          occupation: editWork.trim() || userOverview?.profile?.occupation || '',
+        }),
+        saveProfileSectionFs(currentUser.uid, 'highlights', {
+          audience,
+          work: editWork.trim(),
+          school: editSchool.trim(),
+          items: cleanHighlights.map(formatHighlightEntry),
+        }),
+      ]);
       const nextSections = { ...sectionsMap, highlights: rec };
       setSectionsMap(nextSections);
-      await persistHeader({ nextSections });
-      await refreshOverview();
       setEditingSection(null);
       setNewHlTitle('');
       setNewHlPeriod('');
       setNewHlDetail('');
       showTempFeedback('success', 'Saved');
+      void persistHeader({ nextSections });
+      void refreshOverview();
     } catch {
       showTempFeedback('error', "We couldn't save that. Check your connection and try again.");
     } finally {
@@ -775,22 +785,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     photoAudience: ProfileAudienceLevel;
   }) => {
     if (!currentUser?.uid) return;
-    await updateUserAvatarFs(currentUser.uid, {
-      avatarUrl: next.avatarUrl,
-      avatarStyle: next.avatarStyle,
-    });
-    const savedAud = await saveProfilePhotoAudienceFs(currentUser.uid, next.photoAudience, {
-      avatarUrl: next.avatarUrl,
-      avatarStyle: next.avatarStyle,
-    });
+    const [, savedAud] = await Promise.all([
+      updateUserAvatarFs(currentUser.uid, {
+        avatarUrl: next.avatarUrl,
+        avatarStyle: next.avatarStyle,
+      }),
+      saveProfilePhotoAudienceFs(currentUser.uid, next.photoAudience, {
+        avatarUrl: next.avatarUrl,
+        avatarStyle: next.avatarStyle,
+      }),
+    ]);
     setSavedPhotoAudience(savedAud);
-    await persistHeader({
+    showTempFeedback('success', 'Saved');
+    void persistHeader({
       avatarUrl: next.avatarUrl || '',
       avatarStyle: next.avatarStyle,
       photoAudience: savedAud,
     });
-    await refreshOverview();
-    showTempFeedback('success', 'Saved');
+    void refreshOverview();
   };
 
   const isPreview = previewViewer !== 'owner';

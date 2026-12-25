@@ -590,8 +590,8 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
         setSuccessMsg(`Updated relative in "${sharedBranchModal.branch.branchLabel}".`);
       }
       setSharedBranchModal(null);
-      await loadFamilyData();
       setTimeout(() => setSuccessMsg(null), 4000);
+      void loadFamilyData({ silent: true });
     } catch (err: any) {
       setSbError(formatFirestoreUiError(err, 'Failed to save shared branch change.'));
     } finally {
@@ -600,9 +600,11 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
   };
 
   // Load Tree, Members, Shared Branches, Owner Contributions, Child Profiles & Incoming Kin Suggestions
-  const loadFamilyData = async (): Promise<FamilyTreeGraph | null> => {
+  const loadFamilyData = async (options?: { silent?: boolean }): Promise<FamilyTreeGraph | null> => {
     if (!currentUser?.uid) return null;
-    setLoading(true);
+    if (!options?.silent) {
+      setLoading(true);
+    }
     try {
       const [tData, lData, sbData, ownedContribs, gChildren, cfChildren, clChildren, incomingSuggestions] = await Promise.all([
         getUserFamilyTreeFs(currentUser.uid),
@@ -637,7 +639,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
       setErrorMsg('Failed to load family connections.');
       return null;
     } finally {
-      setLoading(false);
+      if (!options?.silent) {
+        setLoading(false);
+      }
     }
   };
 
@@ -651,11 +655,10 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
         branchKey: contrib.branchKey,
         memberId: contrib.member.id,
       });
-      await loadFamilyData();
-      await refreshOverview();
       const name = `${contrib.member.firstName} ${contrib.member.lastName}`.trim();
       setSuccessMsg(`Saved ${name} to your main family tree.`);
       setTimeout(() => setSuccessMsg(null), 5000);
+      void Promise.all([loadFamilyData({ silent: true }), refreshOverview()]);
     } catch (err) {
       setErrorMsg(formatFirestoreUiError(err, 'Could not save this relative to your tree.'));
     } finally {
@@ -673,10 +676,10 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
         branchKey: contrib.branchKey,
         memberId: contrib.member.id,
       });
-      await loadFamilyData();
       const name = `${contrib.member.firstName} ${contrib.member.lastName}`.trim();
       setSuccessMsg(`Removed ${name} from "${contrib.branchLabel}".`);
       setTimeout(() => setSuccessMsg(null), 5000);
+      void loadFamilyData({ silent: true });
     } catch (err) {
       setErrorMsg(formatFirestoreUiError(err, 'Could not remove this relative right now.'));
     } finally {
@@ -763,12 +766,11 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
     try {
       await addFamilyMemberFs(currentUser.uid, payload);
       clearFormDraft(currentUser.uid, FAMILY_DRAFT_KEY);
-      await loadFamilyData();
-      await refreshOverview();
       setShowAddModal(false);
       resetAddForm();
       setSuccessMsg('Family member connected successfully.');
       setTimeout(() => setSuccessMsg(null), 4000);
+      void Promise.all([loadFamilyData({ silent: true }), refreshOverview()]);
     } catch (err: any) {
       if (isLikelyNetworkFailure(err)) {
         await enqueueOfflineMutation(currentUser.uid, {
@@ -797,11 +799,10 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
 
     try {
       await removeRelationshipFs(currentUser.uid, relationshipIdOrPersonId);
-      await loadFamilyData();
-      await refreshOverview();
       setSelectedNode(null);
       setSuccessMsg(`Disconnected ${memberName} from your family tree.`);
       setTimeout(() => setSuccessMsg(null), 3500);
+      void Promise.all([loadFamilyData({ silent: true }), refreshOverview()]);
     } catch (err: any) {
       console.error('Error removing connection:', err);
       setErrorMsg(formatFirestoreUiError(err, 'Failed to remove connection.'));
@@ -1246,9 +1247,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
               });
               setSelectedNode(null);
               setSelectedNodeEditMode(false);
-              await loadFamilyData();
               setSuccessMsg(`Removed ${name} from the shared branch.`);
               setTimeout(() => setSuccessMsg(null), 4000);
+              void loadFamilyData({ silent: true });
             }}
             onLeaveSharedBranch={async (branchKey, permissionId, branchLabel) => {
               if (!currentUser?.uid) return;
@@ -1261,9 +1262,9 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
               if (selectedBranchKey === branchKey) {
                 setSelectedBranchKey('own');
               }
-              await loadFamilyData();
               setSuccessMsg(`Left "${branchLabel}".`);
               setTimeout(() => setSuccessMsg(null), 4000);
+              void loadFamilyData({ silent: true });
             }}
             onAdoptOwnedContribution={async (branchKey, memberId) => {
               const target = ownedBranchContributions.find(
@@ -1316,14 +1317,13 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
               });
             }}
             onUpdated={async () => {
-              const nextTree = await loadFamilyData();
+              const nextTree = await loadFamilyData({ silent: true });
               if (nextTree) {
                 setSelectedNode((prev) =>
                   prev ? nextTree.nodes.find((n) => n.personId === prev.personId) || prev : null,
                 );
               }
-              await refreshOverview();
-              await refreshInvitationNotifications();
+              void Promise.all([refreshOverview(), refreshInvitationNotifications()]);
             }}
             onRemove={handleRemove}
           />
@@ -1635,9 +1635,11 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                     setSuccessMsg(feedbackMessage);
                     setTimeout(() => setSuccessMsg(null), 6000);
                   }
-                  await loadFamilyData();
-                  await refreshOverview();
-                  await refreshInvitationNotifications();
+                  void Promise.all([
+                    loadFamilyData({ silent: true }),
+                    refreshOverview(),
+                    refreshInvitationNotifications(),
+                  ]);
                 }}
               />
 
@@ -2198,8 +2200,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 <KinSuggestionsInbox
                   uid={currentUser.uid}
                   onAccepted={async () => {
-                    await loadFamilyData();
-                    await refreshOverview();
+                    void Promise.all([loadFamilyData({ silent: true }), refreshOverview()]);
                   }}
                 />
               </Suspense>
@@ -2231,9 +2232,11 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
                 setSuccessMsg(feedbackMessage);
                 setTimeout(() => setSuccessMsg(null), 6000);
               }
-              await loadFamilyData();
-              await refreshOverview();
-              await refreshInvitationNotifications();
+              void Promise.all([
+                loadFamilyData({ silent: true }),
+                refreshOverview(),
+                refreshInvitationNotifications(),
+              ]);
             }}
           />
         </Suspense>
@@ -2252,8 +2255,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
             editingChild={editingChild}
             connectedMembers={members}
             onSaved={async () => {
-              await loadFamilyData();
-              await refreshOverview();
+              void Promise.all([loadFamilyData({ silent: true }), refreshOverview()]);
             }}
           />
         </Suspense>
@@ -2274,8 +2276,7 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
             onClose={() => setReviewingChild(null)}
             onCompleted={async () => {
               setReviewingChild(null);
-              await loadFamilyData();
-              await refreshOverview();
+              void Promise.all([loadFamilyData({ silent: true }), refreshOverview()]);
             }}
           />
         </Suspense>

@@ -231,7 +231,7 @@ export const PrivacyToolsView: React.FC<PrivacyToolsViewProps> = ({
       ]);
       setConsentRecords(consents);
       setCommunityMemberships(memberships);
-      await refreshOverview();
+      void refreshOverview();
       window.dispatchEvent(new CustomEvent('geosmart:community-privacy-changed'));
       showTempFeedback(
         'success',
