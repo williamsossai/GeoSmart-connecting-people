@@ -1489,27 +1489,16 @@ export const FamilyView: React.FC<FamilyViewProps> = ({
               )}
 
               {activeSharedBranch && activeSharedBranchPerspective && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gs-border bg-gs-surface px-4 py-3">
-                  <div className="min-w-0">
-                    <h2 className="text-[14px] font-bold text-gs-text truncate">
-                      {activeSharedBranch.branchLabel}
-                    </h2>
-                    <p className="text-[12px] text-gs-muted">
-                      Shared by {activeSharedBranch.ownerName}
-                      {activeSharedBranchPerspective.perspectiveMode === 'viewer'
-                        ? ' · Shown from your place in the family'
-                        : ` · Shown relative to ${activeSharedBranch.ownerName}`}
-                    </p>
-                  </div>
-                  {(activeSharedBranch.myPermission === 'add' || activeSharedBranch.myPermission === 'edit') && (
-                    <button
-                      type="button"
-                      onClick={() => openSharedBranchModal('add', activeSharedBranch)}
-                      className="min-h-11 rounded-[22px] bg-gs-green px-4 text-xs font-bold text-white hover:opacity-95 transition shrink-0"
-                    >
-                      + Add relative
-                    </button>
-                  )}
+                <div className="rounded-2xl border border-gs-border bg-gs-surface px-4 py-3">
+                  <h2 className="text-[14px] font-bold text-gs-text truncate">
+                    {activeSharedBranch.branchLabel}
+                  </h2>
+                  <p className="text-[12px] text-gs-muted">
+                    Shared by {activeSharedBranch.ownerName}
+                    {activeSharedBranchPerspective.perspectiveMode === 'viewer'
+                      ? ' · Shown from your place in the family'
+                      : ` · Shown relative to ${activeSharedBranch.ownerName}`}
+                  </p>
                 </div>
               )}
 

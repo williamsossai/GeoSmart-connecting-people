@@ -415,36 +415,42 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
           : 'rounded-2xl border border-gs-border'
       }`}
     >
-      {/* Top-right 44x44 chart controls */}
+      {/* Single compact chart control bar (top-right) */}
       {hasAnyVisibleNode && (
-        <div className="absolute right-2 top-2 z-20 flex flex-col gap-2">
+        <div
+          role="group"
+          aria-label="Chart controls"
+          className="absolute right-2.5 top-2.5 z-20 inline-flex items-center overflow-hidden rounded-xl border border-gs-border bg-gs-surface/95 backdrop-blur-sm divide-x divide-gs-border"
+        >
+          <button
+            type="button"
+            onClick={handleZoomOut}
+            aria-label="Zoom out"
+            title="Zoom out"
+            className="flex h-11 w-11 items-center justify-center text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gs-green"
+          >
+            <Minus className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={handleZoomIn}
+            aria-label="Zoom in"
+            title="Zoom in"
+            className="flex h-11 w-11 items-center justify-center text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gs-green"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+          </button>
           {!isFullScreen && (
             <button
               type="button"
               onClick={() => setFullScreen(true)}
               aria-label="View chart in full screen"
               title="Full screen"
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
+              className="flex h-11 w-11 items-center justify-center text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gs-green"
             >
               <Maximize2 className="h-4 w-4" aria-hidden="true" />
             </button>
           )}
-          <button
-            type="button"
-            onClick={handleZoomIn}
-            aria-label="Zoom in"
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
-          >
-            <Plus className="h-5 w-5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={handleZoomOut}
-            aria-label="Zoom out"
-            className="flex h-11 w-11 items-center justify-center rounded-full border border-gs-border bg-gs-surface text-gs-text hover:bg-gs-field transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gs-green"
-          >
-            <Minus className="h-5 w-5" aria-hidden="true" />
-          </button>
         </div>
       )}
 
@@ -458,10 +464,10 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
         className={`relative overflow-auto ${
           isFullScreen
             ? hasAnyVisibleNode
-              ? 'flex-1 p-4 pr-16 pb-10 sm:p-8'
+              ? 'flex-1 px-4 pt-16 pb-10 sm:px-8 sm:pt-16'
               : 'flex-1 p-6 flex items-center justify-center'
             : hasAnyVisibleNode
-              ? 'p-3 pr-14 pb-6 sm:p-8 min-h-[350px] max-h-[68dvh]'
+              ? 'px-3 pt-16 pb-6 sm:px-8 sm:pt-16 min-h-[350px] max-h-[68dvh]'
               : 'p-6 min-h-[220px] flex items-center justify-center'
         } bg-gs-surface touch-pan-x touch-pan-y`}
       >
@@ -538,12 +544,6 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
                           />
                         );
                       })()}
-
-                      {showSelf && visibleSpouses.length > 0 && (
-                        <div aria-hidden="true" className="flex items-center self-center">
-                          <div className="h-0.5 w-3 rounded-full bg-gs-green/50" />
-                        </div>
-                      )}
 
                       {visibleSpouses.map((node) => {
                         const hl = getHighlight(node);
@@ -710,21 +710,9 @@ export const FamilyTreeCanvas: React.FC<FamilyTreeCanvasProps> = ({
     <div className="space-y-3">
       {chartSurface}
 
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[13px] text-gs-muted">
-          Pinch to zoom. Tap a person to open their profile.
-        </p>
-        {hasAnyVisibleNode && (
-          <button
-            type="button"
-            onClick={() => setFullScreen(true)}
-            className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-semibold text-gs-green hover:bg-gs-green-tint transition focus-visible:outline-2 focus-visible:outline-gs-green"
-          >
-            <Maximize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Full screen</span>
-          </button>
-        )}
-      </div>
+      <p className="text-[13px] text-gs-muted">
+        Pinch to zoom. Tap a person to open their profile.
+      </p>
     </div>
   );
 };

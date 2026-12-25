@@ -4,10 +4,10 @@ import {
   BookOpen,
   Briefcase,
   Check,
+  ChevronDown,
   ChevronRight,
   Clock,
   Compass,
-  Lock,
   MapPin,
   Search,
   Share2,
@@ -22,7 +22,6 @@ import {
   dismissPersonSuggestionFs,
   getCommunityWorkspaceFs,
   getKinshipDiscoverySuggestionsFs,
-  getSuggestMeToPeopleFs,
   getUserPlacesFs,
   listEnabledPublicProfilesFs,
   listMyCommunityMembershipsFs,
@@ -33,7 +32,6 @@ import {
   listPublicPlacesFs,
   searchCommunityDiscoveriesFs,
   sendConnectionRequestFs,
-  setSuggestMeToPeopleFs,
   submitOpportunityEnquiryFs,
   submitPlaceFactFs,
 } from '../lib/firestore-repo.ts';
@@ -309,8 +307,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const [incomingConnectionRequests, setIncomingConnectionRequests] = useState<
     ConnectionRequestRecord[]
   >([]);
-  const [suggestMeEnabled, setSuggestMeEnabled] = useState(false);
-  const [savingSuggestMe, setSavingSuggestMe] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [selectedPlace, setSelectedPlace] = useState<DiscoverPlaceItem | null>(null);
@@ -373,7 +369,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         incoming: [] as ConnectionRequestRecord[],
         outgoing: [] as ConnectionRequestRecord[],
       })),
-      getSuggestMeToPeopleFs(uid).catch(() => false),
     ])
       .then(
         async ([
@@ -386,7 +381,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           loadedKin,
           loadedPeopleSugs,
           loadedConnReqs,
-          loadedSuggestMe,
         ]) => {
           if (cancelled) return;
           setUserPlaces(loadedPlaces);
@@ -399,7 +393,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           setIncomingConnectionRequests(
             loadedConnReqs.incoming.filter((r) => r.status === 'pending'),
           );
-          setSuggestMeEnabled(loadedSuggestMe);
 
           const confirmedMemberships = loadedMemberships.filter(
             (m) => m.membership.status === 'confirmed',
@@ -893,27 +886,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       setPeopleError(formatFirestoreUiError(err, 'Could not dismiss suggestion.'));
     } finally {
       setPeopleBusyUid(null);
-    }
-  };
-
-  const handleToggleSuggestMe = async () => {
-    if (!currentUser?.uid || savingSuggestMe) return;
-    const next = !suggestMeEnabled;
-    setSavingSuggestMe(true);
-    setPeopleError(null);
-    try {
-      await setSuggestMeToPeopleFs(currentUser.uid, next);
-      setSuggestMeEnabled(next);
-      setPeopleNotice(
-        next
-          ? 'You can now be suggested to people who share a place or community with you.'
-          : 'You are hidden from People you may know suggestions.',
-      );
-      window.setTimeout(() => setPeopleNotice(null), 4000);
-    } catch (err) {
-      setPeopleError(formatFirestoreUiError(err, 'Could not update suggestion setting.'));
-    } finally {
-      setSavingSuggestMe(false);
     }
   };
 
@@ -1853,36 +1825,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             </span>
           </button>
 
-          {/* Privacy note + inline opt-in toggle for "Suggest me to people who may know me" */}
-          <div className="rounded-2xl border border-gs-border bg-gs-field p-3.5 space-y-2.5">
-            <div className="flex items-center gap-2.5 text-[13px] text-gs-muted">
-              <Lock className="h-4 w-4 shrink-0 text-gs-green" aria-hidden="true" />
-              <span>Only people who chose to be visible appear. Phone contacts are never read.</span>
-            </div>
-            <div className="flex items-center justify-between gap-3 border-t border-gs-border pt-2.5">
-              <span className="text-[13px] font-semibold text-gs-text">
-                Suggest me to people who may know me
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={suggestMeEnabled}
-                aria-label="Suggest me to people who may know me"
-                disabled={savingSuggestMe}
-                onClick={() => void handleToggleSuggestMe()}
-                className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-60 ${
-                  suggestMeEnabled ? 'bg-gs-green' : 'bg-gs-border'
-                }`}
-              >
-                <span
-                  className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-transform ${
-                    suggestMeEnabled ? 'left-6' : 'left-1'
-                  }`}
-                />
-              </button>
-            </div>
-          </div>
-
           {peopleNotice && (
             <div
               role="status"
@@ -2020,7 +1962,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             <div className="min-w-0 flex-1 space-y-0.5">
               <h2 className="text-[15px] font-bold text-gs-text">Not on GeoSmart yet?</h2>
               <p className="text-[13px] text-gs-muted">
-                Share a link to invite friends, neighbours or relatives. Phone contacts are never read.
+                Share a link to invite friends, neighbours or relatives.
               </p>
               {inviteStatus && (
                 <p role="status" className="pt-1 text-[13px] font-semibold text-gs-success-fg">
@@ -2041,30 +1983,31 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       ) : (
         /* ============================ OPPORTUNITIES VIEW ============================ */
         <div className="space-y-4">
-          {/* Single "Type of ask" filter */}
-          <div className="space-y-2">
-            <p className="text-[12px] font-bold uppercase tracking-[0.04em] text-gs-muted">
+          {/* Single "Type of ask" filter dropdown (defaults to All) */}
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+            <label
+              htmlFor="discover-opportunity-ask-filter"
+              className="text-[13px] font-semibold text-gs-muted whitespace-nowrap"
+            >
               Type of ask
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              {ASK_FILTERS.map((f) => {
-                const active = askFilter === f.id;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setAskFilter(f.id)}
-                    className={`min-h-11 rounded-[22px] px-3.5 text-[13px] whitespace-nowrap transition ${
-                      active
-                        ? 'border border-gs-green bg-gs-green font-bold text-white'
-                        : 'border border-gs-border bg-gs-surface font-semibold text-gs-text hover:bg-gs-bg'
-                    }`}
-                  >
+            </label>
+            <div className="relative w-full sm:w-auto sm:min-w-[210px]">
+              <select
+                id="discover-opportunity-ask-filter"
+                value={askFilter}
+                onChange={(e) => setAskFilter(e.target.value as OpportunityAskFilter)}
+                className="min-h-11 w-full appearance-none rounded-xl border border-gs-border bg-gs-surface pl-3.5 pr-9 text-[14px] font-semibold text-gs-text transition focus:border-gs-green focus:outline-none focus-visible:ring-2 focus-visible:ring-gs-green/30"
+              >
+                {ASK_FILTERS.map((f) => (
+                  <option key={f.id} value={f.id}>
                     {f.label}
-                  </button>
-                );
-              })}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gs-muted"
+                aria-hidden="true"
+              />
             </div>
           </div>
 
