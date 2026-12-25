@@ -11,7 +11,6 @@ import {
 import { ConnectivityBanner } from './components/ConnectivityBanner.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { LanguageSelector } from './components/LanguageSelector.tsx';
-import { DiscoverView } from './components/DiscoverView.tsx';
 import { ShellSearchPanel } from './components/ShellSearchPanel.tsx';
 import { useTranslation } from './i18n/LanguageContext.tsx';
 import {
@@ -79,11 +78,15 @@ import type { PersonProfileTarget } from './components/PersonProfileView.tsx';
 import type { ConnectFlowTarget } from './components/HowDoYouKnowView.tsx';
 import type { ProfilePreviewViewer } from './components/ProfileView.tsx';
 import type { StewardRequestPrefill } from './components/StewardRequestFlow.tsx';
-import { ConnectionsView } from './components/ConnectionsView.tsx';
-
 import type { SettingsSubScreen } from './components/SettingsView.tsx';
 import type { PrivacyToolScreen } from './components/PrivacyToolsView.tsx';
 
+const DiscoverView = lazy(() =>
+  import('./components/DiscoverView.tsx').then((m) => ({ default: m.DiscoverView })),
+);
+const ConnectionsView = lazy(() =>
+  import('./components/ConnectionsView.tsx').then((m) => ({ default: m.ConnectionsView })),
+);
 const ProfileView = lazy(() =>
   import('./components/ProfileView.tsx').then((m) => ({ default: m.ProfileView })),
 );
@@ -717,17 +720,20 @@ const MainAppContent: React.FC = () => {
   useEffect(() => {
     if (loading || !currentUser?.uid || emailVerificationRequired || isAdminRoute) return;
     let cancelled = false;
-    listMyClaimedChildProfilesFs(currentUser.uid)
-      .then((profiles) => {
-        if (cancelled) return;
-        const pendingReview = profiles.find((p) => !p.reviewCompletedAt);
-        if (pendingReview) {
-          setHandoverReviewProfile((prev) => prev || pendingReview);
-        }
-      })
-      .catch(() => {});
+    const timer = window.setTimeout(() => {
+      listMyClaimedChildProfilesFs(currentUser.uid)
+        .then((profiles) => {
+          if (cancelled) return;
+          const pendingReview = profiles.find((p) => !p.reviewCompletedAt);
+          if (pendingReview) {
+            setHandoverReviewProfile((prev) => prev || pendingReview);
+          }
+        })
+        .catch(() => {});
+    }, 700);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [loading, currentUser?.uid, emailVerificationRequired, isAdminRoute]);
 
@@ -783,11 +789,12 @@ const MainAppContent: React.FC = () => {
           if (!cancelled) setManagedCommunities([]);
         });
     };
-    loadManaged();
+    const timer = window.setTimeout(loadManaged, 600);
     const onChanged = () => loadManaged();
     window.addEventListener('geosmart:community-privacy-changed', onChanged);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
       window.removeEventListener('geosmart:community-privacy-changed', onChanged);
     };
   }, [loading, currentUser?.uid, emailVerificationRequired, userOverview?.stats.communitiesCount]);
@@ -799,18 +806,21 @@ const MainAppContent: React.FC = () => {
       return;
     }
     let cancelled = false;
-    listMyConnectionRequestsFs(currentUser.uid)
-      .then((requests) => {
-        if (cancelled) return;
-        setConnectionsWaitingCount(
-          requests.incoming.filter((r) => r.status === 'pending').length,
-        );
-      })
-      .catch(() => {
-        if (!cancelled) setConnectionsWaitingCount(0);
-      });
+    const timer = window.setTimeout(() => {
+      listMyConnectionRequestsFs(currentUser.uid)
+        .then((requests) => {
+          if (cancelled) return;
+          setConnectionsWaitingCount(
+            requests.incoming.filter((r) => r.status === 'pending').length,
+          );
+        })
+        .catch(() => {
+          if (!cancelled) setConnectionsWaitingCount(0);
+        });
+    }, 600);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [loading, currentUser?.uid, emailVerificationRequired]);
 
@@ -858,10 +868,14 @@ const MainAppContent: React.FC = () => {
           if (!cancelled) setLiveGroupTargets([]);
         });
     };
-    loadTargets();
+    const timer = window.setTimeout(
+      loadTargets,
+      workspaceRoute.section === 'messages' ? 0 : 800,
+    );
     window.addEventListener('geosmart:community-privacy-changed', loadTargets);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
       window.removeEventListener('geosmart:community-privacy-changed', loadTargets);
     };
   }, [
@@ -1015,7 +1029,10 @@ const MainAppContent: React.FC = () => {
   ]);
 
   useEffect(() => {
-    void refreshNotifications();
+    const timer = window.setTimeout(() => {
+      void refreshNotifications();
+    }, 550);
+    return () => window.clearTimeout(timer);
   }, [
     refreshNotifications,
     connectionsRefreshNonce,
@@ -1080,7 +1097,10 @@ const MainAppContent: React.FC = () => {
   }, [loading, currentUser?.uid, currentUser?.email, emailVerificationRequired]);
 
   useEffect(() => {
-    void refreshStewardFeatureAndInvites();
+    const timer = window.setTimeout(() => {
+      void refreshStewardFeatureAndInvites();
+    }, 700);
+    return () => window.clearTimeout(timer);
   }, [refreshStewardFeatureAndInvites, locationState.isAdminRoute]);
 
   useEffect(() => {
@@ -1840,44 +1860,46 @@ const MainAppContent: React.FC = () => {
 
           {visitedSections.has('discover') && (
             <section hidden={isOverlayActive || workspaceRoute.section !== 'discover'} aria-label="Discover preview">
-              <DiscoverView
-                searchQuery={discoverSearchQuery}
-                onSearchChange={setDiscoverSearchQuery}
-                focusSearchNonce={discoverFocusNonce}
-                openPeopleChipNonce={discoverPeopleChipNonce}
-                refreshNonce={connectionsRefreshNonce}
-                requestedPersonUids={sessionRequestedUids}
-                primaryHomePlaceId={userOverview?.user.primaryHomePlaceId ?? null}
-                onOpenPlaces={openMyPlaces}
-                onOpenPlace={openPlacePage}
-                onOpenPerson={openPersonProfile}
-                onStartConnect={(target) =>
-                  setConnectFlowState({ mode: 'connect', target })
-                }
-                onOpenCommunity={() => navigateTo('community')}
-                onSelectCommunity={(communityId) => {
-                  navigateTo('community');
-                  setRequestedOpenCommunity({
-                    communityId,
-                    nonce: Date.now(),
-                  });
-                }}
-                onJoinCommunity={(community) => {
-                  navigateTo('community');
-                  setRequestedJoinCommunity({
-                    community,
-                    nonce: Date.now(),
-                  });
-                }}
-                onOpenFamily={() => navigateTo('family')}
-                onOpenConnections={() => {
-                  setConnectionsRequestsOpen(false);
-                  navigateTo('connections');
-                }}
-                onConnectionsChanged={refreshWaitingConnectionsCount}
-                stewardRequestsEnabled={stewardRequestsEnabled}
-                onOpenStewardRequest={openStewardRequest}
-              />
+              <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>
+                <DiscoverView
+                  searchQuery={discoverSearchQuery}
+                  onSearchChange={setDiscoverSearchQuery}
+                  focusSearchNonce={discoverFocusNonce}
+                  openPeopleChipNonce={discoverPeopleChipNonce}
+                  refreshNonce={connectionsRefreshNonce}
+                  requestedPersonUids={sessionRequestedUids}
+                  primaryHomePlaceId={userOverview?.user.primaryHomePlaceId ?? null}
+                  onOpenPlaces={openMyPlaces}
+                  onOpenPlace={openPlacePage}
+                  onOpenPerson={openPersonProfile}
+                  onStartConnect={(target) =>
+                    setConnectFlowState({ mode: 'connect', target })
+                  }
+                  onOpenCommunity={() => navigateTo('community')}
+                  onSelectCommunity={(communityId) => {
+                    navigateTo('community');
+                    setRequestedOpenCommunity({
+                      communityId,
+                      nonce: Date.now(),
+                    });
+                  }}
+                  onJoinCommunity={(community) => {
+                    navigateTo('community');
+                    setRequestedJoinCommunity({
+                      community,
+                      nonce: Date.now(),
+                    });
+                  }}
+                  onOpenFamily={() => navigateTo('family')}
+                  onOpenConnections={() => {
+                    setConnectionsRequestsOpen(false);
+                    navigateTo('connections');
+                  }}
+                  onConnectionsChanged={refreshWaitingConnectionsCount}
+                  stewardRequestsEnabled={stewardRequestsEnabled}
+                  onOpenStewardRequest={openStewardRequest}
+                />
+              </Suspense>
             </section>
           )}
 
@@ -1942,14 +1964,16 @@ const MainAppContent: React.FC = () => {
                 />
               </Suspense>
             ) : (
-              <ConnectionsView
-                refreshNonce={connectionsRefreshNonce}
-                onOpenRequests={() => setConnectionsRequestsOpen(true)}
-                onOpenPerson={openPersonProfile}
-                onOpenMessages={(chatTarget) => openMessages(chatTarget)}
-                onOpenDiscoverPeople={openDiscoverPeople}
-                onConnectionsChanged={refreshWaitingConnectionsCount}
-              />
+              <Suspense fallback={<SectionFallback label={t('app.loadingView')} />}>
+                <ConnectionsView
+                  refreshNonce={connectionsRefreshNonce}
+                  onOpenRequests={() => setConnectionsRequestsOpen(true)}
+                  onOpenPerson={openPersonProfile}
+                  onOpenMessages={(chatTarget) => openMessages(chatTarget)}
+                  onOpenDiscoverPeople={openDiscoverPeople}
+                  onConnectionsChanged={refreshWaitingConnectionsCount}
+                />
+              </Suspense>
             )
           )}
 

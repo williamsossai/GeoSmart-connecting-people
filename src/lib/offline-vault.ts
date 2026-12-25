@@ -186,6 +186,23 @@ export async function getOfflineOverview<T>(userId: string): Promise<T | null> {
   }
 }
 
+export async function saveOfflineHomeSnapshot(userId: string, snapshot: unknown) {
+  try {
+    await writeEncryptedRecord(userId, 'home-snapshot', snapshot);
+  } catch (error) {
+    console.warn('Could not save the encrypted offline home snapshot:', error);
+  }
+}
+
+export async function getOfflineHomeSnapshot<T>(userId: string): Promise<T | null> {
+  try {
+    return await readEncryptedRecord<T>(userId, 'home-snapshot', MAX_CACHE_AGE_MS);
+  } catch (error) {
+    console.warn('Could not read the encrypted offline home snapshot:', error);
+    return null;
+  }
+}
+
 export async function saveOfflineProfileDraft(userId: string, draft: OfflineProfileDraft) {
   await writeEncryptedRecord(userId, 'profile-draft', draft);
 }

@@ -1783,13 +1783,9 @@ async function listOwnerSubcollection<T>(uid: string, subcollectionName: string)
 async function getSharedProfileDocFresh(uid: string): Promise<DocumentSnapshot | null> {
   const ref = doc(db, 'sharedProfiles', uid);
   try {
-    return await getDocFromServer(ref);
-  } catch (serverErr) {
-    if (!isOfflineOrUnavailableError(serverErr)) {
-      // If reading fails (e.g. permission or uninitialized), fall back to null so caller handles safely
-      return null;
-    }
-    return await getDoc(ref).catch(() => null);
+    return await getDoc(ref);
+  } catch {
+    return null;
   }
 }
 
@@ -2546,7 +2542,7 @@ export async function ensureUserDocumentFs(fbUser: User): Promise<UserAccountDoc
     if (!isBootstrap && existing.role === 'admin') {
       let hasExplicitAdminDoc = false;
       try {
-        const adminSnap = await getDocFromServer(doc(db, 'admins', uid));
+        const adminSnap = await getDoc(doc(db, 'admins', uid));
         hasExplicitAdminDoc = adminSnap.exists();
       } catch {
         hasExplicitAdminDoc = false;
@@ -2691,24 +2687,31 @@ export async function shouldTriggerWelcomeEmailFs(uid: string): Promise<boolean>
   }
 }
 
-export async function getUserOverviewFs(uid: string): Promise<GeoSmartOverview> {
+export async function getUserOverviewFs(
+  uid: string,
+  preloadedUserDoc?: UserAccountDoc | null,
+): Promise<GeoSmartOverview> {
   const userPath = `users/${uid}`;
-  let userSnap;
-  try {
-    userSnap = await getDoc(doc(db, 'users', uid));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, userPath);
-  }
-
   let userData: UserAccountDoc;
-  if (!userSnap.exists()) {
-    const fbUser = auth.currentUser;
-    if (!fbUser || fbUser.uid !== uid) {
-      throw new Error('User account record could not be found.');
-    }
-    userData = await ensureUserDocumentFs(fbUser);
+  if (preloadedUserDoc) {
+    userData = preloadedUserDoc;
   } else {
-    userData = userSnap.data() as UserAccountDoc;
+    let userSnap;
+    try {
+      userSnap = await getDoc(doc(db, 'users', uid));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, userPath);
+    }
+
+    if (!userSnap.exists()) {
+      const fbUser = auth.currentUser;
+      if (!fbUser || fbUser.uid !== uid) {
+        throw new Error('User account record could not be found.');
+      }
+      userData = await ensureUserDocumentFs(fbUser);
+    } else {
+      userData = userSnap.data() as UserAccountDoc;
+    }
   }
 
   const [

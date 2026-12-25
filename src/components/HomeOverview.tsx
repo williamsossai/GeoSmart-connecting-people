@@ -36,6 +36,7 @@ import {
   skipFamilyPromptFs,
 } from '../lib/firestore-repo.ts';
 import { formatFamilyEventTypeLabel } from '../lib/branch-sharing.ts';
+import { getOfflineHomeSnapshot, saveOfflineHomeSnapshot } from '../lib/offline-vault.ts';
 import { formatFriendlyDateYmd } from '../lib/profile-visibility.ts';
 import {
   doesPrimaryHomePlaceMatchCommunity,
@@ -120,6 +121,18 @@ interface HomeFeedItem {
   media?: HomeFeedMediaMeta;
   createdAtIso: string;
   createdAtMs: number;
+}
+
+interface HomeOfflineSnapshot {
+  places: PlaceWithConnection[];
+  accessibleBranches: AccessibleWallBranch[];
+  myMemberships: CommunityMembershipSummary[];
+  discoveries: CommunityDiscovery[];
+  familyTree: FamilyTreeGraph | null;
+  familyStories: FamilyStorySummary[];
+  upcomingEvents: FamilyEventRecord[];
+  skippedPromptIds: string[];
+  feedItems: HomeFeedItem[];
 }
 
 interface NextStepPrompt {
@@ -367,6 +380,21 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
     let cancelled = false;
 
+    void getOfflineHomeSnapshot<HomeOfflineSnapshot>(uid).then((cached) => {
+      if (cancelled || !cached) return;
+      setPlaces((prev) => (prev.length > 0 ? prev : cached.places || []));
+      setPlacesLoaded(true);
+      setAccessibleBranches((prev) => (prev.length > 0 ? prev : cached.accessibleBranches || []));
+      setMyMemberships((prev) => (prev.length > 0 ? prev : cached.myMemberships || []));
+      setDiscoveries((prev) => (prev.length > 0 ? prev : cached.discoveries || []));
+      setFamilyTree((prev) => prev || cached.familyTree || null);
+      setFamilyStories((prev) => (prev.length > 0 ? prev : cached.familyStories || []));
+      setUpcomingEvents((prev) => (prev.length > 0 ? prev : cached.upcomingEvents || []));
+      setSkippedPromptIds((prev) => (prev.length > 0 ? prev : cached.skippedPromptIds || []));
+      setFeedItems((prev) => (prev.length > 0 ? prev : cached.feedItems || []));
+      setFeedLoaded(true);
+    });
+
     const loadHomeData = async () => {
       try {
         const [
@@ -409,28 +437,17 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
         setFamilyTree(loadedTree);
         const safeStories = Array.isArray(loadedStories) ? loadedStories : [];
         setFamilyStories(safeStories);
-        setSkippedPromptIds(Array.isArray(loadedSkippedPrompts) ? loadedSkippedPrompts : []);
+        const safeSkippedPrompts = Array.isArray(loadedSkippedPrompts) ? loadedSkippedPrompts : [];
+        setSkippedPromptIds(safeSkippedPrompts);
 
-        setUpcomingEvents(selectComingUpEvents(loadedEvents));
+        const nextUpcomingEvents = selectComingUpEvents(loadedEvents);
+        setUpcomingEvents(nextUpcomingEvents);
 
-        // Load real family wall updates (deduplicated across branches)
-        const branchPostsList = await Promise.all(
-          branches.slice(0, 8).map((b) =>
-            listBranchWallPostsFs(uid, b.branchKey).catch(() => []),
-          ),
-        );
-
-        // Load real notices, open polls, and published resources from active confirmed communities
+        // Compute Wave 2 targets and fetch branch posts, community workspaces, and place facts in parallel
         const activeConfirmed = memberships.filter(
           (m) => m.membership.status === 'confirmed' && m.community?.status === 'active',
         );
-        const workspaces = await Promise.all(
-          activeConfirmed.slice(0, 6).map((m) =>
-            getCommunityWorkspaceFs(uid, m.communityId).catch(() => null),
-          ),
-        );
 
-        // Load approved facts for the user's primary home place (if matched to a public place record)
         const resolvedPrimary = resolvePrimaryHomePlace(
           loadedPlaces,
           userOverview?.user?.primaryHomePlaceId || null,
@@ -447,9 +464,21 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
             ) || null
           : null;
 
-        const approvedPlaceFacts = matchedPublicPlace
-          ? await listPlaceFactsFs(matchedPublicPlace.id).catch(() => [] as PlaceFactRecord[])
-          : [];
+        const [branchPostsList, workspaces, approvedPlaceFacts] = await Promise.all([
+          Promise.all(
+            branches.slice(0, 8).map((b) =>
+              listBranchWallPostsFs(uid, b.branchKey).catch(() => []),
+            ),
+          ),
+          Promise.all(
+            activeConfirmed.slice(0, 6).map((m) =>
+              getCommunityWorkspaceFs(uid, m.communityId).catch(() => null),
+            ),
+          ),
+          matchedPublicPlace
+            ? listPlaceFactsFs(matchedPublicPlace.id).catch(() => [] as PlaceFactRecord[])
+            : Promise.resolve([] as PlaceFactRecord[]),
+        ]);
 
         if (cancelled) return;
 
@@ -715,6 +744,17 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
         setFeedItems(merged);
         setFeedLoaded(true);
+        void saveOfflineHomeSnapshot(uid, {
+          places: loadedPlaces,
+          accessibleBranches: branches,
+          myMemberships: memberships,
+          discoveries: allDiscoveries,
+          familyTree: loadedTree,
+          familyStories: safeStories,
+          upcomingEvents: nextUpcomingEvents,
+          skippedPromptIds: safeSkippedPrompts,
+          feedItems: merged,
+        } satisfies HomeOfflineSnapshot);
       } catch {
         if (!cancelled) {
           setPlacesLoaded(true);
