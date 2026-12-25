@@ -9,6 +9,7 @@ import {
   AlertCircle,
   RefreshCw,
   KeyRound,
+  ArrowLeft,
   ArrowRight,
   Link2,
   MessageSquare,
@@ -76,6 +77,7 @@ interface FamilyInvitationsModalProps {
 }
 
 type InvitationsTab = 'received' | 'share' | 'sent';
+type ShareStep = 1 | 2 | 3 | 4;
 
 function cleanInviteQueryParam() {
   try {
@@ -141,7 +143,8 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
   const [acceptingAll, setAcceptingAll] = useState(false);
   const [revokingInviteId, setRevokingInviteId] = useState<string | null>(null);
 
-  // Share branch form states
+  // Share branch wizard states
+  const [shareStep, setShareStep] = useState<ShareStep>(1);
   const [selectedBranchIds, setSelectedBranchIds] = useState<string[]>(['all']);
   const [branchSearch, setBranchSearch] = useState('');
   const [createPermission, setCreatePermission] = useState<BranchPermissionLevel>('view');
@@ -255,6 +258,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       setCreateInviteError(null);
       setCreatedResults([]);
       setCodeDrawerOpen(false);
+      setShareStep(1);
       setActiveTab('received');
     }
   }, [isOpen, currentUser?.uid]);
@@ -642,8 +646,30 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
     });
   };
 
+  const totalShareSteps: 3 | 4 = selectedRecipientIsGeoSmartAccount ? 3 : 4;
+
+  const handleAdvanceShareStep = () => {
+    setCreateInviteError(null);
+    if (shareStep === 2 && selectedBranchIds.length === 0) {
+      setCreateInviteError('Select at least one branch to share.');
+      return;
+    }
+    setShareStep((prev) => (prev < totalShareSteps ? ((prev + 1) as ShareStep) : prev));
+    contentContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handlePreviousShareStep = () => {
+    setCreateInviteError(null);
+    setShareStep((prev) => (prev > 1 ? ((prev - 1) as ShareStep) : 1));
+    contentContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleCreateBranchInvite = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (shareStep < totalShareSteps) {
+      handleAdvanceShareStep();
+      return;
+    }
     if (!currentUser?.uid) return;
     const chosenBranches = branchOptions.filter((b) => selectedBranchIds.includes(b.branchId));
     if (chosenBranches.length === 0) {
@@ -889,6 +915,9 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                   onClick={() => {
                     setActiveTab(tab.id);
                     setActionBanner(null);
+                    if (tab.id !== 'share') {
+                      setShareStep(1);
+                    }
                   }}
                   className={`min-h-10 rounded-[18px] px-2 text-[13px] whitespace-nowrap transition focus-visible:outline-2 focus-visible:outline-gs-green ${
                     active
@@ -1113,7 +1142,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                     <span>{discoveryError}</span>
                   </div>
                 ) : receivedInvitations.length === 0 && !pendingCodePreview && incomingHandovers.length === 0 && !handoverPreview ? (
-                  <div className="rounded-2xl border border-gs-border bg-gs-bg px-5 py-8 text-center space-y-3">
+                  <div className="rounded-2xl border border-gs-border bg-gs-bg px-5 py-8 text-center space-y-2.5">
                     <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-gs-green-tint text-gs-green">
                       <Mail className="h-5 w-5" aria-hidden="true" />
                     </div>
@@ -1123,14 +1152,6 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                         When a relative shares a family branch with you, it will appear right here.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('share')}
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-[22px] bg-gs-green px-5 text-[13px] font-bold text-gs-surface transition hover:opacity-95"
-                    >
-                      <UserPlus className="h-4 w-4" aria-hidden="true" />
-                      <span>Share a branch</span>
-                    </button>
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -1290,7 +1311,10 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setCreatedResults([])}
+                      onClick={() => {
+                        setCreatedResults([]);
+                        setShareStep(1);
+                      }}
                       className="min-h-10 shrink-0 text-[13px] font-semibold text-gs-green hover:underline"
                     >
                       Share more
@@ -1445,216 +1469,324 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                   )}
                 </div>
               ) : (
-                <form onSubmit={handleCreateBranchInvite} className="space-y-4">
-                  {/* Recipient picker */}
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="share-recipient-select"
-                      className="block text-[13px] font-semibold text-gs-text"
-                    >
-                      Who are you sharing with?
-                    </label>
-                    <select
-                      id="share-recipient-select"
-                      value={createRecipientKey}
-                      onChange={(e) => {
-                        setCreateRecipientKey(e.target.value);
-                        setCreateInviteError(null);
-                      }}
-                      className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-surface px-3.5 text-[14px] text-gs-text focus:border-gs-green focus:outline-none focus:ring-2 focus:ring-gs-green/30"
-                    >
-                      <option value="general">Anyone with the invite link</option>
-                      {(linkedTreeMembers.length > 0 || extraConnectedRelatives.length > 0) && (
-                        <optgroup label="Already on GeoSmart (no email needed)">
-                          {linkedTreeMembers.map((m) => (
-                            <option key={`member:${m.personId}`} value={`member:${m.personId}`}>
-                              {m.firstName} {m.lastName} ({getDisplayRelationshipLabel(m)}) · GeoSmart account
-                            </option>
-                          ))}
-                          {extraConnectedRelatives.map((rel) => (
-                            <option key={`uid:${rel.uid}`} value={`uid:${rel.uid}`}>
-                              {rel.displayName} · GeoSmart account
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {unclaimedTreeMembers.length > 0 && (
-                        <optgroup label="Relatives not yet on GeoSmart">
-                          {unclaimedTreeMembers.map((m) => (
-                            <option key={`member:${m.personId}`} value={`member:${m.personId}`}>
-                              {m.firstName} {m.lastName} ({getDisplayRelationshipLabel(m)})
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
+                <form onSubmit={handleCreateBranchInvite} className="space-y-5">
+                  {/* Step progress header */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-gs-muted tabular-nums">
+                      <span className="font-semibold text-gs-text">
+                        Step {shareStep} of {totalShareSteps}
+                      </span>
+                      <span className="truncate">
+                        {shareStep === 1
+                          ? 'Recipient'
+                          : shareStep === 2
+                            ? 'Branches'
+                            : shareStep === 3
+                              ? 'Permission'
+                              : 'Delivery'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5" aria-hidden="true">
+                      {Array.from({ length: totalShareSteps }, (_, idx) => {
+                        const stepNum = idx + 1;
+                        return (
+                          <div
+                            key={stepNum}
+                            className={`h-1.5 flex-1 rounded-full transition-colors ${
+                              stepNum <= shareStep ? 'bg-gs-green' : 'bg-gs-field'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  {/* Multi-branch checklist */}
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[13px] font-semibold text-gs-text">
-                        Branches to share{' '}
-                        <span className="font-normal text-gs-muted">
-                          ({selectedBranchesCount === 0
-                            ? 'none selected'
-                            : isWholeTreeSelected
-                              ? 'Whole Family Tree'
-                              : `${selectedBranchesCount} selected`})
-                        </span>
-                      </span>
-                      {!isWholeTreeSelected && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedBranchIds(['all'])}
-                          className="text-[12px] font-semibold text-gs-green hover:underline"
+                  {/* STEP 1: Who are you sharing with? */}
+                  {shareStep === 1 && (
+                    <div className="space-y-3">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="share-recipient-select"
+                          className="block text-[16px] font-bold text-gs-text"
                         >
-                          Select whole tree
-                        </button>
+                          Who are you sharing with?
+                        </label>
+                        <p className="text-[13px] text-gs-muted">
+                          Choose a relative already on GeoSmart for direct delivery, or create an invite link for anyone.
+                        </p>
+                      </div>
+
+                      <select
+                        id="share-recipient-select"
+                        value={createRecipientKey}
+                        onChange={(e) => {
+                          setCreateRecipientKey(e.target.value);
+                          setCreateInviteError(null);
+                        }}
+                        className="w-full min-h-12 rounded-xl border border-gs-border bg-gs-surface px-3.5 text-[14px] font-medium text-gs-text focus:border-gs-green focus:outline-none focus:ring-2 focus:ring-gs-green/30"
+                      >
+                        <option value="general">Anyone with the invite link</option>
+                        {(linkedTreeMembers.length > 0 || extraConnectedRelatives.length > 0) && (
+                          <optgroup label="Already on GeoSmart (no email needed)">
+                            {linkedTreeMembers.map((m) => (
+                              <option key={`member:${m.personId}`} value={`member:${m.personId}`}>
+                                {m.firstName} {m.lastName} ({getDisplayRelationshipLabel(m)}) · GeoSmart account
+                              </option>
+                            ))}
+                            {extraConnectedRelatives.map((rel) => (
+                              <option key={`uid:${rel.uid}`} value={`uid:${rel.uid}`}>
+                                {rel.displayName} · GeoSmart account
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {unclaimedTreeMembers.length > 0 && (
+                          <optgroup label="Relatives not yet on GeoSmart">
+                            {unclaimedTreeMembers.map((m) => (
+                              <option key={`member:${m.personId}`} value={`member:${m.personId}`}>
+                                {m.firstName} {m.lastName} ({getDisplayRelationshipLabel(m)})
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+
+                      {selectedRecipientIsGeoSmartAccount && (
+                        <div className="flex items-start gap-2 rounded-xl border border-gs-success-fg/25 bg-gs-success-bg px-3.5 py-2.5 text-[13px] text-gs-success-fg">
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>
+                            Delivers straight to{' '}
+                            <strong className="font-bold">{selectedRecipientName}&apos;s</strong> GeoSmart
+                            account — no email or link needed.
+                          </span>
+                        </div>
                       )}
                     </div>
+                  )}
 
-                    {branchOptions.length > 6 && (
-                      <div className="relative">
-                        <Search
-                          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gs-muted"
-                          aria-hidden="true"
-                        />
-                        <input
-                          type="text"
-                          value={branchSearch}
-                          onChange={(e) => setBranchSearch(e.target.value)}
-                          placeholder="Filter branches…"
-                          aria-label="Filter branches"
-                          className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-surface pl-9 pr-3 text-[13px] text-gs-text focus:border-gs-green focus:outline-none focus:ring-2 focus:ring-gs-green/30"
-                        />
+                  {/* STEP 2: Branches to share */}
+                  {shareStep === 2 && (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <h2 className="text-[16px] font-bold text-gs-text">Branches to share</h2>
+                          <p className="text-[13px] text-gs-muted">
+                            For{' '}
+                            <span className="font-semibold text-gs-text">
+                              {selectedRecipientName || 'anyone with the invite link'}
+                            </span>
+                            <span aria-hidden="true"> · </span>
+                            <span>
+                              {selectedBranchesCount === 0
+                                ? 'None selected'
+                                : isWholeTreeSelected
+                                  ? 'Whole Family Tree'
+                                  : `${selectedBranchesCount} selected`}
+                            </span>
+                          </p>
+                        </div>
+                        {!isWholeTreeSelected && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBranchIds(['all'])}
+                            className="min-h-10 text-[13px] font-semibold text-gs-green hover:underline"
+                          >
+                            Select whole tree
+                          </button>
+                        )}
                       </div>
-                    )}
 
-                    <div className="max-h-56 overflow-y-auto rounded-xl border border-gs-border bg-gs-surface divide-y divide-gs-border">
-                      {filteredBranchOptions.length === 0 ? (
-                        <p className="p-3.5 text-[13px] text-gs-muted">
-                          No branches match &ldquo;{branchSearch}&rdquo;.
+                      {branchOptions.length > 6 && (
+                        <div className="relative">
+                          <Search
+                            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gs-muted"
+                            aria-hidden="true"
+                          />
+                          <input
+                            type="text"
+                            value={branchSearch}
+                            onChange={(e) => setBranchSearch(e.target.value)}
+                            placeholder="Filter branches…"
+                            aria-label="Filter branches"
+                            className="w-full min-h-11 rounded-xl border border-gs-border bg-gs-surface pl-9 pr-3 text-[13px] text-gs-text focus:border-gs-green focus:outline-none focus:ring-2 focus:ring-gs-green/30"
+                          />
+                        </div>
+                      )}
+
+                      <div className="max-h-64 overflow-y-auto rounded-xl border border-gs-border bg-gs-surface divide-y divide-gs-border">
+                        {filteredBranchOptions.length === 0 ? (
+                          <p className="p-3.5 text-[13px] text-gs-muted">
+                            No branches match &ldquo;{branchSearch}&rdquo;.
+                          </p>
+                        ) : (
+                          filteredBranchOptions.map((option) => {
+                            const isChecked = selectedBranchIds.includes(option.branchId);
+                            const existingPerm = activePermissionsByBranchId.get(option.branchId);
+                            const hasPending = pendingInviteBranchIdsForRecipient.has(option.branchId);
+                            return (
+                              <label
+                                key={option.branchId}
+                                className={`flex min-h-12 cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 transition ${
+                                  isChecked ? 'bg-gs-green-tint/70' : 'hover:bg-gs-bg/70'
+                                }`}
+                              >
+                                <div className="flex min-w-0 items-center gap-3">
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={() => toggleBranchSelection(option.branchId)}
+                                    className="h-4 w-4 shrink-0 rounded border-gs-border text-gs-green accent-gs-green"
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="truncate text-[14px] font-semibold text-gs-text">
+                                      {option.branchLabel}
+                                    </p>
+                                    <p className="truncate text-[12px] text-gs-muted">
+                                      {option.memberCount ?? 0}{' '}
+                                      {(option.memberCount ?? 0) === 1 ? 'person' : 'people'}
+                                      {option.branchId === 'all' ? ' · Every branch' : ''}
+                                    </p>
+                                  </div>
+                                </div>
+                                {existingPerm ? (
+                                  <span className="shrink-0 text-[12px] font-medium text-gs-success-fg">
+                                    Shared · {formatPermissionLabel(existingPerm)}
+                                  </span>
+                                ) : hasPending ? (
+                                  <span className="shrink-0 text-[12px] font-medium text-gs-warning-fg">
+                                    Pending
+                                  </span>
+                                ) : null}
+                              </label>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* STEP 3: What can they do? */}
+                  {shareStep === 3 && (
+                    <div className="space-y-3">
+                      <div className="space-y-0.5">
+                        <h2 className="text-[16px] font-bold text-gs-text">What can they do?</h2>
+                        <p className="text-[13px] text-gs-muted">
+                          {selectedRecipientName || 'Anyone with the link'} ·{' '}
+                          {isWholeTreeSelected
+                            ? 'Whole Family Tree'
+                            : `${selectedBranchesCount} ${selectedBranchesCount === 1 ? 'branch' : 'branches'}`}
                         </p>
-                      ) : (
-                        filteredBranchOptions.map((option) => {
-                          const isChecked = selectedBranchIds.includes(option.branchId);
-                          const existingPerm = activePermissionsByBranchId.get(option.branchId);
-                          const hasPending = pendingInviteBranchIdsForRecipient.has(option.branchId);
+                      </div>
+
+                      <div className="space-y-2" role="radiogroup" aria-label="Branch permission level">
+                        {(['view', 'add', 'edit'] as BranchPermissionLevel[]).map((level) => {
+                          const selected = createPermission === level;
                           return (
-                            <label
-                              key={option.branchId}
-                              className={`flex min-h-11 cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 transition ${
-                                isChecked ? 'bg-gs-green-tint/70' : 'hover:bg-gs-bg/70'
+                            <button
+                              key={level}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              onClick={() => setCreatePermission(level)}
+                              className={`flex min-h-[68px] w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left transition ${
+                                selected
+                                  ? 'border-2 border-gs-green bg-gs-green-tint'
+                                  : 'border border-gs-border bg-gs-surface hover:bg-gs-bg'
                               }`}
                             >
-                              <div className="flex min-w-0 items-center gap-3">
-                                <input
-                                  type="checkbox"
-                                  checked={isChecked}
-                                  onChange={() => toggleBranchSelection(option.branchId)}
-                                  className="h-4 w-4 shrink-0 rounded border-gs-border text-gs-green accent-gs-green"
-                                />
-                                <div className="min-w-0">
-                                  <p className="truncate text-[13px] font-semibold text-gs-text">
-                                    {option.branchLabel}
-                                  </p>
-                                  <p className="truncate text-[12px] text-gs-muted">
-                                    {option.memberCount ?? 0}{' '}
-                                    {(option.memberCount ?? 0) === 1 ? 'person' : 'people'}
-                                    {option.branchId === 'all' ? ' · Every branch' : ''}
-                                  </p>
-                                </div>
-                              </div>
-                              {existingPerm ? (
-                                <span className="shrink-0 text-[12px] font-medium text-gs-success-fg">
-                                  Shared · {formatPermissionLabel(existingPerm)}
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-[14px] font-bold text-gs-text">
+                                  {formatPermissionLabel(level)}
                                 </span>
-                              ) : hasPending ? (
-                                <span className="shrink-0 text-[12px] font-medium text-gs-warning-fg">
-                                  Pending
+                                <span className="mt-0.5 block text-[12px] leading-snug text-gs-muted">
+                                  {describePermissionLevel(level)}
                                 </span>
-                              ) : null}
-                            </label>
+                              </span>
+                              <span
+                                aria-hidden="true"
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+                                  selected ? 'border-gs-green' : 'border-gs-muted'
+                                }`}
+                              >
+                                {selected && <span className="h-2.5 w-2.5 rounded-full bg-gs-green" />}
+                              </span>
+                            </button>
                           );
-                        })
-                      )}
-                    </div>
-                  </div>
+                        })}
+                      </div>
 
-                  {/* Permission Level */}
-                  <div className="space-y-1.5">
-                    <span className="block text-[13px] font-semibold text-gs-text">
-                      What can they do?
-                    </span>
-                    <div className="grid grid-cols-3 gap-1 rounded-[22px] bg-gs-field p-1">
-                      {(['view', 'add', 'edit'] as BranchPermissionLevel[]).map((level) => (
-                        <button
-                          key={level}
-                          type="button"
-                          aria-pressed={createPermission === level}
-                          onClick={() => setCreatePermission(level)}
-                          className={`min-h-10 rounded-[18px] px-2 text-center text-[13px] transition ${
-                            createPermission === level
-                              ? 'border border-gs-border bg-gs-surface font-bold text-gs-text'
-                              : 'font-medium text-gs-muted hover:text-gs-text'
-                          }`}
-                        >
-                          {formatPermissionLabel(level)}
-                        </button>
-                      ))}
+                      <p className="text-[12px] text-gs-muted">
+                        You stay the owner and can change or revoke access anytime in Settings → Privacy.
+                      </p>
                     </div>
-                    <p className="text-[12px] text-gs-muted">
-                      {describePermissionLevel(createPermission)} You can change or revoke access anytime in Settings.
-                    </p>
-                  </div>
+                  )}
 
-                  {/* Delivery */}
-                  {selectedRecipientIsGeoSmartAccount ? (
-                    <div className="flex items-start gap-2.5 rounded-xl border border-gs-success-fg/25 bg-gs-success-bg p-3 text-[13px] text-gs-success-fg">
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>
-                        Delivers directly to{' '}
-                        <strong className="font-bold">{selectedRecipientName}&apos;s</strong> GeoSmart
-                        account — no email or link needed.
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      <div className="space-y-1.5">
-                        <span className="block text-[13px] font-semibold text-gs-text">
-                          How to send
-                        </span>
-                        <div className="grid grid-cols-2 gap-1 rounded-[22px] bg-gs-field p-1">
-                          <button
-                            type="button"
-                            aria-pressed={createShareMode === 'link'}
-                            onClick={() => setCreateShareMode('link')}
-                            className={`min-h-10 rounded-[18px] px-2 text-center text-[13px] transition ${
-                              createShareMode === 'link'
-                                ? 'border border-gs-border bg-gs-surface font-bold text-gs-text'
-                                : 'font-medium text-gs-muted hover:text-gs-text'
-                            }`}
-                          >
-                            Link / SMS / WhatsApp
-                          </button>
-                          <button
-                            type="button"
-                            aria-pressed={createShareMode === 'email'}
-                            onClick={() => setCreateShareMode('email')}
-                            className={`min-h-10 rounded-[18px] px-2 text-center text-[13px] transition ${
-                              createShareMode === 'email'
-                                ? 'border border-gs-border bg-gs-surface font-bold text-gs-text'
-                                : 'font-medium text-gs-muted hover:text-gs-text'
-                            }`}
-                          >
-                            By email
-                          </button>
-                        </div>
+                  {/* STEP 4: How to send (only for non-GeoSmart recipients) */}
+                  {shareStep === 4 && !selectedRecipientIsGeoSmartAccount && (
+                    <div className="space-y-3">
+                      <div className="space-y-0.5">
+                        <h2 className="text-[16px] font-bold text-gs-text">How would you like to send it?</h2>
+                        <p className="text-[13px] text-gs-muted">
+                          {selectedRecipientName || 'Anyone with the link'} ·{' '}
+                          {isWholeTreeSelected
+                            ? 'Whole Family Tree'
+                            : `${selectedBranchesCount} ${selectedBranchesCount === 1 ? 'branch' : 'branches'}`}{' '}
+                          · {formatPermissionLabel(createPermission)}
+                        </p>
+                      </div>
+
+                      <div className="space-y-2" role="radiogroup" aria-label="Delivery method">
+                        {(
+                          [
+                            {
+                              id: 'link',
+                              title: 'Link, SMS or WhatsApp',
+                              description: 'Generate a private invite link you can copy or share directly.',
+                            },
+                            {
+                              id: 'email',
+                              title: 'By email',
+                              description: 'Deliver directly to their GeoSmart account using their email address.',
+                            },
+                          ] as Array<{ id: InvitationShareMode; title: string; description: string }>
+                        ).map((opt) => {
+                          const selected = createShareMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              onClick={() => setCreateShareMode(opt.id)}
+                              className={`flex min-h-[68px] w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left transition ${
+                                selected
+                                  ? 'border-2 border-gs-green bg-gs-green-tint'
+                                  : 'border border-gs-border bg-gs-surface hover:bg-gs-bg'
+                              }`}
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-[14px] font-bold text-gs-text">
+                                  {opt.title}
+                                </span>
+                                <span className="mt-0.5 block text-[12px] leading-snug text-gs-muted">
+                                  {opt.description}
+                                </span>
+                              </span>
+                              <span
+                                aria-hidden="true"
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+                                  selected ? 'border-gs-green' : 'border-gs-muted'
+                                }`}
+                              >
+                                {selected && <span className="h-2.5 w-2.5 rounded-full bg-gs-green" />}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
 
                       {createShareMode === 'email' && (
-                        <div className="space-y-1.5">
+                        <div className="space-y-1.5 pt-1">
                           <label
                             htmlFor="share-invitee-email"
                             className="block text-[13px] font-semibold text-gs-text"
@@ -1688,13 +1820,48 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
                     </div>
                   )}
 
-                  <button
-                    type="submit"
-                    disabled={creatingInvite || selectedBranchesCount === 0}
-                    className="min-h-12 w-full rounded-[24px] bg-gs-green px-5 text-[14px] font-bold text-gs-surface transition hover:opacity-95 disabled:opacity-60"
-                  >
-                    {submitButtonLabel}
-                  </button>
+                  {/* Step navigation footer */}
+                  <div className="flex items-center justify-between gap-2.5 pt-1">
+                    {shareStep > 1 ? (
+                      <button
+                        type="button"
+                        onClick={handlePreviousShareStep}
+                        disabled={creatingInvite}
+                        className="inline-flex min-h-12 items-center gap-1.5 rounded-[24px] border border-gs-border bg-gs-surface px-5 text-[14px] font-semibold text-gs-text transition hover:bg-gs-bg disabled:opacity-60"
+                      >
+                        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                        <span>Back</span>
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+
+                    {shareStep < totalShareSteps ? (
+                      <button
+                        type="button"
+                        onClick={handleAdvanceShareStep}
+                        disabled={shareStep === 2 && selectedBranchesCount === 0}
+                        className="inline-flex min-h-12 items-center gap-1.5 rounded-[24px] bg-gs-green px-6 text-[14px] font-bold text-gs-surface transition hover:opacity-95 disabled:opacity-50"
+                      >
+                        <span>Next</span>
+                        <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={
+                          creatingInvite ||
+                          selectedBranchesCount === 0 ||
+                          (!selectedRecipientIsGeoSmartAccount &&
+                            createShareMode === 'email' &&
+                            !createInviteeEmail.trim())
+                        }
+                        className="inline-flex min-h-12 flex-1 sm:flex-initial items-center justify-center rounded-[24px] bg-gs-green px-6 text-[14px] font-bold text-gs-surface transition hover:opacity-95 disabled:opacity-60"
+                      >
+                        {submitButtonLabel}
+                      </button>
+                    )}
+                  </div>
                 </form>
               )}
             </div>
