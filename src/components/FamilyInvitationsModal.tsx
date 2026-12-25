@@ -371,8 +371,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       setActionBanner({ kind: 'success', text: msg });
       setPendingCodePreview(null);
       contentContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      await loadAllInvitationData();
-      await onSuccess?.(msg);
+      void Promise.all([loadAllInvitationData(), onSuccess?.(msg)]);
     } catch (err: any) {
       console.error('Failed to accept invitation:', err);
       setPendingCodeError("We couldn't accept that invitation right now. Check your connection and try again.");
@@ -396,8 +395,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       setPendingCodePreview(null);
       setActionBanner({ kind: 'success', text: msg });
       contentContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      await loadAllInvitationData();
-      await onSuccess?.(msg);
+      void Promise.all([loadAllInvitationData(), onSuccess?.(msg)]);
     } catch (err: any) {
       console.error('Failed to decline invitation:', err);
       setPendingCodeError("We couldn't decline that invitation right now. Check your connection and try again.");
@@ -425,8 +423,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       const msg = `Connected! You now have ${formatPermissionLabel(invitation.permissionLevel)} access to "${invitation.branchLabel || 'Whole Family Tree'}" shared by ${invitation.discoveredByName}.`;
       setActionBanner({ kind: 'success', text: msg });
       contentContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-      await loadAllInvitationData();
-      await onSuccess?.(msg);
+      void Promise.all([loadAllInvitationData(), onSuccess?.(msg)]);
     } catch (error: any) {
       console.error('Failed to accept received invitation:', error);
       setActionBanner({
@@ -702,8 +699,7 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
       setCreatedResults(results);
       setCreateInviteeEmail('');
       setBranchSearch('');
-      await loadAllInvitationData();
-      await onSuccess?.();
+      void Promise.all([loadAllInvitationData(), onSuccess?.()]);
     } catch (err: any) {
       console.error('Failed to create branch invitation:', err);
       setCreateInviteError(
@@ -722,9 +718,11 @@ export const FamilyInvitationsModal: React.FC<FamilyInvitationsModalProps> = ({
     setActionBanner(null);
     try {
       await revokeFamilyInvitationFs(currentUser.uid, inviteId);
+      setInvitations((current) =>
+        current.map((item) => (item.inviteId === inviteId ? { ...item, status: 'revoked' } : item)),
+      );
       setActionBanner({ kind: 'success', text: 'Pending invitation cancelled.' });
-      await loadAllInvitationData();
-      await onSuccess?.();
+      void Promise.all([loadAllInvitationData(), onSuccess?.()]);
     } catch (err: any) {
       console.error('Failed to revoke sent invitation:', err);
       setActionBanner({

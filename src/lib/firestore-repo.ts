@@ -9,6 +9,7 @@ import {
   doc,
   getCountFromServer,
   getDoc,
+  getDocFromCache,
   getDocFromServer,
   getDocs,
   increment,
@@ -531,14 +532,18 @@ function isOfflineOrUnavailableError(err: unknown): boolean {
 
 async function getUserDocFresh(uid: string): Promise<DocumentSnapshot> {
   const ref = doc(db, 'users', uid);
+  return getDoc(ref);
+}
+
+async function getUserDocFast(uid: string): Promise<DocumentSnapshot> {
+  const ref = doc(db, 'users', uid);
   try {
-    return await getDocFromServer(ref);
-  } catch (serverErr) {
-    if (!isOfflineOrUnavailableError(serverErr)) {
-      throw serverErr;
-    }
-    return await getDoc(ref);
+    const cached = await getDocFromCache(ref);
+    if (cached.exists()) return cached;
+  } catch {
+    // Fall back to standard Firestore read when not yet cached locally
   }
+  return getDoc(ref);
 }
 
 function buildUserAccountSanitizationPatch(
@@ -2868,9 +2873,20 @@ export async function updateUserProfileFs(
 ): Promise<void> {
   requireVerifiedCurrentUser();
   const path = `users/${uid}`;
+  const hasVisibilityChange = data.fieldVisibility !== undefined || data.visibility !== undefined;
   let snap;
+  let existingFieldVisDocs: UserFieldVisibilityDoc[] = [];
   try {
-    snap = await getUserDocFresh(uid);
+    const [userSnapRes, visDocsRes] = await Promise.all([
+      getUserDocFast(uid),
+      hasVisibilityChange
+        ? listOwnerSubcollection<UserFieldVisibilityDoc>(uid, 'fieldVisibility').catch(
+            () => [] as UserFieldVisibilityDoc[],
+          )
+        : Promise.resolve([] as UserFieldVisibilityDoc[]),
+    ]);
+    snap = userSnapRes;
+    existingFieldVisDocs = visDocsRes;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -2884,10 +2900,6 @@ export async function updateUserProfileFs(
     snap.metadata?.hasPendingWrites,
   );
 
-  const existingFieldVisDocs = await listOwnerSubcollection<UserFieldVisibilityDoc>(
-    uid,
-    'fieldVisibility',
-  ).catch(() => [] as UserFieldVisibilityDoc[]);
   const currentFieldVisibility = mergeFieldVisibilityFromSubcollectionAndLegacy(
     existingFieldVisDocs,
     current.fieldVisibility,
@@ -2900,7 +2912,6 @@ export async function updateUserProfileFs(
 
   let nextFieldVisibility: PersonProfileFieldVisibilityMap = { ...currentFieldVisibility };
   let nextDerivedVisibility: VisibilitySetting = currentEffectiveVisibility;
-  const hasVisibilityChange = data.fieldVisibility !== undefined || data.visibility !== undefined;
   if (hasVisibilityChange) {
     if (data.fieldVisibility) {
       for (const key of PROFILE_FIELD_KEYS) {
@@ -3046,86 +3057,112 @@ export async function updateUserProfileFs(
     throw new Error('Please enter a valid anniversary date (YYYY-MM-DD).');
   }
 
-  if (hasVisibilityChange) {
-    await syncUserFieldVisibilitySubcollectionFs(uid, nextFieldVisibility);
-  }
-  if (data.traits !== undefined) {
-    await syncUserTraitsSubcollectionFs(uid, data.traits);
-  }
-  if (data.lifeHighlights !== undefined) {
-    await syncUserLifeHighlightsSubcollectionFs(uid, data.lifeHighlights);
-  }
-
-  const existingPlacesForHomeCheck = await listOwnerSubcollection<PlaceDoc>(uid, 'places').catch(
-    () => [] as PlaceDoc[],
-  );
-  const hadHomePlace = userHasHomePlaceSet(existingPlacesForHomeCheck, current);
-
   const previewPayload = buildProfileUpdates(rawCurrent, sanitizationPatch);
   const hasRootUserUpdates = Object.keys(previewPayload).some((k) => k !== 'updatedAt');
-  const updates = hasRootUserUpdates
-    ? await updateUsersDocWithHealingFs(
+
+  const primaryWrites: Array<Promise<unknown>> = [];
+  if (hasVisibilityChange) {
+    primaryWrites.push(syncUserFieldVisibilitySubcollectionFs(uid, nextFieldVisibility));
+  }
+  if (data.traits !== undefined) {
+    primaryWrites.push(syncUserTraitsSubcollectionFs(uid, data.traits));
+  }
+  if (data.lifeHighlights !== undefined) {
+    primaryWrites.push(syncUserLifeHighlightsSubcollectionFs(uid, data.lifeHighlights));
+  }
+  const rootUpdatePromise = hasRootUserUpdates
+    ? updateUsersDocWithHealingFs(
         uid,
         'updateUserProfileFs',
         buildProfileUpdates,
         rawCurrent,
         sanitizationPatch,
       )
-    : ({} as Record<string, unknown>);
+    : Promise.resolve({} as Record<string, unknown>);
+  primaryWrites.push(rootUpdatePromise);
 
-  const hasHomePlace = userHasHomePlaceSet(existingPlacesForHomeCheck, {
-    originSummary: String(('originSummary' in updates ? updates.originSummary : current.originSummary) || ''),
-    currentResidenceSummary: String(
-      ('currentResidenceSummary' in updates ? updates.currentResidenceSummary : current.currentResidenceSummary) || '',
-    ),
-  });
-  void recordHomePlaceTransitionMetricFs(uid, hadHomePlace, hasHomePlace);
+  await Promise.all(primaryWrites);
+  const updates = await rootUpdatePromise;
 
-  await syncSharedProfileFs(uid);
+  const homePlaceFieldsChanged =
+    data.originSummary !== undefined ||
+    data.currentResidenceSummary !== undefined ||
+    data.currentCity !== undefined;
+  if (homePlaceFieldsChanged) {
+    void listOwnerSubcollection<PlaceDoc>(uid, 'places')
+      .then((existingPlacesForHomeCheck) => {
+        const hadHomePlace = userHasHomePlaceSet(existingPlacesForHomeCheck, current);
+        const hasHomePlace = userHasHomePlaceSet(existingPlacesForHomeCheck, {
+          originSummary: String(('originSummary' in updates ? updates.originSummary : current.originSummary) || ''),
+          currentResidenceSummary: String(
+            ('currentResidenceSummary' in updates ? updates.currentResidenceSummary : current.currentResidenceSummary) || '',
+          ),
+        });
+        return recordHomePlaceTransitionMetricFs(uid, hadHomePlace, hasHomePlace);
+      })
+      .catch(() => undefined);
+  }
+
+  void syncSharedProfileFs(uid).catch(() => undefined);
   if (hasVisibilityChange || data.avatarUrl !== undefined || data.avatarStyle !== undefined) {
     void syncMyDiscoverablePersonFs(uid).catch(() => undefined);
   }
   if (data.gender !== undefined || data.firstName !== undefined || data.lastName !== undefined) {
     void syncAllOwnerSharedBranchesFs(uid).catch(() => undefined);
   }
-  await syncAutoRecurringEventsFs(uid).catch(() => undefined);
-  await recordActivityEventFs(uid, 'PROFILE_UPDATED', 'Personal profile information updated', 'profile');
+  if (
+    data.birthDate !== undefined ||
+    data.anniversaryDate !== undefined ||
+    data.firstName !== undefined ||
+    data.lastName !== undefined ||
+    hasVisibilityChange
+  ) {
+    void syncAutoRecurringEventsFs(uid).catch(() => undefined);
+  }
 
   const appliedFieldVisibility = hasVisibilityChange ? nextFieldVisibility : currentFieldVisibility;
   const appliedVisibility = hasVisibilityChange ? nextDerivedVisibility : currentEffectiveVisibility;
 
-  // Log individual per-field visibility changes in the owner-visible audit trail
-  for (const fieldKey of PROFILE_FIELD_KEYS) {
-    const prevLevel = currentFieldVisibility[fieldKey];
-    const nextLevel = appliedFieldVisibility[fieldKey];
-    if (prevLevel !== nextLevel) {
-      await recordActivityEventFs(
-        uid,
-        'PROFILE_FIELD_VISIBILITY_UPDATED',
-        `Changed "${PROFILE_FIELD_LABELS[fieldKey]}" privacy from ${formatFieldVisibilityLabel(prevLevel)} to ${formatFieldVisibilityLabel(nextLevel)}.`,
-        'profile',
-        {
-          scope: `field_${fieldKey}`,
-          previous: prevLevel,
-          selected: nextLevel,
-        },
+  const activityTasks: Array<Promise<unknown>> = [
+    recordActivityEventFs(uid, 'PROFILE_UPDATED', 'Personal profile information updated', 'profile'),
+  ];
+  if (hasVisibilityChange) {
+    for (const fieldKey of PROFILE_FIELD_KEYS) {
+      const prevLevel = currentFieldVisibility[fieldKey];
+      const nextLevel = appliedFieldVisibility[fieldKey];
+      if (prevLevel !== nextLevel) {
+        activityTasks.push(
+          recordActivityEventFs(
+            uid,
+            'PROFILE_FIELD_VISIBILITY_UPDATED',
+            `Changed "${PROFILE_FIELD_LABELS[fieldKey]}" privacy from ${formatFieldVisibilityLabel(prevLevel)} to ${formatFieldVisibilityLabel(nextLevel)}.`,
+            'profile',
+            {
+              scope: `field_${fieldKey}`,
+              previous: prevLevel,
+              selected: nextLevel,
+            },
+          ),
+        );
+      }
+    }
+    if (appliedVisibility !== currentEffectiveVisibility && !data.fieldVisibility) {
+      activityTasks.push(
+        recordActivityEventFs(
+          uid,
+          'PROFILE_SHARING_PREFERENCE_UPDATED',
+          'Profile sharing preference changed',
+          'profile',
+          {
+            scope: 'profile_details_through_family_connections',
+            previous: currentEffectiveVisibility,
+            selected: appliedVisibility,
+          },
+        ),
       );
     }
   }
-
-  if (appliedVisibility !== currentEffectiveVisibility && !data.fieldVisibility) {
-    await recordActivityEventFs(
-      uid,
-      'PROFILE_SHARING_PREFERENCE_UPDATED',
-      'Profile sharing preference changed',
-      'profile',
-      {
-        scope: 'profile_details_through_family_connections',
-        previous: currentEffectiveVisibility,
-        selected: appliedVisibility,
-      },
-    );
-  }
+  void Promise.all(activityTasks).catch(() => undefined);
 }
 
 export async function updateProfileFieldVisibilityFs(
@@ -3344,8 +3381,8 @@ export async function addPlaceConnectionFs(
   );
   void recordHomePlaceTransitionMetricFs(uid, hadHomePlace, hasHomePlace);
 
-  await syncSharedProfileFs(uid);
-  await recordActivityEventFs(uid, 'PLACE_ADDED', `Added place connection: ${cleanName}, ${cleanCountry} (${humanLabel})`, 'place');
+  void syncSharedProfileFs(uid).catch(() => undefined);
+  void recordActivityEventFs(uid, 'PLACE_ADDED', `Added place connection: ${cleanName}, ${cleanCountry} (${humanLabel})`, 'place').catch(() => undefined);
 }
 
 export async function updatePlaceConnectionFs(
@@ -3409,9 +3446,9 @@ export async function updatePlaceConnectionFs(
   const hasHomePlace = userHasHomePlaceSet(updatedPlaces, userDocForHome);
   void recordHomePlaceTransitionMetricFs(uid, hadHomePlace, hasHomePlace);
 
-  await syncSharedProfileFs(uid);
+  void syncSharedProfileFs(uid).catch(() => undefined);
   if (data.visibility && data.visibility !== existing.visibility) {
-    await recordActivityEventFs(
+    void recordActivityEventFs(
       uid,
       'PLACE_SHARING_PREFERENCE_UPDATED',
       `Place sharing changed for ${cleanName}, ${cleanCountry} (${existing.visibility} → ${nextVisibility})`,
@@ -3421,16 +3458,16 @@ export async function updatePlaceConnectionFs(
         previous: existing.visibility,
         selected: nextVisibility,
       },
-    );
+    ).catch(() => undefined);
   }
-  await recordActivityEventFs(uid, 'PLACE_UPDATED', `Updated place connection: ${cleanName}, ${cleanCountry}`, 'place');
+  void recordActivityEventFs(uid, 'PLACE_UPDATED', `Updated place connection: ${cleanName}, ${cleanCountry}`, 'place').catch(() => undefined);
 }
 
 export async function removePlaceConnectionFs(uid: string, connectionId: number): Promise<void> {
   requireVerifiedCurrentUser();
   const [places, userSnap] = await Promise.all([
     listOwnerSubcollection<PlaceDoc>(uid, 'places'),
-    getDoc(doc(db, 'users', uid)).catch(() => null),
+    getUserDocFast(uid).catch(() => null),
   ]);
   const target = places.find((p) => p.numericId === connectionId);
   if (!target) throw new Error('Place connection not found.');
@@ -3448,8 +3485,8 @@ export async function removePlaceConnectionFs(uid: string, connectionId: number)
   const hasHomePlace = userHasHomePlaceSet(remainingPlaces, userDocForHome);
   void recordHomePlaceTransitionMetricFs(uid, hadHomePlace, hasHomePlace);
 
-  await syncSharedProfileFs(uid);
-  await recordActivityEventFs(uid, 'PLACE_REMOVED', 'Removed place connection', 'place');
+  void syncSharedProfileFs(uid).catch(() => undefined);
+  void recordActivityEventFs(uid, 'PLACE_REMOVED', 'Removed place connection', 'place').catch(() => undefined);
 }
 
 function defaultCommunityLabel(connectionType: CommunityConnectionType | string): string {
@@ -4270,13 +4307,13 @@ export async function addFamilyMemberFs(
   }
 
   void recordActiveFamilyThisWeekFs(uid);
-  await recordActivityEventFs(
+  void recordActivityEventFs(
     uid,
     'FAMILY_MEMBER_ADDED',
     `Added ${isLiving ? '' : 'late '}family connection: ${firstName} ${lastName} (${anchorRel}, ${confidence})`,
     'person',
-  );
-  await syncAllOwnerSharedBranchesFs(uid).catch(() => {});
+  ).catch(() => undefined);
+  void syncAllOwnerSharedBranchesFs(uid).catch(() => undefined);
   return {};
 }
 
@@ -4505,8 +4542,8 @@ export async function updateFamilyRelationshipFs(
   }
 
   void recordActiveFamilyThisWeekFs(uid);
-  await recordActivityEventFs(uid, 'RELATIONSHIP_UPDATED', `Updated relationship #${target.numericId}`, 'relationship');
-  await syncAllOwnerSharedBranchesFs(uid).catch(() => {});
+  void recordActivityEventFs(uid, 'RELATIONSHIP_UPDATED', `Updated relationship #${target.numericId}`, 'relationship').catch(() => undefined);
+  void syncAllOwnerSharedBranchesFs(uid).catch(() => undefined);
 }
 
 export async function removeRelationshipFs(uid: string, relationshipIdOrPersonId: number): Promise<void> {
@@ -4566,9 +4603,9 @@ export async function removeRelationshipFs(uid: string, relationshipIdOrPersonId
     handleFirestoreError(error, pendingInv ? OperationType.UPDATE : OperationType.DELETE, pendingInv ? `familyInvitations/${pendingInv.id}` : path);
   }
 
-  await recordActivityEventFs(uid, 'RELATIONSHIP_REMOVED', 'Removed family connection', 'relationship');
-  await syncAllOwnerSharedBranchesFs(uid).catch(() => {});
-  await syncSharedProfileFs(uid).catch(() => undefined);
+  void recordActivityEventFs(uid, 'RELATIONSHIP_REMOVED', 'Removed family connection', 'relationship').catch(() => undefined);
+  void syncAllOwnerSharedBranchesFs(uid).catch(() => undefined);
+  void syncSharedProfileFs(uid).catch(() => undefined);
 }
 
 function sanitizeRuleId(value: string | null | undefined, max: number): string {
@@ -4917,24 +4954,28 @@ async function syncOwnerSharedBranchFs(
 }
 
 async function syncAllOwnerSharedBranchesFs(ownerUid: string): Promise<void> {
-  const userSnap = await getDoc(doc(db, 'users', ownerUid));
-  if (!userSnap.exists()) return;
+  const [userSnap, branchSnap] = await Promise.all([
+    getUserDocFast(ownerUid),
+    getDocs(query(collection(db, 'sharedBranches'), where('ownerUid', '==', ownerUid))),
+  ]);
+  if (!userSnap.exists() || branchSnap.empty) return;
   const userDoc = userSnap.data() as UserAccountDoc;
   const ownerName = clamp(userDoc.displayName || `${userDoc.firstName} ${userDoc.lastName}`, 120) || 'Branch Owner';
   const ownerGender = safeGender(userDoc.gender);
-  const branchSnap = await getDocs(query(collection(db, 'sharedBranches'), where('ownerUid', '==', ownerUid)));
-  for (const d of branchSnap.docs) {
-    const b = d.data() as SharedBranchDoc;
-    await syncOwnerSharedBranchFs(
-      ownerUid,
-      ownerName,
-      b.branchId,
-      safeBranchScope(b.branchScope),
-      b.branchRootPersonId || 0,
-      b.branchLabel,
-      ownerGender,
-    );
-  }
+  await Promise.all(
+    branchSnap.docs.map((d) => {
+      const b = d.data() as SharedBranchDoc;
+      return syncOwnerSharedBranchFs(
+        ownerUid,
+        ownerName,
+        b.branchId,
+        safeBranchScope(b.branchScope),
+        b.branchRootPersonId || 0,
+        b.branchLabel,
+        ownerGender,
+      ).catch(() => undefined);
+    }),
+  );
 }
 
 export interface CreatedFamilyInvitationResult {
@@ -4971,9 +5012,10 @@ export async function createFamilyInvitationFs(
   const rawEmail = (data.inviteeEmail || '').trim().toLowerCase();
   const explicitInviteeUid = (data.inviteeUid || '').trim();
 
-  const [members, blockedSets] = await Promise.all([
+  const [members, blockedSets, userSnap] = await Promise.all([
     listOwnerSubcollection<FamilyMemberDoc>(uid, 'familyMembers'),
     getBlockedLookupSetsFs(uid),
+    getUserDocFast(uid),
   ]);
   if (rawEmail && blockedSets.blockedEmails.has(rawEmail)) {
     throw new Error('Remove this relative from your Hidden & Blocked list before sending an invitation.');
@@ -5027,7 +5069,6 @@ export async function createFamilyInvitationFs(
     throw new Error('Enter a valid email address or leave email blank to use a share link.');
   }
 
-  const userSnap = await getDoc(doc(db, 'users', uid));
   if (!userSnap.exists()) throw new Error('User account record not found.');
   const userDoc = userSnap.data() as UserAccountDoc;
   const inviterName = clamp(userDoc.displayName || `${userDoc.firstName} ${userDoc.lastName}`, 120) || 'GeoSmart Member';
@@ -5162,14 +5203,14 @@ export async function createFamilyInvitationFs(
 
   void recordInvitationSentMetricFs(uid);
 
-  await recordActivityEventFs(
+  void recordActivityEventFs(
     uid,
     'FAMILY_INVITATION_CREATED',
     shareMode === 'account'
       ? `Shared "${branchLabel}" directly with ${personName} (${permissionLevel} access)`
       : `Created invitation for "${branchLabel}" (${permissionLevel} access)`,
     'branch',
-  );
+  ).catch(() => undefined);
 
   return {
     inviteCode: shareMode === 'link' ? inviteCode : '',
@@ -5208,31 +5249,29 @@ export async function createMultipleBranchInvitationsFs(
   if (!data.branches || data.branches.length === 0) {
     throw new Error('Select at least one branch to share.');
   }
-  const results: CreatedFamilyInvitationResult[] = [];
-  for (let i = 0; i < data.branches.length; i += 1) {
-    const branch = data.branches[i];
-    // For unclaimed tree members, only attach personId to the first branch so subsequent branches
-    // don't overwrite/revoke member.pendingInviteId; for linked GeoSmart accounts, keep personId on all.
-    const usePersonId =
-      data.personId && data.personId > 0 && (data.memberHasLinkedAccount || i === 0)
-        ? data.personId
-        : undefined;
-    const created = await createFamilyInvitationFs(uid, {
-      personId: usePersonId,
-      inviteeEmail: data.inviteeEmail,
-      inviteeUid: data.inviteeUid,
-      personNameOverride: data.personNameOverride,
-      relationshipType: data.relationshipType,
-      shareMode: data.shareMode,
-      branchId: branch.branchId,
-      branchScope: branch.branchScope,
-      branchRootPersonId: branch.branchRootPersonId,
-      branchLabel: branch.branchLabel,
-      permissionLevel: data.permissionLevel,
-    });
-    results.push(created);
-  }
-  return results;
+  return Promise.all(
+    data.branches.map((branch, i) => {
+      // For unclaimed tree members, only attach personId to the first branch so subsequent branches
+      // don't overwrite/revoke member.pendingInviteId; for linked GeoSmart accounts, keep personId on all.
+      const usePersonId =
+        data.personId && data.personId > 0 && (data.memberHasLinkedAccount || i === 0)
+          ? data.personId
+          : undefined;
+      return createFamilyInvitationFs(uid, {
+        personId: usePersonId,
+        inviteeEmail: data.inviteeEmail,
+        inviteeUid: data.inviteeUid,
+        personNameOverride: data.personNameOverride,
+        relationshipType: data.relationshipType,
+        shareMode: data.shareMode,
+        branchId: branch.branchId,
+        branchScope: branch.branchScope,
+        branchRootPersonId: branch.branchRootPersonId,
+        branchLabel: branch.branchLabel,
+        permissionLevel: data.permissionLevel,
+      });
+    }),
+  );
 }
 
 export async function getConnectedRelativesForSharingFs(
@@ -5688,23 +5727,22 @@ async function acceptInvitationDoc(uid: string, inviteDoc: FamilyInvitationDoc):
     handleFirestoreError(error, OperationType.WRITE, `familyInvitations/${inviteDoc.id}`);
   }
 
-  await Promise.all([
+  void Promise.all([
     syncSharedProfileFs(uid).catch(() => undefined),
     updateDoc(doc(db, 'sharedProfiles', inviteDoc.inviterUid), {
       allowedKinUids: arrayUnion(uid),
       lastKinInviteId: inviteDoc.id,
       updatedAt: serverTimestamp(),
     }).catch(() => undefined),
+    recordActivityEventFs(
+      uid,
+      'FAMILY_INVITATION_ACCEPTED',
+      `Accepted invitation from ${inviteDoc.inviterName} for "${branchLabel}" (${permissionLevel})`,
+      'branch',
+    ).catch(() => undefined),
   ]);
 
   void recordInvitationAcceptedMetricFs(uid);
-
-  await recordActivityEventFs(
-    uid,
-    'FAMILY_INVITATION_ACCEPTED',
-    `Accepted invitation from ${inviteDoc.inviterName} for "${branchLabel}" (${permissionLevel})`,
-    'branch',
-  );
 }
 
 export async function claimDiscoveredPersonFs(uid: string, invitationNumericId: number): Promise<void> {
@@ -8391,7 +8429,7 @@ export async function createFamilyStoryFs(
           ? 'story'
           : 'video story';
 
-  await recordActivityEventFs(
+  void recordActivityEventFs(
     uid,
     'FAMILY_STORY_CREATED',
     cleanVisibility === 'family'
@@ -8403,10 +8441,10 @@ export async function createFamilyStoryFs(
       previous: 'private',
       selected: cleanVisibility === 'family' ? 'shared' : 'private',
     },
-  );
+  ).catch(() => undefined);
 
   if (cleanNarratorMode === 'elder_dictation') {
-    await recordActivityEventFs(
+    void recordActivityEventFs(
       uid,
       'ELDER_CONSENT_RECORDED',
       `Recorded ${formatConsentMethodLabel(consentMethod).toLowerCase()} from ${cleanNarratorName} for "${clamp(cleanTitle, 60)}"`,
@@ -8416,7 +8454,7 @@ export async function createFamilyStoryFs(
         previous: 'none',
         selected: 'active',
       },
-    );
+    ).catch(() => undefined);
   }
 
   return { id: numericId, storyId, ...(consentId ? { consentId } : {}) };
@@ -12053,12 +12091,12 @@ export async function createFamilyEventFs(
   }
 
   void recordEngagementMetricFs({ familyEvents: 1 }, { familyEvents: 1 });
-  await recordActivityEventFs(
+  void recordActivityEventFs(
     uid,
     'FAMILY_EVENT_CREATED',
     `Created ${eventType} event "${title}" for ${selectedBranch.branchLabel}`,
     'family_event',
-  );
+  ).catch(() => undefined);
   return eventId;
 }
 
@@ -12114,7 +12152,7 @@ export async function updateFamilyEventFs(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 
-  await recordActivityEventFs(uid, 'FAMILY_EVENT_UPDATED', `Updated event "${title}"`, 'family_event');
+  void recordActivityEventFs(uid, 'FAMILY_EVENT_UPDATED', `Updated event "${title}"`, 'family_event').catch(() => undefined);
 }
 
 export async function deleteFamilyEventFs(uid: string, eventId: string): Promise<void> {
@@ -13951,12 +13989,12 @@ export async function createBranchWallPostFs(
   }
 
   void recordEngagementMetricFs({ wallPosts: 1 }, { wallPosts: 1 });
-  await recordActivityEventFs(
+  void recordActivityEventFs(
     uid,
     'BRANCH_WALL_POST_CREATED',
     `Posted ${postType === 'photo' ? 'a photo' : postType === 'voice_note' ? 'a voice note' : 'an update'} on ${selectedBranch.branchLabel}`,
     'branch',
-  );
+  ).catch(() => undefined);
 
   return postId;
 }
