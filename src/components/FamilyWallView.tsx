@@ -44,6 +44,7 @@ import { BranchPickerMenu } from './BranchPickerMenu.tsx';
 import { ComposerAttachMenu } from './ComposerAttachMenu.tsx';
 import { OverflowMenu } from './OverflowMenu.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
+import { ZoomablePhotoStage } from './ZoomablePhotoStage.tsx';
 import {
   addBranchWallCommentFs,
   createBranchWallPostFs,
@@ -3747,31 +3748,28 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
             </div>
           </div>
 
-          <div
-            className={
-              viewerPhotoZoomed
-                ? 'flex min-h-0 flex-1 overflow-auto p-3 sm:p-6'
-                : 'flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6'
-            }
-            onClick={(e) => {
-              if (e.target === e.currentTarget) {
+          {activeMediaViewer.mediaType === 'photo' ? (
+            <ZoomablePhotoStage
+              src={activeMediaViewer.url}
+              alt={activeMediaViewer.title || `${activeMediaViewer.authorName} shared a photo`}
+              zoomed={viewerPhotoZoomed}
+              onZoomChange={setViewerPhotoZoomed}
+              onBackdropClick={() => {
                 setActiveMediaViewer(null);
                 setViewerPhotoZoomed(false);
-              }
-            }}
-          >
-            {activeMediaViewer.mediaType === 'photo' ? (
-              <img
-                src={activeMediaViewer.url}
-                alt={activeMediaViewer.title || `${activeMediaViewer.authorName} shared a photo`}
-                onClick={() => setViewerPhotoZoomed((z) => !z)}
-                className={
-                  viewerPhotoZoomed
-                    ? 'm-auto max-w-none cursor-zoom-out rounded-xl object-contain shadow-2xl'
-                    : 'max-h-full max-w-full h-auto w-auto cursor-zoom-in rounded-xl object-contain shadow-2xl'
+              }}
+              className="p-3 sm:p-6"
+            />
+          ) : (
+            <div
+              className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) {
+                  setActiveMediaViewer(null);
+                  setViewerPhotoZoomed(false);
                 }
-              />
-            ) : (
+              }}
+            >
               <video
                 controls
                 autoPlay
@@ -3779,8 +3777,8 @@ export const FamilyWallView: React.FC<FamilyWallViewProps> = ({
                 src={activeMediaViewer.url}
                 className="max-h-full max-w-full h-auto w-auto rounded-xl bg-black object-contain shadow-2xl"
               />
-            )}
-          </div>
+            </div>
+          )}
 
           {(activeMediaViewer.title || activeMediaViewer.body) && (
             <div className="max-h-[30vh] overflow-y-auto border-t border-white/10 bg-gs-surface px-4 py-3.5 text-gs-text sm:px-6">

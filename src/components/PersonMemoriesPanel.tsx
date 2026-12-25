@@ -27,6 +27,7 @@ import { useAuth } from './AuthContext.tsx';
 import { ComposerAttachMenu } from './ComposerAttachMenu.tsx';
 import { FamilyPromptsPanel } from './FamilyPromptsPanel.tsx';
 import { OverflowMenu } from './OverflowMenu.tsx';
+import { ZoomablePhotoStage } from './ZoomablePhotoStage.tsx';
 import type {
   ElderConsentMethod,
   FamilyMemberWithPerson,
@@ -2869,43 +2870,54 @@ export const PersonMemoriesPanel: React.FC<PersonMemoriesPanelProps> = ({
       {/* Photo & Video Lightbox */}
       {lightboxMedia && (
         <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-gs-text/85 p-4"
-          onMouseDown={(e) => {
+          className="fixed inset-0 z-[70] flex flex-col bg-black/90 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxMedia.title}
+          onClick={(e) => {
             if (e.target === e.currentTarget) setLightboxMedia(null);
           }}
         >
-          <div className="max-w-3xl w-full space-y-3">
-            <div className="flex items-center justify-between text-gs-surface">
-              <span className="text-sm font-semibold truncate">{lightboxMedia.title}</span>
-              <button
-                type="button"
-                onClick={() => setLightboxMedia(null)}
-                aria-label={
-                  lightboxMedia.mediaType === 'video'
-                    ? 'Close video preview'
-                    : 'Close photo preview'
-                }
-                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full bg-gs-surface/10 hover:bg-gs-surface/20 text-gs-surface"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            {lightboxMedia.mediaType === 'video' ? (
+          <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 text-white sm:px-6">
+            <span className="min-w-0 truncate text-[15px] font-bold text-white">
+              {lightboxMedia.title}
+            </span>
+            <button
+              type="button"
+              onClick={() => setLightboxMedia(null)}
+              aria-label={
+                lightboxMedia.mediaType === 'video'
+                  ? 'Close video preview'
+                  : 'Close photo preview'
+              }
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+          {lightboxMedia.mediaType === 'video' ? (
+            <div
+              className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 sm:p-6"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setLightboxMedia(null);
+              }}
+            >
               <video
                 src={lightboxMedia.src}
                 controls
                 autoPlay
                 playsInline
-                className="max-h-[80vh] w-full rounded-xl object-contain bg-black"
+                className="max-h-full max-w-full h-auto w-auto rounded-xl bg-black object-contain shadow-2xl"
               />
-            ) : (
-              <img
-                src={lightboxMedia.src}
-                alt={lightboxMedia.title}
-                className="max-h-[80vh] w-full rounded-xl object-contain bg-gs-text"
-              />
-            )}
-          </div>
+            </div>
+          ) : (
+            <ZoomablePhotoStage
+              src={lightboxMedia.src}
+              alt={lightboxMedia.title}
+              onBackdropClick={() => setLightboxMedia(null)}
+              className="p-3 sm:p-6"
+            />
+          )}
         </div>
       )}
     </div>
